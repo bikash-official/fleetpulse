@@ -78,7 +78,7 @@ export class OutboxWorkerService implements OnModuleInit, OnModuleDestroy {
       for (const evt of pending) {
         try {
           if (evt.eventType === 'POSITION_INGESTED') {
-            await this.handlePositionIngested(evt.tenantId, evt.payload as unknown as OutboxPositionPayload);
+            await this.handlePositionIngested(evt.id, evt.tenantId, evt.payload as unknown as OutboxPositionPayload);
           }
           await this.prisma.telemetryOutbox.update({
             where: { id: evt.id },
@@ -109,7 +109,28 @@ export class OutboxWorkerService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async handlePositionIngested(tenantId: string, p: OutboxPositionPayload): Promise<void> {
+  async getStats(tenantId: string) {
+    const groups = await this.prisma.telemetryOutbox.groupBy({
+      by: ['status'],
+      where: { tenantId },
+      _count: { _all: true },
+    });
+    const counts = { PENDING: 0, PROCESSED: 0, FAILED: 0 };
+    for (const g of groups) {
+      if (g.status in counts) counts[g.status as keyof typeof counts] = g._count._all;
+    }
+    return { tenantId, ...counts, maxAttempts: MAX_OUTBOX_ATTEMPTS };
+  }
+
+  async replayFailed(tenantId: string) {
+    const res = await this.prisma.telemetryOutbox.updateMany({
+      where: { tenantId, status: 'FAILED' },
+      data: { status: 'PENDING', attempts: 0, lastError: null },
+    });
+    return { tenantId, replayed: res.count };
+  }
+
+  private async handlePositionIngested(eventId: string, tenantId: string, p: OutboxPositionPayload): Promise<void> {
     if (!p.vehicleId) return;
 
     // 1. Evaluate geofences when coordinates are present (DB-authoritative fences)
@@ -155,6 +176,7 @@ export class OutboxWorkerService implements OnModuleInit, OnModuleDestroy {
       vehicleId: p.vehicleId,
       speedKmh: p.speedKmh,
       ignition: Boolean(p.ignition),
+      jobId: `outbox-${eventId}`,
     });
 
     if (typeof p.latitude === 'number' && typeof p.longitude === 'number') {

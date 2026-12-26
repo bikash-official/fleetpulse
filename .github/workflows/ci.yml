@@ -88,8 +88,8 @@ jobs:
         run: npm run build
       - name: Run unit, protocol, TCP, auth & integration tests
         run: npm run test
-      - name: Dependency vulnerability check (non-blocking summary)
-        run: npm audit --audit-level=high || true
+      - name: Dependency vulnerability check (fail on critical)
+        run: npm audit --audit-level=critical
 
   frontend:
     name: Frontend ESLint & Production Build

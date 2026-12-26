@@ -18,6 +18,8 @@ export interface PositionAlertJob {
   speedKmh: number;
   ignition: boolean;
   voltage?: number;
+  /** Optional deterministic BullMQ jobId for idempotent outbox retries. */
+  jobId?: string;
 }
 
 @Injectable()
@@ -61,7 +63,11 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
 
   async enqueuePositionEvaluation(job: PositionAlertJob): Promise<void> {
     if (this.queue) {
-      await this.queue.add('evaluate', job, { removeOnComplete: 50, removeOnFail: 20 });
+      await this.queue.add('evaluate', job, {
+        ...(job.jobId ? { jobId: job.jobId } : {}),
+        removeOnComplete: 50,
+        removeOnFail: 20,
+      });
     } else {
       await this.evaluatePosition(job);
     }

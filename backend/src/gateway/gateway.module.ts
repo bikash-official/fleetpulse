@@ -11,9 +11,11 @@ import {
   OnModuleInit,
   Post,
   Query,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { timingSafeEqual } from 'node:crypto';
+import { Roles } from '../auth/jwt-auth.guard.js';
 import { createServer, type Server as TcpServer, type Socket } from 'node:net';
 import { AlertsModule } from '../alerts/alerts.module.js';
 import { Public } from '../auth/jwt-auth.guard.js';
@@ -316,7 +318,10 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
 
 @Controller('api/gateway')
 export class GatewayController {
-  constructor(private readonly gateway: GatewayService) {}
+  constructor(
+    private readonly gateway: GatewayService,
+    private readonly outboxWorker: OutboxWorkerService,
+  ) {}
 
   @Public()
   @Get('health')
@@ -327,6 +332,17 @@ export class GatewayController {
   @Get('metrics')
   metrics() {
     return this.gateway.getMetrics();
+  }
+
+  @Get('outbox/stats')
+  outboxStats(@TenantId() tenantId: string) {
+    return this.outboxWorker.getStats(tenantId);
+  }
+
+  @Roles('SUPER_ADMIN', 'OWNER', 'ADMIN')
+  @Post('outbox/replay-failed')
+  replayFailed(@TenantId() tenantId: string) {
+    return this.outboxWorker.replayFailed(tenantId);
   }
 
   @Get('protocols')
@@ -347,6 +363,12 @@ export class GatewayController {
     @Body() body: Record<string, unknown>,
   ) {
     const expectedToken = process.env.GATEWAY_OSMAND_TOKEN?.trim();
+    const tokenRequired = process.env.NODE_ENV === 'production' || process.env.STRICT_AUTH === 'true';
+    if (!expectedToken && tokenRequired) {
+      throw new ServiceUnavailableException(
+        'OsmAnd HTTP ingestion is disabled in production because GATEWAY_OSMAND_TOKEN is not configured.',
+      );
+    }
     if (expectedToken) {
       const candidate =
         headerToken ??
