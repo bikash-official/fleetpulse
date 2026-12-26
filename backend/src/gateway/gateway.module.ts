@@ -14,12 +14,12 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { timingSafeEqual } from 'node:crypto';
-import { Roles } from '../auth/jwt-auth.guard.js';
 import { createServer, type Server as TcpServer, type Socket } from 'node:net';
 import { AlertsModule } from '../alerts/alerts.module.js';
-import { Public } from '../auth/jwt-auth.guard.js';
-import { TenantId } from '../common/tenant.decorator.js';
+import { Public, Roles } from '../auth/jwt-auth.guard.js';
+import { CurrentUser, TenantId, type AuthenticatedUser } from '../common/tenant.decorator.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RealtimeModule } from '../realtime/realtime.module.js';
 import { ConcoxGt06Adapter } from './concox-gt06.adapter.js';
@@ -340,9 +340,14 @@ export class GatewayController {
   }
 
   @Roles('SUPER_ADMIN', 'OWNER', 'ADMIN')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('outbox/replay-failed')
-  replayFailed(@TenantId() tenantId: string) {
-    return this.outboxWorker.replayFailed(tenantId);
+  replayFailed(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: AuthenticatedUser | null,
+    @Body() body?: { limit?: number },
+  ) {
+    return this.outboxWorker.replayFailed(tenantId, user?.email ?? 'operator', body?.limit ?? 50);
   }
 
   @Get('protocols')

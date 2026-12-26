@@ -18,14 +18,17 @@ variable "enable_dualstack_nlb" {
 }
 
 resource "aws_lb" "gps_nlb" {
-  count                              = var.enable_dualstack_nlb ? 1 : 0
-  name                               = "fleetpulse-gps-dualstack-nlb"
-  internal                           = false
-  load_balancer_type                 = "network"
-  ip_address_type                    = "dualstack"
-  enable_prefix_for_ipv6_source_nat  = true
-  subnets                            = [aws_subnet.public_a.id]
-  enable_cross_zone_load_balancing   = false
+  count              = var.enable_dualstack_nlb ? 1 : 0
+  name               = "fleetpulse-gps-dualstack-nlb"
+  internal           = false
+  load_balancer_type = "network"
+  ip_address_type    = "dualstack"
+  # NOTE: hashicorp/aws v5.100.0 does not expose `enable_prefix_for_ipv6_source_nat` on aws_lb.
+  # Upgrade provider to hashicorp/aws >= 6.x and uncomment below (value is "on", NOT true)
+  # before provisioning UDP listeners on a dual-stack NLB:
+  # enable_prefix_for_ipv6_source_nat = "on"
+  subnets                          = [aws_subnet.public_a.id]
+  enable_cross_zone_load_balancing = false
 
   tags = {
     Name        = "fleetpulse-gps-dualstack-nlb"

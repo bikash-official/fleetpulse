@@ -122,12 +122,43 @@ export class OutboxWorkerService implements OnModuleInit, OnModuleDestroy {
     return { tenantId, ...counts, maxAttempts: MAX_OUTBOX_ATTEMPTS };
   }
 
-  async replayFailed(tenantId: string) {
-    const res = await this.prisma.telemetryOutbox.updateMany({
-      where: { tenantId, status: 'FAILED' },
-      data: { status: 'PENDING', attempts: 0, lastError: null },
-    });
-    return { tenantId, replayed: res.count };
+  async replayFailed(tenantId: string, actorEmail = 'operator', requestedLimit = 50) {
+    const limit = Math.min(100, Math.max(1, Number.isFinite(requestedLimit) ? Math.floor(requestedLimit) : 50));
+    const lockKey = `fleetpulse:lock:outbox-replay:${tenantId}`;
+    const token = randomUUID();
+    const locked = await this.redis.acquireLock(lockKey, token, 15);
+    if (!locked) {
+      return { tenantId, replayed: 0, limit, skippedByLock: true };
+    }
+    try {
+      const failedRows = await this.prisma.telemetryOutbox.findMany({
+        where: { tenantId, status: 'FAILED' },
+        orderBy: { createdAt: 'asc' },
+        take: limit,
+        select: { id: true },
+      });
+      if (failedRows.length === 0) {
+        return { tenantId, replayed: 0, limit, skippedByLock: false };
+      }
+      const ids = failedRows.map((r) => r.id);
+      const res = await this.prisma.telemetryOutbox.updateMany({
+        where: { tenantId, id: { in: ids }, status: 'FAILED' },
+        data: { status: 'PENDING', attempts: 0, lastError: null },
+      });
+      await this.prisma.auditLog.create({
+        data: {
+          tenantId,
+          userEmail: actorEmail,
+          action: 'OUTBOX_FAILED_REPLAYED',
+          entity: 'TelemetryOutbox',
+          entityId: tenantId,
+          meta: { replayedCount: res.count, limit },
+        },
+      });
+      return { tenantId, replayed: res.count, limit, skippedByLock: false };
+    } finally {
+      await this.redis.releaseLock(lockKey, token);
+    }
   }
 
   private async handlePositionIngested(eventId: string, tenantId: string, p: OutboxPositionPayload): Promise<void> {

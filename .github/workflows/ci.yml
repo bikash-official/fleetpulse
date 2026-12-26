@@ -90,6 +90,8 @@ jobs:
         run: npm run test
       - name: Dependency vulnerability check (fail on critical)
         run: npm audit --audit-level=critical
+      - name: Release-security high-severity visibility report
+        run: npm audit --audit-level=high || true
 
   frontend:
     name: Frontend ESLint & Production Build

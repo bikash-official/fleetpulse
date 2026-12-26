@@ -95,21 +95,24 @@ describe('Phase 10 Security & Outbox Failure-Injection Validation', () => {
     const updates: Array<{ status?: string; attempts?: number }> = [];
     const prisma = {
       telemetryOutbox: {
-        findMany: vi.fn().mockResolvedValue([
-          {
-            id: 'evt-100',
-            tenantId: 't1',
-            eventType: 'POSITION_INGESTED',
-            attempts: 0,
-            payload: { deviceId: 'd1', vehicleId: 'v1', imei: '864210060000001', latitude: -33.86, longitude: 151.2, speedKmh: 60, ignition: true, fixTime: new Date().toISOString() },
-          },
-        ]),
+        findMany: vi.fn()
+          .mockResolvedValueOnce([
+            {
+              id: 'evt-100',
+              tenantId: 't1',
+              eventType: 'POSITION_INGESTED',
+              attempts: 0,
+              payload: { deviceId: 'd1', vehicleId: 'v1', imei: '864210060000001', latitude: -33.86, longitude: 151.2, speedKmh: 60, ignition: true, fixTime: new Date().toISOString() },
+            },
+          ])
+          .mockResolvedValueOnce([{ id: 'evt-a' }, { id: 'evt-b' }]),
         update: vi.fn().mockImplementation((arg: { data: { status?: string; attempts?: number } }) => {
           updates.push(arg.data);
           return Promise.resolve({});
         }),
         updateMany: vi.fn().mockResolvedValue({ count: 2 }),
       },
+      auditLog: { create: vi.fn().mockResolvedValue({}) },
       geofence: { findMany: vi.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const redis = { acquireLock: vi.fn().mockResolvedValue(true), releaseLock: vi.fn().mockResolvedValue(undefined) } as unknown as RedisService;
