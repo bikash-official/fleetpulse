@@ -36,3 +36,18 @@ yarn-error.log*
 # Coverage & temp
 coverage/
 tmp/
+
+# Terraform state & plans (keep .terraform.lock.hcl and *.tfvars.example tracked)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+!*.tfvars.example
+crash.log
+
+# Database dumps, backups & raw packet captures
+*.dump
+*.sql.bak
+*.pcap
+*.pcapng
