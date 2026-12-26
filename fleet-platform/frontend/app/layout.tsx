@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { ObserveInit } from "@/components/ObserveInit";
+import { FirebaseInit } from "@/components/FirebaseInit";
 import { LocaleProvider } from "@/components/LocaleProvider";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import "./globals.css";
@@ -57,6 +58,7 @@ export default function RootLayout({
           <LocaleProvider>{children}</LocaleProvider>
         </ThemeProvider>
         <ObserveInit />
+        <FirebaseInit />
       </body>
     </html>
   );
