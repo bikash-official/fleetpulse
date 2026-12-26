@@ -1,0 +1,73 @@
+name: FleetPulse CI/CD (AWS Sydney)
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: ap-southeast-2
+  ECR_BACKEND: fleetpulse-backend
+  ECR_FRONTEND: fleetpulse-frontend
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Backend lint, test & build
+        working-directory: backend
+        run: npm ci && npx prisma generate && npm run lint && npm test && npm run build
+      - name: Frontend lint & build
+        working-directory: fleet-platform/frontend
+        run: npm ci && npm run lint && npm run build
+
+  deploy:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: aws-actions/amazon-ecr-login@v2
+        id: ecr
+      - name: Build & push Docker images to ECR
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          TAG: ${{ github.sha }}
+        run: |
+          docker build -t $REGISTRY/$ECR_BACKEND:$TAG -t $REGISTRY/$ECR_BACKEND:latest ./backend
+          docker push $REGISTRY/$ECR_BACKEND:$TAG
+          docker push $REGISTRY/$ECR_BACKEND:latest
+          docker build -t $REGISTRY/$ECR_FRONTEND:$TAG -t $REGISTRY/$ECR_FRONTEND:latest ./fleet-platform/frontend
+          docker push $REGISTRY/$ECR_FRONTEND:$TAG
+          docker push $REGISTRY/$ECR_FRONTEND:latest
+      - name: Deploy over SSH with health gate & rollback
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ec2-user
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            set -e
+            cd /opt/fleetpulse/deploy
+            PREV_TAG=$(cat .current_tag || echo latest)
+            export IMAGE_TAG=${{ github.sha }}
+            docker compose -f docker-compose.prod.yml pull
+            docker compose -f docker-compose.prod.yml up -d
+            sleep 10
+            if ! curl -sf https://app.fleetpulse.com.au/api/health; then
+              echo "Health gate failed — rolling back to $PREV_TAG"
+              export IMAGE_TAG=$PREV_TAG
+              docker compose -f docker-compose.prod.yml up -d
+              exit 1
+            fi
+            echo "${{ github.sha }}" > .current_tag

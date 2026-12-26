@@ -1,0 +1,176 @@
+@import "tailwindcss";
+@import "maplibre-gl/dist/maplibre-gl.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --background: #ffffff;
+  --surface: #ffffff;
+  --surface-subtle: #f8fafc;
+  --border: #e2e8f0;
+  --foreground: #0f172a;
+  --muted: #64748b;
+  --sidebar-bg: #0b1e3b;
+  --sidebar-active: #142c52;
+  --status-running: #22c55e;
+  --status-idle: #f59e0b;
+  --status-stopped: #ef4444;
+  --status-inactive: #64748b;
+  --status-nodata: #94a3b8;
+  --status-immobilized: #dc2626;
+  --status-faulty: #b91c1c;
+}
+
+.dark {
+  --background: #071222;
+  --surface: #0f1e35;
+  --surface-subtle: #142642;
+  --border: #1e3354;
+  --foreground: #f1f5f9;
+  --muted: #94a3b8;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-geist-sans), "Inter", system-ui, -apple-system, sans-serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* FleetPulse premium card elevation & micro-lift */
+.fp-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  box-shadow: 0 1px 2px rgba(11, 30, 59, 0.04), 0 4px 14px rgba(11, 30, 59, 0.03);
+  transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 150ms ease;
+}
+
+.fp-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(11, 30, 59, 0.08);
+}
+
+.dark .fp-card {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+
+.dark .fp-card:hover {
+  border-color: #2b4875;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+}
+
+/* Glassmorphism chart tooltip */
+.fp-glass-tooltip {
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(226, 232, 240, 0.85);
+  box-shadow: 0 10px 30px rgba(11, 30, 59, 0.14);
+  border-radius: 0.75rem;
+}
+
+.dark .fp-glass-tooltip {
+  background: rgba(15, 30, 53, 0.82);
+  border-color: rgba(43, 72, 117, 0.85);
+  color: #f8fafc;
+}
+
+/* MapLibre popup styling tailored to FleetPulse */
+.maplibregl-popup-content {
+  border-radius: 12px !important;
+  padding: 0 !important;
+  box-shadow: 0 14px 36px rgba(11, 30, 59, 0.22) !important;
+  border: 1px solid #e2e8f0;
+  overflow: hidden;
+}
+
+.maplibregl-popup-close-button {
+  color: #cbd5e1;
+  font-size: 16px;
+  padding: 6px 10px;
+}
+
+.maplibregl-popup-close-button:hover {
+  color: #ffffff;
+}
+
+/* Sleek thin scrollbars */
+.fp-dark-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+}
+.fp-dark-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.fp-dark-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.fp-dark-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+.fp-dark-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(148, 163, 184, 0.45);
+}
+
+.fp-light-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.28) transparent;
+}
+.fp-light-scroll::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+.fp-light-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.fp-light-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(100, 116, 139, 0.28);
+  border-radius: 9999px;
+}
+
+/* WCAG 2.1 AA focus-visible rings & reduced-motion compliance */
+:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .fp-card:hover {
+    transform: none !important;
+  }
+}
+
+/* Native-feel PWA safe areas, momentum scrolling & map pull-to-refresh lock */
+html, body {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  -webkit-overflow-scrolling: touch;
+}
+
+button, a, [role="button"] {
+  touch-action: manipulation;
+}
+
+.fp-no-pull-refresh {
+  overscroll-behavior-y: none;
+  touch-action: pan-x pan-y;
+}

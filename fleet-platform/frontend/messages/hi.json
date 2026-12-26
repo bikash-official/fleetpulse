@@ -1,0 +1,48 @@
+{
+  "brand": {
+    "name": "FleetPulse",
+    "subtitle": "एंटरप्राइज़ टेलीमैटिक्स",
+    "regionLabel": "भारत / सिडनी क्षेत्र"
+  },
+  "nav": {
+    "command": "कमांड",
+    "more": "अधिक मॉड्यूल",
+    "dashboard": "डैशबोर्ड",
+    "tracking": "लाइव ट्रैकिंग",
+    "reports": "रिपोर्ट",
+    "charts": "चार्ट",
+    "settings": "सेटिंग्स",
+    "bms": "ईवी बीएमएस",
+    "alerts": "अलर्ट",
+    "commands": "कमांड कंसोल",
+    "deviceHealth": "डिवाइस स्वास्थ्य",
+    "fuel": "ईंधन",
+    "drivers": "ड्राइवर",
+    "elog": "ई-लॉग",
+    "crm": "सीआरएम टिकट",
+    "cloudDownload": "क्लाउड डाउनलोड",
+    "documents": "दस्तावेज़",
+    "invoices": "बिलिंग व चालान",
+    "developer": "डेवलपर पोर्टल",
+    "dvir": "डीवीआईआर निरीक्षण",
+    "video": "वीडियो टेलीमैटिक्स",
+    "routes": "रूट ऑप्टिमाइज़ेशन",
+    "maintenance": "एआई रखरखाव",
+    "customReports": "रिपोर्ट बिल्डर",
+    "terms": "नियम और गोपनीयता",
+    "live": "लाइव"
+  },
+  "topbar": {
+    "searchPlaceholder": "प्लेट, IMEI खोजें...",
+    "changePassword": "पासवर्ड बदलें",
+    "customisation": "कस्टमाइज़ेशन",
+    "setSubUser": "सब-यूज़र सेट करें",
+    "applications": "एप्लिकेशन",
+    "superAdmin": "सुपर-एडमिन पैनल",
+    "terms": "नियम और शर्तें",
+    "logout": "लॉगआउट",
+    "language": "भाषा",
+    "defaultTier": "डिफ़ॉल्ट",
+    "notifications": "लंबित अलर्ट"
+  }
+}

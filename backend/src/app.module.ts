@@ -1,0 +1,110 @@
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import { createObserveModule } from '@nestjs/observe';
+import { AddressesModule } from './addresses/addresses.module.js';
+import { AdminModule } from './admin/admin.module.js';
+import { ExpensesModule } from './expenses/expenses.module.js';
+import { SimModule } from './sim/sim.module.js';
+import { TripsModule } from './trips/trips.module.js';
+import { VehiclesModule } from './vehicles/vehicles.module.js';
+import { AlertsModule } from './alerts/alerts.module.js';
+import { AppController } from './app.controller.js';
+import { AppService } from './app.service.js';
+import { AuthModule } from './auth/auth.module.js';
+import { BillingModule } from './billing/billing.module.js';
+import { JwtAuthMiddleware } from './auth/jwt-auth.middleware.js';
+import { RequestIdMiddleware } from './common/request-id.middleware.js';
+import { InsightsModule } from './insights/insights.module.js';
+import { BmsModule } from './bms/bms.module.js';
+import { ChartsModule } from './charts/charts.module.js';
+import { CloudDownloadModule } from './cloud-download/cloud-download.module.js';
+import { CrmModule } from './crm/crm.module.js';
+import { DashboardModule } from './dashboard/dashboard.module.js';
+import { DeveloperModule } from './developer/developer.module.js';
+import { Tier1Module } from './enterprise/tier1.module.js';
+import { Tier2Module } from './enterprise/tier2.module.js';
+import { Tier3Module } from './enterprise/tier3.module.js';
+import { DocumentsModule } from './documents/documents.module.js';
+import { ELogModule } from './elog/elog.module.js';
+import { FuelModule } from './fuel/fuel.module.js';
+import { MockDataModule } from './mock-data/mock-data.module.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
+import { ObdModule } from './obd/obd.module.js';
+import { PrismaModule } from './prisma/prisma.module.js';
+import { RealtimeModule } from './realtime/realtime.module.js';
+import { RedisModule } from './redis/redis.module.js';
+import { ReportsModule } from './reports/reports.module.js';
+import { RfidModule } from './rfid/rfid.module.js';
+import { SeedModule } from './seed/seed.module.js';
+import { SettingsModule } from './settings/settings.module.js';
+import { TemperatureModule } from './temperature/temperature.module.js';
+import { TelemetryModule } from './telemetry/telemetry.module.js';
+import { CargoSafetyModule } from './cargo-safety/cargo-safety.module.js';
+
+export const { ObserveModule, ObserveInstrument } = createObserveModule();
+
+@Module({
+  imports: [
+    ObserveModule.forRoot({
+      appKey: process.env.OBSERVE_APP_KEY ?? 'YOUR_APP_KEY',
+      appSecret: process.env.OBSERVE_APP_SECRET ?? 'YOUR_APP_SECRET',
+      serviceId: 'fleetpulse-backend',
+    }),
+    ThrottlerModule.forRoot([
+      {
+        name: 'default',
+        ttl: 60_000,
+        limit: 120,
+      },
+    ]),
+    PrismaModule,
+    RedisModule,
+    NotificationsModule,
+    AuthModule,
+    AdminModule,
+    BillingModule,
+    TelemetryModule,
+    MockDataModule,
+    DashboardModule,
+    ChartsModule,
+    SeedModule,
+    ReportsModule,
+    AlertsModule,
+    FuelModule,
+    BmsModule,
+    ObdModule,
+    TemperatureModule,
+    RfidModule,
+    DocumentsModule,
+    ELogModule,
+    CrmModule,
+    CloudDownloadModule,
+    SettingsModule,
+    RealtimeModule,
+    CargoSafetyModule,
+    DeveloperModule,
+    Tier1Module,
+    Tier2Module,
+    Tier3Module,
+    InsightsModule,
+    VehiclesModule,
+    SimModule,
+    ExpensesModule,
+    TripsModule,
+    AddressesModule,
+  ],
+  controllers: [AppController],
+  providers: [
+    AppService,
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
+  ],
+})
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(RequestIdMiddleware, JwtAuthMiddleware).forRoutes('*');
+  }
+}

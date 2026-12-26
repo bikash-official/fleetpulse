@@ -1,0 +1,38 @@
+# Dependencies
+node_modules/
+apps/node_modules/
+apps/*/node_modules/
+apps/packages/*/node_modules/
+fleet-platform/*/node_modules/
+backend/node_modules/
+.pnpm-store/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+!.env.local.example
+
+# Build outputs
+.next/
+dist/
+build/
+out/
+*.tsbuildinfo
+
+# Local runtime artifacts
+backend/downloads/
+backend/videos/
+.playwright-mcp/
+
+# OS & Logs
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-error.log*
+
+# Coverage & temp
+coverage/
+tmp/

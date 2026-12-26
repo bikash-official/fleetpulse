@@ -1,0 +1,532 @@
+// FleetPulse Telemetry Proxy — original NestJS code that communicates with an external GPS ingestion service via REST API.
+
+import {
+  BadGatewayException,
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+
+import { PrismaService } from '../prisma/prisma.service.js';
+import type {
+  LocationPacketPayload,
+  TelemetryDeviceDto,
+  TelemetryPositionDto,
+  EngineDevice,
+  EnginePosition,
+} from './telemetry.types.js';
+
+const KNOTS_TO_KMH = 1.852;
+
+@Injectable()
+export class TelemetryEngineService {
+  private readonly logger = new Logger(TelemetryEngineService.name);
+  private readonly baseUrl: string;
+  private readonly ingestUrl: string;
+  private readonly authHeader: string;
+
+  constructor(private readonly prisma: PrismaService) {
+    this.baseUrl = (
+      process.env.TELEMETRY_ENGINE_URL ?? 'http://localhost:8082'
+    ).replace(/\/+$/, '');
+    this.ingestUrl = (
+      process.env.TELEMETRY_INGEST_URL ?? 'http://localhost:5055'
+    ).replace(/\/+$/, '');
+
+    const username = process.env.TELEMETRY_ENGINE_USER ?? 'admin';
+    const password = process.env.TELEMETRY_ENGINE_PASSWORD ?? 'admin';
+    const encoded = Buffer.from(`${username}:${password}`, 'utf8').toString(
+      'base64',
+    );
+    this.authHeader = `Basic ${encoded}`;
+  }
+
+  /**
+   * Executes an authenticated REST request against the local GPS telemetry engine.
+   * Upstream errors are sanitized so internal engine details are never leaked to end users.
+   */
+  private async requestEngine<T>(
+    path: string,
+    init: RequestInit = {},
+  ): Promise<T> {
+    const url = `${this.baseUrl}${path}`;
+    const headers = new Headers(init.headers);
+    headers.set('Authorization', this.authHeader);
+    headers.set('Accept', 'application/json');
+    if (init.body && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        ...init,
+        headers,
+        signal: AbortSignal.timeout(8000),
+      });
+    } catch (error) {
+      this.logger.error(
+        `Telemetry engine network failure on ${path}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw new BadGatewayException(
+        'FleetPulse Telemetry Engine is currently unreachable.',
+      );
+    }
+
+    if (!response.ok) {
+      const errorBody = await response.text().catch(() => '');
+      this.logger.warn(
+        `Telemetry engine returned HTTP ${response.status} on ${path}: ${errorBody.slice(0, 200)}`,
+      );
+      throw new BadGatewayException(
+        `FleetPulse Telemetry Engine request failed with status ${response.status}.`,
+      );
+    }
+
+    const contentType = response.headers.get('content-type') ?? '';
+    if (contentType.includes('application/json')) {
+      return (await response.json()) as T;
+    }
+
+    return undefined as T;
+  }
+
+  /**
+   * Checks connectivity to the telemetry engine server endpoint.
+   */
+  async checkHealth(): Promise<{ online: boolean; checkedAt: string }> {
+    try {
+      const response = await fetch(`${this.baseUrl}/api/server`, {
+        headers: {
+          Authorization: this.authHeader,
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(4000),
+      });
+      return {
+        online: response.ok,
+        checkedAt: new Date().toISOString(),
+      };
+    } catch {
+      return {
+        online: false,
+        checkedAt: new Date().toISOString(),
+      };
+    }
+  }
+
+  /**
+   * Fetches live devices from the telemetry engine, strictly scoped to the requesting tenant's
+   * registered GpsDevice inventory in PostgreSQL.
+   */
+  async getLiveDevices(tenantId: string): Promise<TelemetryDeviceDto[]> {
+    const tenantDevices = await this.prisma.gpsDevice.findMany({
+      where: { tenantId },
+      include: { vehicle: true },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    if (tenantDevices.length === 0) {
+      return [];
+    }
+
+    const remoteDevices = await this.requestEngine<EngineDevice[]>(
+      '/api/devices',
+    );
+    const remoteByUniqueId = new Map<string, EngineDevice>();
+    const remoteById = new Map<number, EngineDevice>();
+
+    for (const remote of remoteDevices) {
+      remoteByUniqueId.set(remote.uniqueId, remote);
+      remoteById.set(remote.id, remote);
+    }
+
+    return tenantDevices.map((local) => {
+      const match =
+        remoteByUniqueId.get(local.imei) ??
+        (local.traccarDeviceId != null
+          ? remoteById.get(local.traccarDeviceId)
+          : undefined);
+
+      return {
+        deviceId: local.id,
+        vehicleId: local.vehicleId,
+        imei: local.imei,
+        registrationNumber: local.vehicle?.registrationNumber ?? null,
+        vehicleName: local.vehicle?.name ?? null,
+        engineDeviceId: match?.id ?? local.traccarDeviceId ?? null,
+        status: match?.status ?? (local.isOnline ? 'online' : 'offline'),
+        lastUpdate:
+          match?.lastUpdate ?? local.lastCommunicationAt?.toISOString() ?? null,
+      };
+    });
+  }
+
+  /**
+   * Fetches live positions from the telemetry engine, filtering strictly to devices owned
+   * by the requesting tenantId.
+   */
+  async getLivePositions(tenantId: string): Promise<TelemetryPositionDto[]> {
+    const tenantDevices = await this.prisma.gpsDevice.findMany({
+      where: { tenantId },
+      include: { vehicle: true },
+    });
+
+    if (tenantDevices.length === 0) {
+      return [];
+    }
+
+    const deviceByEngineId = new Map<number, (typeof tenantDevices)[number]>();
+    for (const dev of tenantDevices) {
+      if (dev.traccarDeviceId != null) {
+        deviceByEngineId.set(dev.traccarDeviceId, dev);
+      }
+    }
+
+    const remotePositions =
+      await this.requestEngine<EnginePosition[]>('/api/positions');
+
+    const scopedPositions: TelemetryPositionDto[] = [];
+    for (const pos of remotePositions) {
+      const localDevice = deviceByEngineId.get(pos.deviceId);
+      if (!localDevice) {
+        continue; // Enforce strict tenant isolation
+      }
+
+      scopedPositions.push({
+        deviceId: localDevice.id,
+        vehicleId: localDevice.vehicleId,
+        imei: localDevice.imei,
+        latitude: pos.latitude,
+        longitude: pos.longitude,
+        altitude: pos.altitude ?? 0,
+        speedKmh: Number(((pos.speed ?? 0) * KNOTS_TO_KMH).toFixed(2)),
+        course: pos.course ?? 0,
+        ignition: Boolean(pos.attributes?.ignition),
+        fixTime: pos.fixTime,
+        source: 'live-engine',
+      });
+    }
+
+    return scopedPositions;
+  }
+
+  /**
+   * Fetches historical route points for a single device owned by tenantId over a time window.
+   * Verifies device ownership in PostgreSQL before calling the upstream route report endpoint.
+   */
+  async getHistoricalRoute(
+    tenantId: string,
+    deviceIdentifier: string,
+    fromIso: string,
+    toIso: string,
+  ): Promise<TelemetryPositionDto[]> {
+    const fromDate = new Date(fromIso);
+    const toDate = new Date(toIso);
+
+    if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime())) {
+      throw new BadRequestException(
+        'Valid ISO-8601 "from" and "to" query parameters are required.',
+      );
+    }
+    if (fromDate > toDate) {
+      throw new BadRequestException('"from" timestamp must precede "to".');
+    }
+
+    const numericId = Number(deviceIdentifier);
+    const isInt4 =
+      Number.isInteger(numericId) &&
+      numericId > 0 &&
+      numericId <= 2147483647;
+    const localDevice = await this.prisma.gpsDevice.findFirst({
+      where: {
+        tenantId,
+        OR: [
+          { id: deviceIdentifier },
+          { imei: deviceIdentifier },
+          ...(isInt4 ? [{ traccarDeviceId: numericId }] : []),
+        ],
+      },
+    });
+
+    if (!localDevice) {
+      throw new NotFoundException(
+        'Device not found within the active tenant workspace.',
+      );
+    }
+
+    if (localDevice.traccarDeviceId != null) {
+      try {
+        const params = new URLSearchParams({
+          deviceId: String(localDevice.traccarDeviceId),
+          from: fromDate.toISOString(),
+          to: toDate.toISOString(),
+        });
+        const remoteRoute = await this.requestEngine<EnginePosition[]>(
+          `/api/reports/route?${params.toString()}`,
+        );
+
+        if (Array.isArray(remoteRoute) && remoteRoute.length > 0) {
+          return remoteRoute.map((pos) => ({
+            deviceId: localDevice.id,
+            vehicleId: localDevice.vehicleId,
+            imei: localDevice.imei,
+            latitude: pos.latitude,
+            longitude: pos.longitude,
+            altitude: pos.altitude ?? 0,
+            speedKmh: Number(((pos.speed ?? 0) * KNOTS_TO_KMH).toFixed(2)),
+            course: pos.course ?? 0,
+            ignition: Boolean(pos.attributes?.ignition),
+            fixTime: pos.fixTime,
+            source: 'live-engine',
+          }));
+        }
+      } catch (error) {
+        this.logger.warn(
+          `Falling back to PostgreSQL position history for device ${localDevice.imei}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+
+    const dbPositions = await this.prisma.position.findMany({
+      where: {
+        tenantId,
+        gpsDeviceId: localDevice.id,
+        fixTime: {
+          gte: fromDate,
+          lte: toDate,
+        },
+      },
+      orderBy: { fixTime: 'asc' },
+    });
+
+    return dbPositions.map((pos) => ({
+      deviceId: localDevice.id,
+      vehicleId: pos.vehicleId,
+      imei: localDevice.imei,
+      latitude: pos.latitude,
+      longitude: pos.longitude,
+      altitude: pos.altitude,
+      speedKmh: pos.speedKmh,
+      course: pos.course,
+      ignition: pos.ignition,
+      fixTime: pos.fixTime.toISOString(),
+      source: 'database-cache',
+    }));
+  }
+
+  /**
+   * Ensures a device exists inside the local telemetry engine (used by MockDataService
+   * and device provisioning flows). Returns null gracefully if engine auth is not yet initialized.
+   */
+  async ensureDevice(
+    name: string,
+    uniqueId: string,
+  ): Promise<EngineDevice | null> {
+    try {
+      const existing = await this.requestEngine<EngineDevice[]>(
+        `/api/devices?uniqueId=${encodeURIComponent(uniqueId)}`,
+      );
+      if (Array.isArray(existing) && existing.length > 0) {
+        return existing[0];
+      }
+
+      return await this.requestEngine<EngineDevice>('/api/devices', {
+        method: 'POST',
+        body: JSON.stringify({ name, uniqueId }),
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Could not provision device ${uniqueId} in telemetry engine: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Pushes a simulated GPS packet into the telemetry engine via the FleetPulse Location Protocol
+   * listener (default port 5055).
+   */
+  async injectLocationPacket(payload: LocationPacketPayload): Promise<boolean> {
+    const speedKnots = payload.speedKmh / KNOTS_TO_KMH;
+    const timestampSeconds = Math.floor(
+      (payload.timestampMs ?? Date.now()) / 1000,
+    );
+
+    const params = new URLSearchParams({
+      id: payload.uniqueId,
+      lat: payload.latitude.toFixed(6),
+      lon: payload.longitude.toFixed(6),
+      speed: speedKnots.toFixed(2),
+      bearing: payload.bearing.toFixed(1),
+      altitude: String(payload.altitude ?? 25),
+      timestamp: String(timestampSeconds),
+      ignition: String(payload.ignition ?? payload.speedKmh > 0),
+    });
+
+    if (payload.batteryLevel !== undefined) {
+      params.set('batt', String(payload.batteryLevel));
+    }
+
+    try {
+      const response = await fetch(`${this.ingestUrl}/?${params.toString()}`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(4000),
+      });
+      return response.ok;
+    } catch (error) {
+      this.logger.warn(
+        `FleetPulse location packet ingestion failed for ${payload.uniqueId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Sends a remote telemetry command (e.g., engineStop, engineResume, positionSingle)
+   * strictly scoped to a vehicle owned by tenantId.
+   */
+  async sendCommand(
+    tenantId: string,
+    vehicleId: string,
+    commandType: string,
+    notes?: string,
+  ) {
+    const vehicle = await this.prisma.vehicle.findFirst({
+      where: { id: vehicleId, tenantId },
+      include: { gpsDevice: true },
+    });
+
+    if (!vehicle) {
+      throw new NotFoundException(
+        'Vehicle not found within the active tenant workspace.',
+      );
+    }
+
+    let engineDispatched = false;
+    if (vehicle.gpsDevice?.traccarDeviceId != null) {
+      try {
+        await this.requestEngine('/api/commands/send', {
+          method: 'POST',
+          body: JSON.stringify({
+            deviceId: vehicle.gpsDevice.traccarDeviceId,
+            type: commandType,
+            attributes: notes ? { data: notes } : {},
+          }),
+        });
+        engineDispatched = true;
+      } catch (error) {
+        this.logger.warn(
+          `Telemetry engine command dispatch fell back to local state for ${vehicle.registrationNumber}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+
+    // Apply immobilizer state updates locally for tenant visibility + Teltonika D002 audit metadata
+    if (commandType === 'engineStop' || commandType === 'engineResume') {
+      await this.prisma.vehicle.updateMany({
+        where: { id: vehicle.id, tenantId },
+        data: { isImmobilized: commandType === 'engineStop' },
+      });
+    }
+
+    const status = engineDispatched ? 'DISPATCHED' : 'QUEUED_LOCAL';
+    const teltonikaPayload =
+      commandType === 'engineStop'
+        ? 'setdigout 1 (D002)'
+        : commandType === 'engineResume'
+          ? 'setdigout 0 (D002)'
+          : commandType === 'unlockDoors' || commandType === 'DOOR_UNLOCK'
+            ? 'setdigout 01 (E-Lock Unlock)'
+            : commandType === 'DOOR_LOCK'
+              ? 'setdigout 10 (E-Lock Lock)'
+              : commandType === 'setInterval'
+                ? `setparam 10050:${notes || '30'}`
+              : commandType === 'positionSingle'
+                ? 'ggps'
+                : null;
+
+    await this.prisma.commandLog.create({
+      data: {
+        tenantId,
+        vehicleId: vehicle.id,
+        gpsDeviceId: vehicle.gpsDevice?.id ?? null,
+        commandType,
+        notes: [notes, teltonikaPayload].filter(Boolean).join(' | ') || null,
+        status,
+        engineDispatched,
+        sentBy: 'operator@fleetpulse.com.au',
+      },
+    });
+
+    return {
+      tenantId,
+      vehicleId: vehicle.id,
+      registrationNumber: vehicle.registrationNumber,
+      imei: vehicle.gpsDevice?.imei ?? null,
+      commandType,
+      teltonikaPayload,
+      engineDispatched,
+      status,
+      sentAt: new Date().toISOString(),
+    };
+  }
+
+  async listCommandLogs(tenantId: string) {
+    return this.prisma.commandLog.findMany({
+      where: { tenantId },
+      include: {
+        vehicle: { select: { registrationNumber: true, name: true, isImmobilized: true } },
+        gpsDevice: { select: { imei: true, protocol: true, model: true } },
+      },
+      orderBy: { sentAt: 'desc' },
+      take: 100,
+    });
+  }
+
+  async getDeviceHealth(tenantId: string) {
+    const devices = await this.prisma.gpsDevice.findMany({
+      where: { tenantId },
+      include: {
+        vehicle: { select: { registrationNumber: true, name: true, branchName: true, status: true } },
+        positions: { orderBy: { fixTime: 'desc' }, take: 1, select: { attributes: true, fixTime: true } },
+        errorLogs: { orderBy: { at: 'desc' }, take: 1, select: { errorCode: true, description: true, at: true } },
+      },
+      orderBy: [{ isFaulty: 'desc' }, { isOnline: 'asc' }, { imei: 'asc' }],
+      take: 250,
+    });
+
+    const summary = {
+      total: devices.length,
+      online: devices.filter((d) => d.isOnline && !d.isFaulty).length,
+      offline: devices.filter((d) => !d.isOnline && !d.isFaulty).length,
+      faulty: devices.filter((d) => d.isFaulty).length,
+    };
+
+    return {
+      tenantId,
+      summary,
+      devices: devices.map((d) => {
+        const attrs = (d.positions[0]?.attributes ?? {}) as Record<string, unknown>;
+        return {
+          id: d.id,
+          imei: d.imei,
+          registrationNumber: d.vehicle?.registrationNumber ?? 'UNASSIGNED',
+          vehicleName: d.vehicle?.name ?? 'Unpaired Hardware',
+          branchName: d.vehicle?.branchName ?? '—',
+          model: d.model ?? 'FP-PRO-4G',
+          protocol: d.protocol,
+          firmware: d.model?.includes('EV') ? 'v3.28.04.EV' : 'v03.29.00.Rev.14',
+          signalStrength: d.isFaulty ? '18%' : d.isOnline ? `${74 + (d.imei.charCodeAt(13) % 24)}%` : '0%',
+          batteryPct: Number(attrs.batteryLevel ?? (d.isFaulty ? 11 : d.isOnline ? 92 : 48)),
+          isOnline: d.isOnline,
+          isFaulty: d.isFaulty,
+          lastSeen: d.lastCommunicationAt?.toISOString() ?? null,
+          lastErrorCode: d.errorLogs[0]?.errorCode ?? null,
+          lastErrorDesc: d.errorLogs[0]?.description ?? null,
+        };
+      }),
+    };
+  }
+}

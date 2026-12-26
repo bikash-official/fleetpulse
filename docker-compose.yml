@@ -1,0 +1,56 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: fleetpulse-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: fleetdb
+    ports:
+      - "5432:5432"
+    volumes:
+      - fleetpulse_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d fleetdb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: fleetpulse-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - fleetpulse_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Open-source telemetry engine (Apache 2.0) used as an infrastructure
+  # dependency, similar to PostgreSQL. All FleetPulse application logic
+  # is original NestJS/Next.js code in /backend and /fleet-platform.
+  traccar:
+    image: traccar/traccar:6.18.1
+    container_name: fleetpulse-telemetry-engine
+    restart: unless-stopped
+    ports:
+      - "8082:8082"
+      - "5055:5055"
+      - "5000-5150:5000-5150"
+      - "5000-5150:5000-5150/udp"
+    volumes:
+      - fleetpulse_telemetry_logs:/opt/traccar/logs
+
+volumes:
+  fleetpulse_postgres_data:
+    driver: local
+  fleetpulse_redis_data:
+    driver: local
+  fleetpulse_telemetry_logs:
+    driver: local

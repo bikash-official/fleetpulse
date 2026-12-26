@@ -1,0 +1,48 @@
+{
+  "brand": {
+    "name": "FleetPulse",
+    "subtitle": "इन्टरप्राइज टेलिम्याटिक्स",
+    "regionLabel": "नेपाल / सिड्नी क्षेत्र"
+  },
+  "nav": {
+    "command": "कमान्ड",
+    "more": "थप मोड्युलहरू",
+    "dashboard": "ड्यासबोर्ड",
+    "tracking": "लाइभ ट्र्याकिङ",
+    "reports": "रिपोर्टहरू",
+    "charts": "चार्टहरू",
+    "settings": "सेटिङहरू",
+    "bms": "ईभी बीएमएस",
+    "alerts": "अलर्टहरू",
+    "commands": "कमान्डहरू",
+    "deviceHealth": "डिभाइस स्वास्थ्य",
+    "fuel": "इन्धन",
+    "drivers": "चालकहरू",
+    "elog": "ई-लग",
+    "crm": "सीआरएम टिकट",
+    "cloudDownload": "क्लाउड डाउनलोड",
+    "documents": "कागजातहरू",
+    "invoices": "बिलिङ र इनभ्वाइस",
+    "developer": "डेभलपर पोर्टल",
+    "dvir": "डीभीआईआर निरीक्षण",
+    "video": "भिडियो टेलिम्याटिक्स",
+    "routes": "रुट अप्टिमाइजेसन",
+    "maintenance": "एआई मर्मत",
+    "customReports": "रिपोर्ट बिल्डर",
+    "terms": "नियम र गोपनीयता",
+    "live": "लाइभ"
+  },
+  "topbar": {
+    "searchPlaceholder": "प्लेट, IMEI खोज्नुहोस्...",
+    "changePassword": "पासवर्ड परिवर्तन",
+    "customisation": "कस्टमाइजेसन",
+    "setSubUser": "सब-युजर सेट",
+    "applications": "एप्लिकेसनहरू",
+    "superAdmin": "सुपर-एडमिन प्यानल",
+    "terms": "नियम र सर्तहरू",
+    "logout": "लगआउट",
+    "language": "भाषा",
+    "defaultTier": "डिफल्ट",
+    "notifications": "पढ्न बाँकी अलर्टहरू"
+  }
+}

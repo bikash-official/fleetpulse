@@ -1,0 +1,48 @@
+{
+  "brand": {
+    "name": "FleetPulse",
+    "subtitle": "Enterprise Telematics",
+    "regionLabel": "Sydney AU Region"
+  },
+  "nav": {
+    "command": "Command",
+    "more": "More Modules",
+    "dashboard": "Dashboard",
+    "tracking": "Tracking",
+    "reports": "Reports",
+    "charts": "Charts",
+    "settings": "Settings",
+    "bms": "EV BMS",
+    "alerts": "Alerts",
+    "commands": "Commands",
+    "deviceHealth": "Device Health",
+    "fuel": "Fuel",
+    "drivers": "Drivers",
+    "elog": "E-Log",
+    "crm": "CRM Tickets",
+    "cloudDownload": "Cloud Download",
+    "documents": "Documents",
+    "invoices": "Billing & Invoices",
+    "developer": "Developer Portal",
+    "dvir": "DVIR (HVNL)",
+    "video": "Video Telematics",
+    "routes": "Routes",
+    "maintenance": "AI Maintenance",
+    "customReports": "Report Builder",
+    "terms": "Terms & Privacy",
+    "live": "Live"
+  },
+  "topbar": {
+    "searchPlaceholder": "Search plate, IMEI...",
+    "changePassword": "Change Password",
+    "customisation": "Customisation",
+    "setSubUser": "Set Sub-user",
+    "applications": "Applications",
+    "superAdmin": "Super-Admin Panel",
+    "terms": "Terms & Conditions",
+    "logout": "Logout",
+    "language": "Lang",
+    "defaultTier": "Default",
+    "notifications": "Unacknowledged Alerts"
+  }
+}

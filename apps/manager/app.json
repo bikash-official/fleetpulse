@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "FleetPulse Manager",
+    "slug": "fleetpulse-manager",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "splash": { "backgroundColor": "#0B1E3B" },
+    "ios": { "bundleIdentifier": "au.com.fleetpulse.manager", "supportsTablet": true },
+    "android": { "package": "au.com.fleetpulse.manager" }
+  }
+}

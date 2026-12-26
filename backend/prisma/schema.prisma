@@ -1,0 +1,1783 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum VehicleStatus {
+  RUNNING
+  IDLE
+  STOPPED
+  INACTIVE
+  NO_DATA
+}
+
+model Tenant {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  isActive  Boolean  @default(true)
+  abn                  String?
+  region               String    @default("ap-southeast-2")
+  gstRate              Float     @default(0.1)
+  gstRegistered        Boolean   @default(true)
+  logoUrl              String?
+  themeJson            Json?
+  sidebarTitle         String    @default("FleetPulse")
+  brandColor           String    @default("#0B1E3B")
+  defaultAppTier       String    @default("STANDARD")
+  locale               String    @default("en")
+  currency             String    @default("AUD")
+  smsSenderId          String    @default("FleetPulse")
+  planCode             String    @default("PLAN-ENTERPRISE")
+  billingStatus        String    @default("TRIAL")
+  trialEndsAt          DateTime? @db.Timestamptz(6)
+  stripeCustomerId     String?
+  stripeSubscriptionId String?
+  pastDueSince         DateTime? @db.Timestamptz(6)
+  failedPaymentCount   Int       @default(0)
+  termsAcceptedAt      DateTime? @db.Timestamptz(6)
+  termsVersion         String?
+  ssoConfig            Json?
+  onboardingStep       Int       @default(0)
+  onboardingCompleted  Boolean   @default(false)
+  resellerId           String?
+  createdAt            DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  reseller             Reseller?              @relation(fields: [resellerId], references: [id], onDelete: SetNull)
+
+  users                User[]
+  vehicles             Vehicle[]
+  gpsDevices           GpsDevice[]
+  positions            Position[]
+  drivers              Driver[]
+  driverAssignments    DriverAssignment[]
+  trips                Trip[]
+  geofences            Geofence[]
+  geofenceEvents       GeofenceEvent[]
+  alerts               Alert[]
+  alertRules           AlertRule[]
+  alertDeliveries      AlertDelivery[]
+  reminders            Reminder[]
+  announcements        Announcement[]
+  tickets              Ticket[]
+  technicians          Technician[]
+  technicianTasks      TechnicianTask[]
+  technicianLeaves     TechnicianLeave[]
+  tariffPlans          TariffPlan[]
+  parts                Part[]
+  vendors              Vendor[]
+  apiKeys              ApiKey[]
+  expenseCategories    ExpenseCategory[]
+  expenses             Expense[]
+  fuelRecords          FuelRecord[]
+  bmsReadings          BmsReading[]
+  obdReadings          ObdReading[]
+  temperatureReadings  TemperatureReading[]
+  rfidScans            RfidScan[]
+  documents            Document[]
+  elogEntries          ELogEntry[]
+  elogViolations       ELogViolation[]
+  elogUnlockRequests   ELogUnlockRequest[]
+  downloadRequests     DownloadRequest[]
+  auditLogs            AuditLog[]
+  userAccessLogs       UserAccessLog[]
+  deviceErrorLogs      DeviceErrorLog[]
+  scheduledReports     ScheduledReport[]
+  savedReportFilters   SavedReportFilter[]
+  commandLogs          CommandLog[]
+  emailLogs            EmailLog[]
+  invoices             Invoice[]
+  loadReadings         LoadReading[]
+  driverAttendance     DriverAttendance[]
+  dashboardLayouts     DashboardLayout[]
+  webhookEndpoints     WebhookEndpoint[]
+  webhookDeliveries    WebhookDelivery[]
+  dvirReports          DvirReport[]
+  accountingConns      AccountingConnection[]
+  dashcamDevices       DashcamDevice[]
+  videoEvents          VideoEvent[]
+  customers            Customer[]
+  shipments            Shipment[]
+  plannedRoutes        PlannedRoute[]
+  maintenancePreds     MaintenancePrediction[]
+  reportTemplates      ReportTemplate[]
+  fuelSensors          FuelSensor[]
+  fuelSensorReadings   FuelSensorReading[]
+  fuelAdjustments      FuelAdjustment[]
+  branches             Branch[]
+  simCarriers          SimCarrier[]
+  simResources         SimResource[]
+  locationRequestLogs  LocationRequestLog[]
+  addressBookEntries   AddressBookEntry[]
+  alertEscalationRules AlertEscalationRule[]
+  ticketComments       TicketComment[]
+
+  @@index([resellerId])
+  @@map("tenants")
+}
+
+model User {
+  id                 String    @id @default(cuid())
+  tenantId           String
+  email              String
+  name               String
+  role               String    @default("OPERATOR")
+  passwordHash       String
+  mustChangePassword Boolean   @default(false)
+  parentUserId       String?
+  preferences        Json?
+  termsAcceptedAt    DateTime? @db.Timestamptz(6)
+  termsVersion       String?
+  createdAt          DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt          DateTime? @db.Timestamptz(6)
+
+  tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  auditLogs  AuditLog[]
+  accessLogs UserAccessLog[]
+
+  @@unique([tenantId, email])
+  @@index([tenantId])
+  @@index([tenantId, deletedAt])
+  @@map("users")
+}
+
+model Vehicle {
+  id                 String        @id @default(cuid())
+  tenantId           String
+  registrationNumber String
+  name               String
+  companyName        String        @default("FleetPulse Operations")
+  branchName         String        @default("Sydney Metro Hub")
+  vehicleGroup       String?
+  make               String?
+  model              String?
+  year               Int?
+  vehicleType        String?
+  vin                String?
+  archivedAt         DateTime?     @db.Timestamptz(6)
+  fuelType           String        @default("DIESEL")
+  isEv               Boolean       @default(false)
+  tankCapacityL      Float?
+  odometerKm         Float         @default(0)
+  status             VehicleStatus @default(STOPPED)
+  isImmobilized      Boolean       @default(false)
+  isFaulty           Boolean       @default(false)
+  maxLoadKg          Float?
+  alertsCount        Int           @default(0)
+  lastSpeedKmh       Float         @default(0)
+  lastHeading        Float         @default(0)
+  lastLatitude       Float?
+  lastLongitude      Float?
+  lastPositionAt     DateTime?     @db.Timestamptz(6)
+  createdAt          DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime      @updatedAt @db.Timestamptz(6)
+  deletedAt          DateTime?     @db.Timestamptz(6)
+
+  tenant              Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  gpsDevice           GpsDevice?
+  positions           Position[]
+  drivers             Driver[]
+  driverAssignments   DriverAssignment[]
+  trips               Trip[]
+  geofenceEvents      GeofenceEvent[]
+  alerts              Alert[]
+  reminders           Reminder[]
+  tickets             Ticket[]
+  technicianTasks     TechnicianTask[]
+  expenses            Expense[]
+  fuelRecords         FuelRecord[]
+  bmsReadings         BmsReading[]
+  obdReadings         ObdReading[]
+  temperatureReadings TemperatureReading[]
+  rfidScans           RfidScan[]
+  elogEntries         ELogEntry[]
+  commandLogs         CommandLog[]
+  loadReadings        LoadReading[]
+  dvirReports         DvirReport[]
+  dashcamDevices      DashcamDevice[]
+  shipments           Shipment[]
+  plannedRoutes       PlannedRoute[]
+  maintenancePreds    MaintenancePrediction[]
+  fuelSensors         FuelSensor[]
+  fuelSensorReadings  FuelSensorReading[]
+  fuelAdjustments     FuelAdjustment[]
+  simResources        SimResource[]
+  locationRequestLogs LocationRequestLog[]
+
+  @@unique([tenantId, registrationNumber])
+  @@index([tenantId, status])
+  @@index([tenantId, companyName, branchName])
+  @@index([tenantId, lastPositionAt])
+  @@index([tenantId, isEv])
+  @@index([tenantId, deletedAt])
+  @@map("vehicles")
+}
+
+model GpsDevice {
+  id                  String    @id @default(cuid())
+  tenantId            String
+  vehicleId           String?   @unique
+  imei                String
+  traccarDeviceId     Int?
+  protocol            String    @default("osmand")
+  model               String?
+  isOnline            Boolean   @default(false)
+  isFaulty            Boolean   @default(false)
+  hasElock            Boolean   @default(false)
+  lastCommunicationAt DateTime? @db.Timestamptz(6)
+  createdAt           DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(6)
+
+  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle     Vehicle?         @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  positions   Position[]
+  errorLogs   DeviceErrorLog[]
+  commandLogs CommandLog[]
+
+  @@unique([tenantId, imei])
+  @@index([tenantId, traccarDeviceId])
+  @@index([tenantId, isFaulty])
+  @@map("gps_devices")
+}
+
+model Position {
+  id          String   @id @default(cuid())
+  tenantId    String
+  gpsDeviceId String
+  vehicleId   String
+  latitude    Float
+  longitude   Float
+  altitude    Float    @default(0)
+  speedKmh    Float    @default(0)
+  course      Float    @default(0)
+  ignition    Boolean  @default(false)
+  valid       Boolean  @default(true)
+  attributes  Json?
+  fixTime     DateTime @db.Timestamptz(6)
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  gpsDevice GpsDevice @relation(fields: [gpsDeviceId], references: [id], onDelete: Cascade)
+  vehicle   Vehicle   @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, vehicleId, fixTime(sort: Desc)])
+  @@index([tenantId, gpsDeviceId, fixTime(sort: Desc)])
+  @@index([tenantId, fixTime(sort: Desc)])
+  @@map("positions")
+}
+
+model Driver {
+  id                String    @id @default(cuid())
+  tenantId          String
+  assignedVehicleId String?
+  name              String
+  email             String?
+  phone             String
+  licenseNumber     String
+  licenseClass      String    @default("HC")
+  licenseExpiry     DateTime? @db.Timestamptz(6)
+  photoUrl          String?
+  rfidId            String?
+  rating            Float     @default(4.6)
+  status            String    @default("ACTIVE")
+  safetyScore       Float     @default(92)
+  consentCapturedAt DateTime? @db.Timestamptz(6)
+  consentNote       String?
+  createdAt         DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt         DateTime? @db.Timestamptz(6)
+
+  tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  assignedVehicle    Vehicle?            @relation(fields: [assignedVehicleId], references: [id], onDelete: SetNull)
+  assignments        DriverAssignment[]
+  trips              Trip[]
+  reminders          Reminder[]
+  rfidScans          RfidScan[]
+  elogEntries        ELogEntry[]
+  elogViolations     ELogViolation[]
+  elogUnlockRequests ELogUnlockRequest[]
+  attendanceRecords  DriverAttendance[]
+  dvirReports        DvirReport[]
+  shipments          Shipment[]
+  plannedRoutes      PlannedRoute[]
+  fuelRecords        FuelRecord[]
+
+  @@unique([tenantId, licenseNumber])
+  @@index([tenantId, status])
+  @@index([tenantId, rfidId])
+  @@index([tenantId, deletedAt])
+  @@map("drivers")
+}
+
+model DriverAssignment {
+  id              String    @id @default(cuid())
+  tenantId        String
+  driverId        String
+  vehicleId       String
+  assignedAt      DateTime  @default(now()) @db.Timestamptz(6)
+  unassignedAt    DateTime? @db.Timestamptz(6)
+  consentAccepted Boolean   @default(false)
+  consentNote     String?
+  createdAt       DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt       DateTime? @db.Timestamptz(6)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  driver  Driver  @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, driverId, assignedAt(sort: Desc)])
+  @@index([tenantId, vehicleId, assignedAt(sort: Desc)])
+  @@index([tenantId, deletedAt])
+  @@map("driver_assignments")
+}
+
+model Trip {
+  id             String    @id @default(cuid())
+  tenantId       String
+  code           String
+  vehicleId      String
+  driverId       String?
+  startAt        DateTime  @db.Timestamptz(6)
+  endAt          DateTime  @db.Timestamptz(6)
+  startLat       Float
+  startLon       Float
+  endLat         Float
+  endLon         Float
+  startAddress   String?
+  endAddress     String?
+  distanceKm     Float
+  maxSpeed       Float
+  avgSpeed       Float
+  idleMin        Float     @default(0)
+  classification String    @default("BUSINESS")
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt      DateTime? @db.Timestamptz(6)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  driver  Driver? @relation(fields: [driverId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, vehicleId, startAt(sort: Desc)])
+  @@index([tenantId, driverId, startAt(sort: Desc)])
+  @@index([tenantId, startAt(sort: Desc)])
+  @@index([tenantId, deletedAt])
+  @@map("trips")
+}
+
+model Geofence {
+  id           String    @id @default(cuid())
+  tenantId     String
+  name         String
+  description  String?
+  type         String    @default("POLYGON")
+  color        String    @default("#1D4ED8")
+  coordinates  Json
+  pointsJson   Json?
+  centerLat    Float?
+  centerLon    Float?
+  radiusM      Float?
+  radiusMeters Float?
+  address      String?
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt    DateTime? @db.Timestamptz(6)
+
+  tenant      Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  events      GeofenceEvent[]
+  elogEntries ELogEntry[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId, isActive])
+  @@index([tenantId, deletedAt])
+  @@map("geofences")
+}
+
+model GeofenceEvent {
+  id         String   @id @default(cuid())
+  tenantId   String
+  geofenceId String
+  vehicleId  String
+  eventType  String   @default("ENTER")
+  occurredAt DateTime @default(now()) @db.Timestamptz(6)
+  latitude   Float
+  longitude  Float
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  geofence Geofence @relation(fields: [geofenceId], references: [id], onDelete: Cascade)
+  vehicle  Vehicle  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, occurredAt(sort: Desc)])
+  @@index([tenantId, geofenceId])
+  @@index([tenantId, vehicleId])
+  @@index([tenantId, vehicleId, occurredAt(sort: Desc)])
+  @@map("geofence_events")
+}
+
+model Alert {
+  id             String    @id @default(cuid())
+  tenantId       String
+  code           String
+  vehicleId      String?
+  ruleId         String?
+  type           String
+  severity       String    @default("WARNING")
+  priority       String    @default("MEDIUM")
+  message        String
+  isAcknowledged Boolean   @default(false)
+  ackAt          DateTime? @db.Timestamptz(6)
+  ackBy          String?
+  driverId       String?
+  locationSource String?
+  latitude       Float?
+  longitude      Float?
+  assignedUserId String?
+  resolvedAt     DateTime? @db.Timestamptz(6)
+  resolvedBy     String?
+  resolutionNote String?
+  occurredAt     DateTime  @default(now()) @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt      DateTime? @db.Timestamptz(6)
+
+  tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle    Vehicle?        @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  rule       AlertRule?      @relation(fields: [ruleId], references: [id], onDelete: SetNull)
+  deliveries AlertDelivery[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, severity, occurredAt(sort: Desc)])
+  @@index([tenantId, isAcknowledged])
+  @@index([tenantId, priority, isAcknowledged])
+  @@index([tenantId, vehicleId, occurredAt(sort: Desc)])
+  @@index([tenantId, deletedAt])
+  @@map("alerts")
+}
+
+model AlertRule {
+  id             String    @id @default(cuid())
+  tenantId       String
+  code           String
+  name           String
+  ruleType       String
+  thresholdValue Float?
+  thresholdUnit  String?
+  channels       Json?
+  notifyEmail    Boolean   @default(true)
+  notifySms      Boolean   @default(false)
+  isEnabled      Boolean   @default(true)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt      DateTime? @db.Timestamptz(6)
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  alerts Alert[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, isEnabled])
+  @@index([tenantId, deletedAt])
+  @@map("alert_rules")
+}
+
+model AlertDelivery {
+  id           String   @id @default(cuid())
+  tenantId     String
+  alertId      String
+  channel      String
+  status       String   @default("SENT")
+  recipient    String?
+  errorMessage String?
+  at           DateTime @default(now()) @db.Timestamptz(6)
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  alert  Alert  @relation(fields: [alertId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, alertId, at(sort: Desc)])
+  @@index([tenantId, channel, status])
+  @@map("alert_deliveries")
+}
+
+model Reminder {
+  id           String    @id @default(cuid())
+  tenantId     String
+  code         String
+  vehicleId    String?
+  driverId     String?
+  title        String
+  reminderType String    @default("MAINTENANCE")
+  dueDate      DateTime  @db.Timestamptz(6)
+  odometerDue  Int?
+  status       String    @default("UPCOMING")
+  notes        String?
+  ackHistory   Json?
+  createdAt    DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt    DateTime? @db.Timestamptz(6)
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  driver  Driver?  @relation(fields: [driverId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status, dueDate])
+  @@index([tenantId, deletedAt])
+  @@map("reminders")
+}
+
+model Announcement {
+  id          String    @id @default(cuid())
+  tenantId    String
+  code        String
+  title       String
+  message     String
+  audience    String    @default("ALL")
+  isActive    Boolean   @default(true)
+  sentAt      DateTime? @db.Timestamptz(6)
+  publishedAt DateTime  @default(now()) @db.Timestamptz(6)
+  expiresAt   DateTime? @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt   DateTime? @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, isActive])
+  @@index([tenantId, deletedAt])
+  @@map("announcements")
+}
+
+model Ticket {
+  id          String    @id @default(cuid())
+  tenantId    String
+  code        String
+  vehicleId   String?
+  subject     String
+  description String?
+  category    String    @default("HARDWARE")
+  source      String    @default("WEB")
+  priority    String    @default("MEDIUM")
+  status      String    @default("CLOSED")
+  assignee    String?
+  assigneeId  String?
+  resolvedAt  DateTime? @db.Timestamptz(6)
+  closedAt    DateTime? @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt   DateTime? @db.Timestamptz(6)
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  comments TicketComment[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status])
+  @@index([tenantId, source])
+  @@index([tenantId, deletedAt])
+  @@map("tickets")
+}
+
+model Technician {
+  id                 String    @id @default(cuid())
+  tenantId           String
+  code               String
+  name               String
+  email              String
+  phone              String
+  specialty          String    @default("GPS_INSTALLER")
+  skills             String[]  @default([])
+  region             String    @default("Sydney Metro")
+  availabilityStatus String    @default("AVAILABLE")
+  leaveFrom          DateTime? @db.Timestamptz(6)
+  leaveTo            DateTime? @db.Timestamptz(6)
+  leaveReason        String?
+  createdAt          DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt          DateTime? @db.Timestamptz(6)
+
+  tenant Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tasks  TechnicianTask[]
+  leaves TechnicianLeave[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, availabilityStatus])
+  @@index([tenantId, deletedAt])
+  @@map("technicians")
+}
+
+model TechnicianTask {
+  id           String    @id @default(cuid())
+  tenantId     String
+  code         String
+  technicianId String
+  vehicleId    String?
+  title        String
+  taskType     String    @default("INSPECTION")
+  status       String    @default("SCHEDULED")
+  scheduledFor DateTime  @db.Timestamptz(6)
+  dueDate      DateTime? @db.Timestamptz(6)
+  costAud      Float     @default(0)
+  completedAt  DateTime? @db.Timestamptz(6)
+  notes        String?
+  createdAt    DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt    DateTime? @db.Timestamptz(6)
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  technician Technician @relation(fields: [technicianId], references: [id], onDelete: Restrict)
+  vehicle    Vehicle?   @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status, scheduledFor])
+  @@index([tenantId, deletedAt])
+  @@map("technician_tasks")
+}
+
+model TechnicianLeave {
+  id           String    @id @default(cuid())
+  tenantId     String
+  code         String
+  technicianId String
+  startDate    DateTime  @db.Timestamptz(6)
+  endDate      DateTime  @db.Timestamptz(6)
+  reason       String
+  status       String    @default("APPROVED")
+  createdAt    DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt    DateTime? @db.Timestamptz(6)
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  technician Technician @relation(fields: [technicianId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, technicianId, startDate])
+  @@index([tenantId, deletedAt])
+  @@map("technician_leaves")
+}
+
+model TariffPlan {
+  id              String    @id @default(cuid())
+  tenantId        String
+  code            String
+  name            String
+  monthlyPriceAud Float
+  maxVehicles     Int
+  features        Json
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt       DateTime? @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, isActive])
+  @@index([tenantId, deletedAt])
+  @@map("tariff_plans")
+}
+
+model Part {
+  id            String    @id @default(cuid())
+  tenantId      String
+  sku           String
+  name          String
+  category      String    @default("TELEMATICS")
+  unitPriceAud  Float
+  stockQuantity Int       @default(0)
+  reorderLevel  Int       @default(5)
+  location      String?
+  createdAt     DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt     DateTime? @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, sku])
+  @@index([tenantId, category])
+  @@index([tenantId, deletedAt])
+  @@map("parts")
+}
+
+model Vendor {
+  id          String    @id @default(cuid())
+  tenantId    String
+  code        String
+  name        String
+  contactName String?
+  email       String?
+  phone       String?
+  serviceType String    @default("MAINTENANCE")
+  createdAt   DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt   DateTime? @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, deletedAt])
+  @@map("vendors")
+}
+
+model ApiKey {
+  id         String    @id @default(cuid())
+  tenantId   String
+  name       String
+  keyPrefix  String
+  keyHash    String
+  scopes     String[]  @default(["read:fleet"])
+  lastUsedAt DateTime? @db.Timestamptz(6)
+  revokedAt  DateTime? @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt  DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt  DateTime? @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, keyHash])
+  @@index([tenantId, revokedAt])
+  @@index([tenantId, deletedAt])
+  @@map("api_keys")
+}
+
+model ExpenseCategory {
+  id          String    @id @default(cuid())
+  tenantId    String
+  code        String
+  name        String
+  description String?
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt   DateTime? @db.Timestamptz(6)
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  expenses Expense[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, deletedAt])
+  @@map("expense_categories")
+}
+
+model Expense {
+  id          String    @id @default(cuid())
+  tenantId    String
+  code        String?
+  categoryId  String
+  vehicleId   String?
+  driverId    String?
+  amountAud   Float
+  budgetAud   Float?
+  approved    Boolean   @default(true)
+  approvedBy  String?
+  approvedAt  DateTime? @db.Timestamptz(6)
+  receiptUrl  String?
+  isActual    Boolean   @default(true)
+  description String?
+  incurredAt  DateTime  @default(now()) @db.Timestamptz(6)
+  notes       String?
+  createdAt   DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt   DateTime? @db.Timestamptz(6)
+
+  tenant   Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  category ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  vehicle  Vehicle?        @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, incurredAt(sort: Desc)])
+  @@index([tenantId, categoryId])
+  @@index([tenantId, vehicleId])
+  @@index([tenantId, deletedAt])
+  @@map("expenses")
+}
+
+model FuelRecord {
+  id            String    @id @default(cuid())
+  tenantId      String
+  code          String
+  vehicleId     String
+  driverId      String?
+  liters        Float
+  costAud       Float
+  type          String    @default("REFILL")
+  fuelType      String    @default("DIESEL")
+  unit          String    @default("L")
+  unitPrice     Float?
+  paymentMethod String?
+  receiptUrl    String?
+  notes         String?
+  isFullTank    Boolean   @default(true)
+  source        String    @default("CAN")
+  odometerKm    Float?
+  stationName   String?
+  voidedAt      DateTime? @db.Timestamptz(6)
+  voidedBy      String?
+  voidReason    String?
+  createdBy     String?
+  updatedBy     String?
+  at            DateTime  @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt     DateTime? @db.Timestamptz(6)
+
+  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle     Vehicle          @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  driver      Driver?          @relation(fields: [driverId], references: [id], onDelete: SetNull)
+  adjustments FuelAdjustment[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, vehicleId, at(sort: Desc)])
+  @@index([tenantId, driverId, at(sort: Desc)])
+  @@index([tenantId, fuelType, at(sort: Desc)])
+  @@index([tenantId, type, at(sort: Desc)])
+  @@index([tenantId, deletedAt])
+  @@map("fuel_records")
+}
+
+model FuelSensor {
+  id                String    @id @default(cuid())
+  tenantId          String
+  vehicleId         String
+  sensorCode        String
+  sensorType        String    @default("CAPACITIVE")
+  tankCapacityL     Float     @default(80)
+  unit              String    @default("L")
+  calibrationStatus String    @default("CALIBRATED")
+  calibratedAt      DateTime? @db.Timestamptz(6)
+  healthStatus      String    @default("HEALTHY")
+  lastReadingAt     DateTime? @db.Timestamptz(6)
+  lastLevelPct      Float?
+  lastVolumeL       Float?
+  errorMessage      String?
+  createdAt         DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt         DateTime? @db.Timestamptz(6)
+
+  tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle     Vehicle             @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  readings    FuelSensorReading[]
+  adjustments FuelAdjustment[]
+
+  @@unique([tenantId, sensorCode])
+  @@index([tenantId, vehicleId])
+  @@index([tenantId, healthStatus])
+  @@index([tenantId, deletedAt])
+  @@map("fuel_sensors")
+}
+
+model FuelSensorReading {
+  id         String   @id @default(cuid())
+  tenantId   String
+  sensorId   String
+  vehicleId  String
+  levelPct   Float
+  volumeL    Float?
+  rawValue   Float?
+  quality    String   @default("VALID")
+  source     String   @default("CAN")
+  recordedAt DateTime @db.Timestamptz(6)
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant  Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  sensor  FuelSensor @relation(fields: [sensorId], references: [id], onDelete: Cascade)
+  vehicle Vehicle    @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, vehicleId, recordedAt(sort: Desc)])
+  @@index([tenantId, sensorId, recordedAt(sort: Desc)])
+  @@index([tenantId, quality])
+  @@map("fuel_sensor_readings")
+}
+
+model FuelAdjustment {
+  id               String    @id @default(cuid())
+  tenantId         String
+  code             String
+  vehicleId        String
+  fuelRecordId     String?
+  sensorId         String?
+  targetDate       DateTime  @db.Timestamptz(6)
+  previousReading  Float
+  correctedReading Float
+  unit             String    @default("L")
+  delta            Float
+  reason           String
+  evidenceUrl      String?
+  status           String    @default("PENDING")
+  requestedBy      String?
+  reviewedBy       String?
+  reviewedAt       DateTime? @db.Timestamptz(6)
+  reviewNote       String?
+  createdAt        DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(6)
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle    Vehicle     @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  fuelRecord FuelRecord? @relation(fields: [fuelRecordId], references: [id], onDelete: SetNull)
+  sensor     FuelSensor? @relation(fields: [sensorId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, vehicleId, targetDate(sort: Desc)])
+  @@index([tenantId, status])
+  @@map("fuel_adjustments")
+}
+
+model BmsReading {
+  id              String   @id @default(cuid())
+  tenantId        String
+  code            String
+  vehicleId       String
+  voltage         Float
+  currentA        Float
+  socPct          Float
+  sohPct          Float
+  capacityAh      Float
+  cellVoltDiffMv  Float
+  maxTempC        Float
+  minTempC        Float    @default(22)
+  cellCount       Int      @default(96)
+  tempSensorCount Int      @default(16)
+  cellTempsJson   Json?
+  chargerStatus   String   @default("DISCHARGING")
+  at              DateTime @db.Timestamptz(6)
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, vehicleId, at(sort: Desc)])
+  @@index([tenantId, at(sort: Desc)])
+  @@map("bms_readings")
+}
+
+model ObdReading {
+  id             String   @id @default(cuid())
+  tenantId       String
+  code           String
+  vehicleId      String
+  engineTempC    Float
+  rpm            Int
+  batteryVoltage Float
+  throttlePct    Float?
+  fuelLevelPct   Float?
+  odometerKm     Float?
+  dtcCodes       String[] @default([])
+  rawParams      Json?
+  at             DateTime @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, vehicleId, at(sort: Desc)])
+  @@index([tenantId, at(sort: Desc)])
+  @@map("obd_readings")
+}
+
+model TemperatureReading {
+  id            String   @id @default(cuid())
+  tenantId      String
+  code          String
+  vehicleId     String
+  probeId       String
+  tempC         Float
+  humidityPct   Float?
+  thresholdMinC Float    @default(0)
+  thresholdMaxC Float    @default(5)
+  isExcursion   Boolean  @default(false)
+  at            DateTime @db.Timestamptz(6)
+  createdAt     DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, vehicleId, at(sort: Desc)])
+  @@index([tenantId, isExcursion])
+  @@map("temperature_readings")
+}
+
+model RfidScan {
+  id        String   @id @default(cuid())
+  tenantId  String
+  code      String
+  vehicleId String
+  driverId  String?
+  tagId     String
+  eventType String   @default("CHECK_IN")
+  at        DateTime @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  driver  Driver? @relation(fields: [driverId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, vehicleId, at(sort: Desc)])
+  @@index([tenantId, driverId, at(sort: Desc)])
+  @@map("rfid_scans")
+}
+
+model Document {
+  id         String    @id @default(cuid())
+  tenantId   String
+  code       String
+  ownerType  String
+  ownerId    String
+  name       String
+  docType    String    @default("REGISTRATION")
+  number     String
+  expiryDate DateTime  @db.Timestamptz(6)
+  fileUrl    String?
+  status     String    @default("VALID")
+  createdAt  DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt  DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt  DateTime? @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, ownerType, ownerId])
+  @@index([tenantId, expiryDate])
+  @@index([tenantId, deletedAt])
+  @@map("documents")
+}
+
+model ELogEntry {
+  id         String    @id @default(cuid())
+  tenantId   String
+  code       String
+  driverId   String
+  vehicleId  String?
+  geofenceId String?
+  date       DateTime  @db.Timestamptz(6)
+  driveHours Float
+  workHours  Float
+  restHours  Float
+  status     String    @default("COMPLIANT")
+  startLat   Float?
+  startLon   Float?
+  endLat     Float?
+  endLon     Float?
+  notes      String?
+  createdAt  DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt  DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt  DateTime? @db.Timestamptz(6)
+
+  tenant         Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  driver         Driver              @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  vehicle        Vehicle?            @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  geofence       Geofence?           @relation(fields: [geofenceId], references: [id], onDelete: SetNull)
+  violations     ELogViolation[]
+  unlockRequests ELogUnlockRequest[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, driverId, date(sort: Desc)])
+  @@index([tenantId, status])
+  @@index([tenantId, deletedAt])
+  @@map("elog_entries")
+}
+
+model ELogViolation {
+  id          String    @id @default(cuid())
+  tenantId    String
+  code        String
+  driverId    String
+  entryId     String?
+  type        String
+  severity    String    @default("HIGH")
+  description String
+  at          DateTime  @db.Timestamptz(6)
+  resolvedAt  DateTime? @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  driver Driver     @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  entry  ELogEntry? @relation(fields: [entryId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, driverId, at(sort: Desc)])
+  @@index([tenantId, type])
+  @@map("elog_violations")
+}
+
+model ELogUnlockRequest {
+  id         String    @id @default(cuid())
+  tenantId   String
+  code       String
+  driverId   String
+  entryId    String?
+  reason     String
+  status     String    @default("PENDING")
+  approvedBy String?
+  reviewedAt DateTime? @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt  DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt  DateTime? @db.Timestamptz(6)
+
+  tenant Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  driver Driver     @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  entry  ELogEntry? @relation(fields: [entryId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status])
+  @@index([tenantId, driverId])
+  @@index([tenantId, deletedAt])
+  @@map("elog_unlock_requests")
+}
+
+model DownloadRequest {
+  id            String    @id @default(cuid())
+  tenantId      String
+  code          String
+  company       String
+  branch        String
+  plateNo       String
+  channelNo     Int       @default(1)
+  task          String    @default("TELEMETRY")
+  startAt       DateTime  @db.Timestamptz(6)
+  endAt         DateTime  @db.Timestamptz(6)
+  requestedBy   String
+  status        String    @default("PENDING")
+  fileUrl       String?
+  fileSizeBytes Int?
+  errorMessage  String?
+  createdAt     DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt     DateTime? @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status, createdAt(sort: Desc)])
+  @@index([tenantId, deletedAt])
+  @@map("download_requests")
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  tenantId  String
+  code      String?
+  userId    String?
+  userEmail String?
+  action    String
+  entity    String
+  entityId  String?
+  ip        String?
+  meta      Json?
+  at        DateTime @default(now()) @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user   User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, at(sort: Desc)])
+  @@index([tenantId, entity, entityId])
+  @@map("audit_logs")
+}
+
+model UserAccessLog {
+  id        String   @id @default(cuid())
+  tenantId  String
+  code      String?
+  userId    String?
+  userEmail String?
+  at        DateTime @default(now()) @db.Timestamptz(6)
+  ip        String?
+  device    String   @default("WEB")
+  userAgent String?
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user   User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, device, at(sort: Desc)])
+  @@index([tenantId, at(sort: Desc)])
+  @@map("user_access_logs")
+}
+
+model DeviceErrorLog {
+  id          String   @id @default(cuid())
+  tenantId    String
+  code        String?
+  gpsDeviceId String
+  errorCode   Int
+  description String?
+  at          DateTime @default(now()) @db.Timestamptz(6)
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  gpsDevice GpsDevice @relation(fields: [gpsDeviceId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, gpsDeviceId, at(sort: Desc)])
+  @@index([tenantId, errorCode])
+  @@map("device_error_logs")
+}
+
+model ScheduledReport {
+  id          String    @id @default(cuid())
+  tenantId    String
+  name        String
+  category    String
+  reportType  String
+  cron        String
+  recipients  String[]  @default([])
+  format      String    @default("pdf")
+  filtersJson Json?
+  isActive    Boolean   @default(true)
+  lastRunAt   DateTime? @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt   DateTime? @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, isActive])
+  @@index([tenantId, deletedAt])
+  @@map("scheduled_reports")
+}
+
+model SavedReportFilter {
+  id          String    @id @default(cuid())
+  tenantId    String
+  userId      String?
+  category    String
+  reportType  String
+  name        String
+  filtersJson Json
+  createdAt   DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt   DateTime? @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, reportType])
+  @@index([tenantId, deletedAt])
+  @@map("saved_report_filters")
+}
+
+model CommandLog {
+  id               String   @id @default(cuid())
+  tenantId         String
+  vehicleId        String
+  gpsDeviceId      String?
+  commandType      String
+  notes            String?
+  status           String   @default("QUEUED_LOCAL")
+  engineDispatched Boolean  @default(false)
+  sentBy           String?
+  sentAt           DateTime @default(now()) @db.Timestamptz(6)
+  createdAt        DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle   Vehicle    @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  gpsDevice GpsDevice? @relation(fields: [gpsDeviceId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, vehicleId, sentAt(sort: Desc)])
+  @@index([tenantId, sentAt(sort: Desc)])
+  @@map("command_logs")
+}
+
+model EmailLog {
+  id        String   @id @default(cuid())
+  tenantId  String
+  code      String?
+  recipient String
+  subject   String
+  template  String   @default("ALERT")
+  status    String   @default("SENT")
+  at        DateTime @default(now()) @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status, at(sort: Desc)])
+  @@map("email_logs")
+}
+
+model Invoice {
+  id             String    @id @default(cuid())
+  tenantId       String
+  invoiceNumber  String
+  tariffPlanName String
+  vehicleCount   Int
+  subtotalAud    Float
+  gstAud         Float
+  totalAud       Float
+  status         String    @default("PAID")
+  periodStart    DateTime  @db.Timestamptz(6)
+  periodEnd      DateTime  @db.Timestamptz(6)
+  issuedAt       DateTime  @default(now()) @db.Timestamptz(6)
+  paidAt         DateTime? @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, invoiceNumber])
+  @@index([tenantId, issuedAt(sort: Desc)])
+  @@index([tenantId, status])
+  @@map("invoices")
+}
+
+model LoadReading {
+  id        String   @id @default(cuid())
+  tenantId  String
+  vehicleId String
+  weightKg  Float
+  maxKg     Float    @default(12000)
+  source    String   @default("ANALOG")
+  overload  Boolean  @default(false)
+  at        DateTime @default(now()) @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, vehicleId, at(sort: Desc)])
+  @@index([tenantId, overload])
+  @@map("load_readings")
+}
+
+model DriverAttendance {
+  id         String    @id @default(cuid())
+  tenantId   String
+  driverId   String
+  date       DateTime  @db.Date
+  checkInAt  DateTime  @db.Timestamptz(6)
+  checkOutAt DateTime? @db.Timestamptz(6)
+  method     String    @default("RFID")
+  hoursWorked Float    @default(0)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt  DateTime  @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, driverId, date])
+  @@index([tenantId, date(sort: Desc)])
+  @@map("driver_attendance")
+}
+
+model DashboardLayout {
+  id        String   @id @default(cuid())
+  tenantId  String
+  userId    String?
+  name      String
+  isDefault Boolean  @default(false)
+  orderJson Json
+  visible   String[] @default([])
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, userId])
+  @@map("dashboard_layouts")
+}
+
+model WebhookEndpoint {
+  id        String    @id @default(cuid())
+  tenantId  String
+  url       String
+  events    String[]  @default([])
+  secret    String
+  active    Boolean   @default(true)
+  createdAt DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt DateTime? @db.Timestamptz(6)
+
+  tenant     Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  deliveries WebhookDelivery[]
+
+  @@index([tenantId, active])
+  @@map("webhook_endpoints")
+}
+
+model WebhookDelivery {
+  id           String   @id @default(cuid())
+  tenantId     String
+  endpointId   String
+  event        String
+  payloadJson  Json
+  signature    String
+  statusCode   Int?
+  attempts     Int      @default(1)
+  status       String   @default("PENDING")
+  errorMessage String?
+  deliveredAt  DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant   Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  endpoint WebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, endpointId, deliveredAt(sort: Desc)])
+  @@map("webhook_deliveries")
+}
+
+model DvirReport {
+  id           String    @id @default(cuid())
+  tenantId     String
+  driverId     String?
+  vehicleId    String
+  type         String    @default("PRE_TRIP")
+  status       String    @default("PASS")
+  defects      Json?
+  odometerKm   Float     @default(0)
+  signatureUrl String?
+  submittedAt  DateTime? @db.Timestamptz(6)
+  reviewedAt   DateTime? @db.Timestamptz(6)
+  reviewedBy   String?
+  createdAt    DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(6)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  driver  Driver? @relation(fields: [driverId], references: [id], onDelete: SetNull)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, vehicleId, createdAt(sort: Desc)])
+  @@index([tenantId, status])
+  @@map("dvir_reports")
+}
+
+model AccountingConnection {
+  id             String    @id @default(cuid())
+  tenantId       String
+  provider       String
+  connected      Boolean   @default(false)
+  encryptedToken String?
+  accountMapping Json?
+  autoSync       Boolean   @default(false)
+  lastSyncedAt   DateTime? @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, provider])
+  @@map("accounting_connections")
+}
+
+model DashcamDevice {
+  id          String       @id @default(cuid())
+  tenantId    String
+  vehicleId   String
+  serial      String
+  type        String       @default("DUAL")
+  streamUrl   String?
+  lastEventAt DateTime?    @db.Timestamptz(6)
+  createdAt   DateTime     @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime     @updatedAt @db.Timestamptz(6)
+
+  tenant  Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle Vehicle      @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  events  VideoEvent[]
+
+  @@unique([tenantId, serial])
+  @@index([tenantId, vehicleId])
+  @@map("dashcam_devices")
+}
+
+model VideoEvent {
+  id           String    @id @default(cuid())
+  tenantId     String
+  dashcamId    String
+  type         String
+  startAt      DateTime  @db.Timestamptz(6)
+  endAt        DateTime  @db.Timestamptz(6)
+  videoUrl     String?
+  thumbnailUrl String?
+  aiConfidence Float     @default(0.85)
+  reviewedBy   String?
+  reviewedAt   DateTime? @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(6)
+
+  tenant  Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  dashcam DashcamDevice @relation(fields: [dashcamId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, type, startAt(sort: Desc)])
+  @@map("video_events")
+}
+
+model Customer {
+  id        String     @id @default(cuid())
+  tenantId  String
+  name      String
+  email     String
+  phone     String?
+  address   String?
+  createdAt DateTime   @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime   @updatedAt @db.Timestamptz(6)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  shipments Shipment[]
+
+  @@unique([tenantId, email])
+  @@map("customers")
+}
+
+model Shipment {
+  id                 String    @id @default(cuid())
+  tenantId           String
+  code               String
+  customerId         String
+  vehicleId          String?
+  driverId           String?
+  pickupAddress      String
+  deliveryAddress    String
+  status             String    @default("PENDING")
+  eta                DateTime? @db.Timestamptz(6)
+  podSignatureUrl    String?
+  podPhotoUrl        String?
+  podNote            String?
+  deliveredAt        DateTime? @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime  @updatedAt @db.Timestamptz(6)
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  vehicle  Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  driver   Driver?  @relation(fields: [driverId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, customerId, status])
+  @@map("shipments")
+}
+
+model PlannedRoute {
+  id                 String   @id @default(cuid())
+  tenantId           String
+  name               String
+  corridor           String   @default("Sydney Metro")
+  vehicleId          String?
+  driverId           String?
+  stopsJson          Json
+  optimizedOrderJson Json
+  originalDistanceKm Float    @default(0)
+  optimizedDistanceKm Float   @default(0)
+  fuelSavedPct       Float    @default(0)
+  status             String   @default("DRAFT")
+  createdAt          DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  driver  Driver?  @relation(fields: [driverId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, status])
+  @@map("planned_routes")
+}
+
+model MaintenancePrediction {
+  id                   String   @id @default(cuid())
+  tenantId             String
+  vehicleId            String
+  component            String
+  predictedFailureDate DateTime @db.Timestamptz(6)
+  confidence           String   @default("MEDIUM")
+  score                Float    @default(0.72)
+  factorsJson          Json?
+  modelVersion         String   @default("heuristic-v1")
+  status               String   @default("OPEN")
+  createdAt            DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, confidence, predictedFailureDate])
+  @@map("maintenance_predictions")
+}
+
+model ReportTemplate {
+  id          String   @id @default(cuid())
+  tenantId    String
+  name        String
+  type        String   @default("CUSTOM")
+  widgetsJson Json
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, type])
+  @@map("report_templates")
+}
+
+model Reseller {
+  id            String   @id @default(cuid())
+  code          String   @unique
+  name          String
+  contactEmail  String
+  region        String   @default("ap-southeast-2")
+  commissionPct Float    @default(15)
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(6)
+
+  tenants Tenant[]
+
+  @@map("resellers")
+}
+
+model Branch {
+  id        String   @id @default(cuid())
+  tenantId  String
+  code      String
+  name      String
+  city      String?
+  region    String   @default("ap-southeast-2")
+  address   String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+  @@map("branches")
+}
+
+model SimCarrier {
+  id         String   @id @default(cuid())
+  tenantId   String
+  code       String
+  name       String
+  country    String   @default("AU")
+  apiBaseUrl String?
+  apiMode    String   @default("MOCK")
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  simResources SimResource[]
+
+  @@unique([tenantId, code])
+  @@map("sim_carriers")
+}
+
+model SimResource {
+  id                String    @id @default(cuid())
+  tenantId          String
+  carrierId         String
+  vehicleId         String?
+  iccid             String
+  msisdn            String?
+  apn               String    @default("iot.1nce.net")
+  status            String    @default("ACTIVE")
+  trackingMode      String    @default("SIM_NETWORK_APPROX")
+  monthlyDataMb     Float     @default(0)
+  consentStatus     String    @default("GRANTED")
+  consentCapturedAt DateTime? @db.Timestamptz(6)
+  consentRevokedAt  DateTime? @db.Timestamptz(6)
+  createdAt         DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime  @updatedAt @db.Timestamptz(6)
+
+  tenant       Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  carrier      SimCarrier           @relation(fields: [carrierId], references: [id], onDelete: Restrict)
+  vehicle      Vehicle?             @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  locationLogs LocationRequestLog[]
+
+  @@unique([tenantId, iccid])
+  @@index([tenantId, vehicleId])
+  @@map("sim_resources")
+}
+
+model LocationRequestLog {
+  id            String   @id @default(cuid())
+  tenantId      String
+  simResourceId String
+  vehicleId     String?
+  provider      String
+  mode          String   @default("MOCK")
+  accuracyM     Int?
+  latitude      Float?
+  longitude     Float?
+  status        String
+  errorMessage  String?
+  requestedBy   String?
+  requestedAt   DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  simResource SimResource @relation(fields: [simResourceId], references: [id], onDelete: Cascade)
+  vehicle     Vehicle?    @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, requestedAt(sort: Desc)])
+  @@map("location_request_logs")
+}
+
+model AddressBookEntry {
+  id        String   @id @default(cuid())
+  tenantId  String
+  code      String
+  name      String
+  category  String   @default("DEPOT")
+  address   String
+  latitude  Float?
+  longitude Float?
+  notes     String?
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, code])
+  @@map("address_book_entries")
+}
+
+model AlertEscalationRule {
+  id               String   @id @default(cuid())
+  tenantId         String
+  name             String
+  priority         String   @default("HIGH")
+  escalateAfterMin Int      @default(15)
+  targetRole       String   @default("MANAGER")
+  channels         Json?
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@map("alert_escalation_rules")
+}
+
+model TicketComment {
+  id          String   @id @default(cuid())
+  tenantId    String
+  ticketId    String
+  authorEmail String
+  body        String
+  isInternal  Boolean  @default(false)
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, ticketId])
+  @@map("ticket_comments")
+}

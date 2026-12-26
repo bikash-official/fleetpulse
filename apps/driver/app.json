@@ -1,0 +1,16 @@
+{
+  "expo": {
+    "name": "FleetPulse Driver",
+    "slug": "fleetpulse-driver",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "splash": { "backgroundColor": "#0B1E3B" },
+    "ios": { "bundleIdentifier": "au.com.fleetpulse.driver", "supportsTablet": false },
+    "android": {
+      "package": "au.com.fleetpulse.driver",
+      "permissions": ["ACCESS_FINE_LOCATION", "ACCESS_BACKGROUND_LOCATION", "POST_NOTIFICATIONS"]
+    },
+    "plugins": ["expo-location", "expo-notifications"]
+  }
+}
