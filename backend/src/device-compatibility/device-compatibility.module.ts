@@ -1,0 +1,346 @@
+import { Controller, Get, Injectable, Module, NotFoundException, Param, Query } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service.js';
+
+export type VerificationStage =
+  | 'SPECIFICATION_VERIFIED'
+  | 'CONFIGURATION_VERIFIED'
+  | 'SIM_NETWORK_VERIFIED'
+  | 'SERVER_PROTOCOL_VERIFIED'
+  | 'PHYSICAL_BENCH_VERIFIED'
+  | 'FIELD_VERIFIED'
+  | 'END_OF_LIFE'
+  | 'SUPPLY_UNCONFIRMED';
+
+interface DeviceVariant {
+  variantCode: string;
+  modemModule: string;
+  bands: string;
+  band28: boolean;
+  auCompatible: boolean;
+  ipv6Notes: string;
+}
+
+interface DeviceCompatMeta {
+  transports: string[];
+  recommendedPort: number;
+  intervalSec: number;
+  tlsSupport: string;
+  firmwareRef: string;
+  supportedAuOperators: string[];
+  variants: DeviceVariant[];
+  smsCommands: string[];
+  limitations: string[];
+  cellular: string;
+  completedStages: VerificationStage[];
+  unverifiedStages: VerificationStage[];
+}
+
+const COMPAT_META: Record<string, DeviceCompatMeta> = {
+  FMC130: {
+    transports: ['TCP', 'UDP'],
+    recommendedPort: 5027,
+    intervalSec: 30,
+    tlsSupport: 'TLS v1.1 / v1.2 supported (no native 464XLAT)',
+    firmwareRef: '03.29.00.Rev.xx+ (verify against exact unit)',
+    supportedAuOperators: ['Telstra IoT (ME3/MCIB0 only, IPv6 SS caution)', 'Optus IoT', 'Vodafone/TPG IoT', '1NCE roaming'],
+    variants: [
+      { variantCode: 'FMC130-ME1', modemModule: 'MeiG SLM320-E1', bands: 'LTE FDD B1/B3/B5/B7/B8/B20; TDD B38/B40/B41', band28: false, auCompatible: false, ipv6Notes: 'No Band 28 — NOT recommended for AU.' },
+      { variantCode: 'FMC130-ME3', modemModule: 'MeiG SLM320-E2', bands: 'LTE FDD B1/B3/B7/B8/B20/B28; TDD B38/B40/B41', band28: true, auCompatible: true, ipv6Notes: 'No native 464XLAT; requires Dual-Stack IPv4v6 APN or native IPv6 server.' },
+      { variantCode: 'FMC130-MCIB0', modemModule: 'MeiG SLM320-LA', bands: 'LTE FDD B1/B2/B3/B4/B5/B7/B8/B20/B28; TDD B40', band28: true, auCompatible: true, ipv6Notes: 'No native 464XLAT; requires Dual-Stack IPv4v6 APN or native IPv6 server.' },
+    ],
+    smsCommands: ['  setparam 2001:<APN>;2004:<HOST>;2005:5027;2006:0', '  getinfo'],
+    limitations: [
+      'DO NOT treat all FMC130 SKUs as Band 28 compatible — FMC130-ME1 lacks Band 28.',
+      'Telstra telstra.m2m onboards to IPv6 Single-Stack from 1 Jul 2026; FMC130 lacks native 464XLAT.',
+      'Reference SMS commands — verify against installed firmware; never auto-send.',
+    ],
+    cellular: '4G LTE Cat-1 (variant-dependent Band 28)',
+    completedStages: ['SPECIFICATION_VERIFIED', 'SERVER_PROTOCOL_VERIFIED'],
+    unverifiedStages: ['CONFIGURATION_VERIFIED', 'SIM_NETWORK_VERIFIED', 'PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED'],
+  },
+  FMB140: {
+    transports: ['TCP', 'UDP'],
+    recommendedPort: 5027,
+    intervalSec: 30,
+    tlsSupport: 'TLS v1.1 / v1.2 (verify 4G modem SKU)',
+    firmwareRef: '03.29.xx+ (verify CAN adapter rev)',
+    supportedAuOperators: ['Confirm exact LTE SKU Band 28 before purchase'],
+    variants: [],
+    smsCommands: ['  setparam 2001:<APN>;2004:<HOST>;2005:5027;2006:0', '  lvcangetinfo'],
+    limitations: ['2G-only FMB140 SKUs exist — confirm 4G Band 28 hardware before AU rollout.'],
+    cellular: '2G/4G SKU-dependent',
+    completedStages: ['SPECIFICATION_VERIFIED'],
+    unverifiedStages: ['CONFIGURATION_VERIFIED', 'SIM_NETWORK_VERIFIED', 'SERVER_PROTOCOL_VERIFIED', 'PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED'],
+  },
+  FMB920: {
+    transports: ['TCP', 'UDP'],
+    recommendedPort: 5027,
+    intervalSec: 30,
+    tlsSupport: 'N/A in AU (2G shutdown)',
+    firmwareRef: 'Legacy 2G GSM only',
+    supportedAuOperators: ['NONE — Incompatible with Australian networks'],
+    variants: [
+      { variantCode: 'FMB920 (2G)', modemModule: 'Quad-band GSM 850/900/1800/1900', bands: '2G GSM only', band28: false, auCompatible: false, ipv6Notes: 'AU 2G shut down (2016–2018). Use FMC920 (Cat-1) or FMM920 (Cat-M1/NB-IoT).' },
+    ],
+    smsCommands: ['NOT APPLICABLE FOR AUSTRALIA — 2G ONLY'],
+    limitations: ['UNSUITABLE FOR AUSTRALIA: Telstra/Optus shut down 2G in 2016, Vodafone in 2018, and 3G in 2024. Do not deploy.'],
+    cellular: '2G GSM ONLY — NOT AU COMPATIBLE',
+    completedStages: ['SPECIFICATION_VERIFIED'],
+    unverifiedStages: ['SIM_NETWORK_VERIFIED', 'PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED'],
+  },
+  'JM-LL01': {
+    transports: ['TCP'],
+    recommendedPort: 5023,
+    intervalSec: 43200,
+    tlsSupport: 'Unverified — confirm SKU/firmware datasheet',
+    firmwareRef: 'Jimi IoT / Concox GT06-based (verify SKU)',
+    supportedAuOperators: ['Telstra IoT Cat-M1/NB2 (verify cert)', 'Optus IoT', '1NCE roaming'],
+    variants: [
+      { variantCode: 'JM-LL01 (Global Cat-M1/NB2)', modemModule: 'LTE Cat-M1 / NB2 + 2G fallback', bands: 'B1/B2/B3/B4/B5/B8/B12/B13/B18/B19/B20/B26/B28/B66', band28: true, auCompatible: true, ipv6Notes: 'Battery sleeping asset tracker (10,000mAh); configure SLEEPING_ASSET heartbeat profile.' },
+    ],
+    smsCommands: ['APN,<APN>#', 'SERVER,1,<HOST>,5023,0#', 'TIMER,60,300#'],
+    limitations: [
+      'Deep-sleep intervals trigger false OFFLINE unless deviceProfile=SLEEPING_ASSET is set.',
+      'Obtain exact vendor protocol sheet for purchased SKU — do not assume GT06 parity without bench test.',
+    ],
+    cellular: '4G LTE Cat-M1 / NB2 (Band 28)',
+    completedStages: ['SPECIFICATION_VERIFIED'],
+    unverifiedStages: ['CONFIGURATION_VERIFIED', 'SIM_NETWORK_VERIFIED', 'SERVER_PROTOCOL_VERIFIED', 'PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED'],
+  },
+  GT06: {
+    transports: ['TCP'],
+    recommendedPort: 5023,
+    intervalSec: 30,
+    tlsSupport: 'None (plaintext TCP — require VPN/APN)',
+    firmwareRef: 'Multiple clone variants exist',
+    supportedAuOperators: ['Verify exact 4G Band 28 variant'],
+    variants: [],
+    smsCommands: ['APN,<APN>#', 'SERVER,1,<HOST>,5023,0#'],
+    limitations: ['Many legacy GT06 units are 2G-only or uncertified clones; verify Band 28 + protocol docs before purchase.'],
+    cellular: '2G/4G variant dependent',
+    completedStages: ['SPECIFICATION_VERIFIED'],
+    unverifiedStages: ['CONFIGURATION_VERIFIED', 'SIM_NETWORK_VERIFIED', 'SERVER_PROTOCOL_VERIFIED', 'PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED'],
+  },
+  GV75: {
+    transports: ['TCP', 'UDP'],
+    recommendedPort: 5004,
+    intervalSec: 30,
+    tlsSupport: 'Via Traccar bridge / VPN',
+    firmwareRef: 'Queclink @Track protocol',
+    supportedAuOperators: ['Verify exact 4G AU regional variant'],
+    variants: [],
+    smsCommands: ['Configure via Queclink ManageTool -> <HOST>:5004'],
+    limitations: ['Routed via Traccar 6.18.1 bridge port 5004 (not native adapter).'],
+    cellular: '4G LTE Cat-1 / 3G legacy',
+    completedStages: ['SPECIFICATION_VERIFIED'],
+    unverifiedStages: ['CONFIGURATION_VERIFIED', 'SIM_NETWORK_VERIFIED', 'SERVER_PROTOCOL_VERIFIED', 'PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED'],
+  },
+  'LMU-3030': {
+    transports: ['UDP', 'TCP'],
+    recommendedPort: 5013,
+    intervalSec: 30,
+    tlsSupport: 'Via VPN / private APN',
+    firmwareRef: 'CalAmp LM Direct',
+    supportedAuOperators: ['Verify Telstra/Optus Band 28 certification'],
+    variants: [],
+    smsCommands: ['Configure via CalAmp PULS / LM Direct -> <HOST>:5013'],
+    limitations: ['Routed via Traccar 6.18.1 bridge port 5013.'],
+    cellular: '4G LTE Cat-M1',
+    completedStages: ['SPECIFICATION_VERIFIED'],
+    unverifiedStages: ['CONFIGURATION_VERIFIED', 'SIM_NETWORK_VERIFIED', 'SERVER_PROTOCOL_VERIFIED', 'PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED'],
+  },
+  'FM-Eco4': {
+    transports: ['TCP', 'UDP'],
+    recommendedPort: 5046,
+    intervalSec: 30,
+    tlsSupport: 'Verify firmware rev',
+    firmwareRef: 'Ruptela Device Center',
+    supportedAuOperators: ['Verify 4G Band 28 variant'],
+    variants: [],
+    smsCommands: ['Configure via Ruptela Device Center -> <HOST>:5046'],
+    limitations: ['Routed via Traccar 6.18.1 bridge port 5046.'],
+    cellular: '4G LTE Cat-1 / 2G fallback',
+    completedStages: ['SPECIFICATION_VERIFIED'],
+    unverifiedStages: ['CONFIGURATION_VERIFIED', 'SIM_NETWORK_VERIFIED', 'SERVER_PROTOCOL_VERIFIED', 'PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED'],
+  },
+  FTM927: {
+    transports: ['TCP', 'UDP'],
+    recommendedPort: 5027,
+    intervalSec: 30,
+    tlsSupport: 'TLS / DTLS supported (Codec 8 Extended)',
+    firmwareRef: 'Next-gen FTM firmware (verify distributor rev)',
+    supportedAuOperators: ['Telstra IoT Cat-M1/NB2 (verify IPv6 SS vs IPv4v6 APN)', 'Optus IoT Cat-M1', '1NCE roaming'],
+    variants: [
+      { variantCode: 'FTM927-Q5AB0', modemModule: 'Quectel BG95-M6', bands: 'Cat-M1 B1/2/3/4/5/8/12/13/18/19/20/25/26/27/B28/66/85; NB2 incl. B28', band28: true, auCompatible: true, ipv6Notes: 'PDP supports IPv4/IPv6/IPv4v6; RCM certified. Verify stock/order code before pilot.' },
+    ],
+    smsCommands: ['Verify exact FTM927 firmware command syntax via Teltonika Configurator (do NOT assume FMB commands blindly)'],
+    limitations: [
+      'New launch hardware — mark SUPPLY_UNCONFIRMED until Australian distributor confirms stock & exact order code.',
+      'No physical bench test completed yet.',
+    ],
+    cellular: '4G LTE Cat-M1 / NB2 + Dead Reckoning + BLE 5.4 LE (Band 28)',
+    completedStages: ['SPECIFICATION_VERIFIED', 'SERVER_PROTOCOL_VERIFIED'],
+    unverifiedStages: ['CONFIGURATION_VERIFIED', 'SIM_NETWORK_VERIFIED', 'PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED', 'SUPPLY_UNCONFIRMED'],
+  },
+  FMM920: {
+    transports: ['TCP', 'UDP'],
+    recommendedPort: 5027,
+    intervalSec: 30,
+    tlsSupport: 'TLS / DTLS supported',
+    firmwareRef: 'FMM platform firmware',
+    supportedAuOperators: ['Telstra IoT Cat-M1', 'Optus IoT Cat-M1', '1NCE roaming'],
+    variants: [
+      { variantCode: 'FMM920 (BG95-M3)', modemModule: 'Quectel BG95-M3', bands: 'Cat-M1 / NB-IoT incl. B28', band28: true, auCompatible: true, ipv6Notes: 'Direct 4G LPWA successor to 2G-only FMB920.' },
+    ],
+    smsCommands: ['  setparam 2001:<APN>;2004:<HOST>;2005:5027;2006:0'],
+    limitations: ['Verify exact regional order code and IPv6 PDP behavior on target AU carrier.'],
+    cellular: '4G LTE Cat-M1 / NB-IoT (Band 28)',
+    completedStages: ['SPECIFICATION_VERIFIED'],
+    unverifiedStages: ['CONFIGURATION_VERIFIED', 'SIM_NETWORK_VERIFIED', 'SERVER_PROTOCOL_VERIFIED', 'PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED'],
+  },
+  FMC920: {
+    transports: ['TCP', 'UDP'],
+    recommendedPort: 5027,
+    intervalSec: 30,
+    tlsSupport: 'TLS / DTLS supported',
+    firmwareRef: 'FMC platform firmware',
+    supportedAuOperators: ['Verify regional Band 28 variant code before purchase'],
+    variants: [],
+    smsCommands: ['  setparam 2001:<APN>;2004:<HOST>;2005:5027;2006:0'],
+    limitations: ['Regional SKUs differ on Band 28 — confirm exact order code before AU order.'],
+    cellular: '4G LTE Cat-1 (SKU-dependent Band 28)',
+    completedStages: ['SPECIFICATION_VERIFIED'],
+    unverifiedStages: ['CONFIGURATION_VERIFIED', 'SIM_NETWORK_VERIFIED', 'SERVER_PROTOCOL_VERIFIED', 'PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED'],
+  },
+  FTC961: {
+    transports: ['TCP', 'UDP'],
+    recommendedPort: 5027,
+    intervalSec: 30,
+    tlsSupport: 'Verify firmware rev',
+    firmwareRef: 'FTC high-voltage IP69K platform',
+    supportedAuOperators: ['Telstra/Optus/Vodafone (confirm global/APAC Band 28 SKU)'],
+    variants: [
+      { variantCode: 'FTC961 (Global/APAC Cat-1)', modemModule: 'LTE-FDD Cat-1', bands: 'B1/B3/B5/B7/B8/B20/B28 (10-90V IP69K)', band28: true, auCompatible: true, ipv6Notes: 'Designed for e-mobility, motorcycles & heavy machinery.' },
+    ],
+    smsCommands: ['Configure via Teltonika Configurator -> <HOST>:5027'],
+    limitations: ['Verify exact regional SKU, firmware Codec mode, and distributor stock.'],
+    cellular: '4G LTE Cat-1 High-Voltage IP69K (Band 28)',
+    completedStages: ['SPECIFICATION_VERIFIED'],
+    unverifiedStages: ['CONFIGURATION_VERIFIED', 'SIM_NETWORK_VERIFIED', 'SERVER_PROTOCOL_VERIFIED', 'PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED', 'SUPPLY_UNCONFIRMED'],
+  },
+};
+
+const EXTRA_AU_CANDIDATES = [
+  { id: 'cand-ftm927', brand: 'Teltonika', model: 'FTM927', protocol: 'teltonika', defaultPort: 5027, features: { catM1: true, nb2: true, deadReckoning: true, ble54: true, rcm: true }, imageUrl: null },
+  { id: 'cand-fmm920', brand: 'Teltonika', model: 'FMM920', protocol: 'teltonika', defaultPort: 5027, features: { catM1: true, nbIot: true, band28: true }, imageUrl: null },
+  { id: 'cand-fmc920', brand: 'Teltonika', model: 'FMC920', protocol: 'teltonika', defaultPort: 5027, features: { cat1: true, compact: true }, imageUrl: null },
+  { id: 'cand-ftc961', brand: 'Teltonika', model: 'FTC961', protocol: 'teltonika', defaultPort: 5027, features: { cat1: true, ip69k: true, highVoltage: true }, imageUrl: null },
+];
+
+@Injectable()
+export class DeviceCompatibilityService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async listSupported(filters: { manufacturer?: string; protocol?: string; feature?: string; search?: string }) {
+    const dbModels = await this.prisma.gpsDeviceModel.findMany({ orderBy: [{ brand: 'asc' }, { model: 'asc' }] });
+    const existingNames = new Set(dbModels.map((m) => m.model.toUpperCase()));
+    const models = [
+      ...dbModels,
+      ...EXTRA_AU_CANDIDATES.filter((c) => !existingNames.has(c.model.toUpperCase())),
+    ];
+    return models
+      .map((m) => {
+        const meta = COMPAT_META[m.model] ?? {
+          transports: ['TCP'],
+          recommendedPort: m.defaultPort,
+          intervalSec: 30,
+          tlsSupport: 'Verify datasheet',
+          firmwareRef: 'Verify unit label',
+          supportedAuOperators: ['Verify Band 28'],
+          variants: [],
+          smsCommands: [`Point device to <HOST>:${m.defaultPort}`],
+          limitations: ['Confirm cellular band compatibility before deployment.'],
+          cellular: '4G LTE',
+          completedStages: ['SPECIFICATION_VERIFIED'] as VerificationStage[],
+          unverifiedStages: ['PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED'] as VerificationStage[],
+        };
+        return {
+          id: m.id,
+          manufacturer: m.brand,
+          model: m.model,
+          protocol: m.protocol,
+          defaultPort: m.defaultPort,
+          features: m.features,
+          imageUrl: m.imageUrl,
+          verificationStatus: meta.completedStages.includes('SERVER_PROTOCOL_VERIFIED')
+            ? 'SERVER_PROTOCOL_VERIFIED'
+            : 'SPECIFICATION_VERIFIED',
+          hardwareStatus: meta.unverifiedStages.includes('PHYSICAL_BENCH_VERIFIED')
+            ? 'PHYSICAL_BENCH_UNVERIFIED'
+            : 'SPECIFICATION_ONLY',
+          ...meta,
+        };
+      })
+      .filter((d) => {
+        if (filters.manufacturer && !d.manufacturer.toLowerCase().includes(filters.manufacturer.toLowerCase())) return false;
+        if (filters.protocol && d.protocol.toLowerCase() !== filters.protocol.toLowerCase()) return false;
+        if (filters.search) {
+          const s = filters.search.toLowerCase();
+          if (!`${d.manufacturer} ${d.model} ${d.protocol} ${d.cellular} ${JSON.stringify(d.variants)}`.toLowerCase().includes(s)) return false;
+        }
+        if (filters.feature) {
+          const feats = JSON.stringify(d.features).toLowerCase();
+          if (!feats.includes(filters.feature.toLowerCase())) return false;
+        }
+        return true;
+      });
+  }
+
+  async getConfiguration(modelSlug: string) {
+    const all = await this.listSupported({});
+    const found = all.find(
+      (d) =>
+        d.model.toLowerCase() === modelSlug.toLowerCase() ||
+        `${d.manufacturer}-${d.model}`.toLowerCase() === modelSlug.toLowerCase() ||
+        d.id === modelSlug,
+    );
+    if (!found) throw new NotFoundException(`Device model '${modelSlug}' not found in compatibility catalog.`);
+    return {
+      ...found,
+      serverHost: process.env.PUBLIC_TELEMETRY_HOST ?? '{{PUBLIC_HOST}}',
+      recommendedApns: [
+        { carrier: 'Telstra IoT', apn: 'telstra.m2m', note: 'IPv6 Single-Stack from Jul 2026 — verify IPv4v6 APN or native IPv6 server.' },
+        { carrier: 'Optus IoT', apn: 'yesinternet', note: 'Confirm M2M IPv4/IPv6 context.' },
+        { carrier: 'Vodafone IoT', apn: 'live.vodafone.com', note: 'Metro AU focus.' },
+        { carrier: '1NCE', apn: 'iot.1nce.net', note: 'Global flat-rate roaming pilot SIM.' },
+      ],
+    };
+  }
+}
+
+@Controller('api/device-compatibility')
+export class DeviceCompatibilityController {
+  constructor(private readonly service: DeviceCompatibilityService) {}
+
+  @Get('supported-devices')
+  supported(
+    @Query('manufacturer') manufacturer?: string,
+    @Query('protocol') protocol?: string,
+    @Query('feature') feature?: string,
+    @Query('search') search?: string,
+  ) {
+    return this.service.listSupported({ manufacturer, protocol, feature, search });
+  }
+
+  @Get(':model/configuration')
+  config(@Param('model') model: string) {
+    return this.service.getConfiguration(model);
+  }
+}
+
+@Module({
+  controllers: [DeviceCompatibilityController],
+  providers: [DeviceCompatibilityService],
+  exports: [DeviceCompatibilityService],
+})
+export class DeviceCompatibilityModule {}

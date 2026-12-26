@@ -1,11 +1,11 @@
 # FleetPulse AWS Sydney (ap-southeast-2) Production Infrastructure (Terraform)
 
 terraform {
-  required_version = ">= 1.6.0"
+  required_version = ">= 1.9.0"
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "~> 5.70"
+      version = "~> 6.0"
     }
   }
 }
@@ -19,18 +19,23 @@ variable "app_domain" { default = "app.fleetpulse.com.au" }
 variable "admin_ip_cidr" { description = "Your office/home IP CIDR for SSH (e.g. 203.0.113.10/32)" }
 variable "db_password" { sensitive = true }
 
-# 1. VPC & Subnets
+# 1. VPC & Subnets (dual-stack IPv4 + AWS-assigned /56 IPv6 for Telstra July 2026 IPv6 SS)
 resource "aws_vpc" "main" {
-  cidr_block           = "10.20.0.0/16"
-  enable_dns_hostnames = true
-  tags                 = { Name = "fleetpulse-sydney-vpc" }
+  cidr_block                       = "10.20.0.0/16"
+  assign_generated_ipv6_cidr_block = true
+  enable_dns_hostnames             = true
+  tags = {
+    Name = "fleetpulse-sydney-vpc"
+  }
 }
 
 resource "aws_subnet" "public_a" {
-  vpc_id                  = aws_vpc.main.id
-  cidr_block              = "10.20.1.0/24"
-  availability_zone       = "ap-southeast-2a"
-  map_public_ip_on_launch = true
+  vpc_id                          = aws_vpc.main.id
+  cidr_block                      = "10.20.1.0/24"
+  ipv6_cidr_block                 = cidrsubnet(aws_vpc.main.ipv6_cidr_block, 8, 1)
+  assign_ipv6_address_on_creation = true
+  availability_zone               = "ap-southeast-2a"
+  map_public_ip_on_launch         = true
 }
 
 resource "aws_subnet" "private_a" {
@@ -45,7 +50,9 @@ resource "aws_subnet" "private_b" {
   availability_zone = "ap-southeast-2b"
 }
 
-resource "aws_internet_gateway" "igw" { vpc_id = aws_vpc.main.id }
+resource "aws_internet_gateway" "igw" {
+  vpc_id = aws_vpc.main.id
+}
 
 resource "aws_route_table" "public" {
   vpc_id = aws_vpc.main.id
@@ -53,7 +60,13 @@ resource "aws_route_table" "public" {
     cidr_block = "0.0.0.0/0"
     gateway_id = aws_internet_gateway.igw.id
   }
-  tags = { Name = "fleetpulse-public-rt" }
+  route {
+    ipv6_cidr_block = "::/0"
+    gateway_id      = aws_internet_gateway.igw.id
+  }
+  tags = {
+    Name = "fleetpulse-public-rt"
+  }
 }
 
 resource "aws_route_table_association" "public_a" {
@@ -66,27 +79,85 @@ resource "aws_security_group" "app_ec2" {
   name   = "fleetpulse-app-sg"
   vpc_id = aws_vpc.main.id
 
-  ingress { from_port = 22;   to_port = 22;   protocol = "tcp"; cidr_blocks = [var.admin_ip_cidr] }
-  ingress { from_port = 80;   to_port = 80;   protocol = "tcp"; cidr_blocks = ["0.0.0.0/0"] }
-  ingress { from_port = 443;  to_port = 443;  protocol = "tcp"; cidr_blocks = ["0.0.0.0/0"] }
-  # Hardware GPS Device Protocol Ingest Ports (Teltonika 5027, Concox 5023, Queclink 5004, etc.)
-  ingress { from_port = 5000; to_port = 5150; protocol = "tcp"; cidr_blocks = ["0.0.0.0/0"] }
-  ingress { from_port = 5000; to_port = 5150; protocol = "udp"; cidr_blocks = ["0.0.0.0/0"] }
-  ingress { from_port = 5055; to_port = 5055; protocol = "tcp"; cidr_blocks = ["0.0.0.0/0"] }
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = [var.admin_ip_cidr]
+  }
+  ingress {
+    from_port        = 80
+    to_port          = 80
+    protocol         = "tcp"
+    cidr_blocks      = ["0.0.0.0/0"]
+    ipv6_cidr_blocks = ["::/0"]
+  }
+  ingress {
+    from_port        = 443
+    to_port          = 443
+    protocol         = "tcp"
+    cidr_blocks      = ["0.0.0.0/0"]
+    ipv6_cidr_blocks = ["::/0"]
+  }
+  # Hardware GPS Device Protocol Ingest Ports (Teltonika 5027/6027, Concox 5023/6023, Queclink 5004, etc.)
+  ingress {
+    from_port        = 5000
+    to_port          = 5150
+    protocol         = "tcp"
+    cidr_blocks      = ["0.0.0.0/0"]
+    ipv6_cidr_blocks = ["::/0"]
+  }
+  ingress {
+    from_port        = 5000
+    to_port          = 5150
+    protocol         = "udp"
+    cidr_blocks      = ["0.0.0.0/0"]
+    ipv6_cidr_blocks = ["::/0"]
+  }
+  ingress {
+    from_port        = 5055
+    to_port          = 5055
+    protocol         = "tcp"
+    cidr_blocks      = ["0.0.0.0/0"]
+    ipv6_cidr_blocks = ["::/0"]
+  }
+  ingress {
+    from_port        = 6023
+    to_port          = 6027
+    protocol         = "tcp"
+    cidr_blocks      = ["0.0.0.0/0"]
+    ipv6_cidr_blocks = ["::/0"]
+  }
 
-  egress { from_port = 0; to_port = 0; protocol = "-1"; cidr_blocks = ["0.0.0.0/0"] }
+  egress {
+    from_port        = 0
+    to_port          = 0
+    protocol         = "-1"
+    cidr_blocks      = ["0.0.0.0/0"]
+    ipv6_cidr_blocks = ["::/0"]
+  }
 }
 
 resource "aws_security_group" "rds" {
   name   = "fleetpulse-rds-sg"
   vpc_id = aws_vpc.main.id
-  ingress { from_port = 5432; to_port = 5432; protocol = "tcp"; security_groups = [aws_security_group.app_ec2.id] }
+  ingress {
+    from_port       = 5432
+    to_port         = 5432
+    protocol        = "tcp"
+    security_groups = [aws_security_group.app_ec2.id]
+  }
 }
 
 resource "aws_security_group" "redis" {
   name   = "fleetpulse-redis-sg"
   vpc_id = aws_vpc.main.id
-  ingress { from_port = 6379; to_port = 6379; protocol = "tcp"; security_groups = [aws_security_group.app_ec2.id] }
+  ingress {
+    from_port       = 6379
+    to_port         = 6379
+    protocol        = "tcp"
+    security_groups = [aws_security_group.app_ec2.id]
+  }
 }
 
 # 3. RDS PostgreSQL 15 (db.t4g.medium, private subnet, 100GB gp3, 7d backup)
@@ -96,21 +167,21 @@ resource "aws_db_subnet_group" "db" {
 }
 
 resource "aws_db_instance" "postgres" {
-  identifier             = "fleetpulse-prod-pg"
-  engine                 = "postgres"
-  engine_version         = "15"
-  instance_class         = "db.t4g.medium"
-  allocated_storage      = 100
-  storage_type           = "gp3"
-  storage_encrypted      = true
-  db_name                = "fleetdb"
-  username               = "fleetpulse"
-  password               = var.db_password
-  db_subnet_group_name   = aws_db_subnet_group.db.name
-  vpc_security_group_ids = [aws_security_group.rds.id]
+  identifier              = "fleetpulse-prod-pg"
+  engine                  = "postgres"
+  engine_version          = "15"
+  instance_class          = "db.t4g.medium"
+  allocated_storage       = 100
+  storage_type            = "gp3"
+  storage_encrypted       = true
+  db_name                 = "fleetdb"
+  username                = "fleetpulse"
+  password                = var.db_password
+  db_subnet_group_name    = aws_db_subnet_group.db.name
+  vpc_security_group_ids  = [aws_security_group.rds.id]
   backup_retention_period = 7
-  publicly_accessible    = false
-  skip_final_snapshot    = false
+  publicly_accessible     = false
+  skip_final_snapshot     = false
 }
 
 # 4. ElastiCache Redis 7 (cache.t4g.small)
@@ -120,18 +191,22 @@ resource "aws_elasticache_subnet_group" "redis" {
 }
 
 resource "aws_elasticache_cluster" "redis" {
-  cluster_id           = "fleetpulse-redis"
-  engine               = "redis"
-  engine_version       = "7.1"
-  node_type            = "cache.t4g.small"
-  num_cache_nodes      = 1
-  subnet_group_name    = aws_elasticache_subnet_group.redis.name
-  security_group_ids   = [aws_security_group.redis.id]
+  cluster_id         = "fleetpulse-redis"
+  engine             = "redis"
+  engine_version     = "7.1"
+  node_type          = "cache.t4g.small"
+  num_cache_nodes    = 1
+  subnet_group_name  = aws_elasticache_subnet_group.redis.name
+  security_group_ids = [aws_security_group.redis.id]
 }
 
 # 5. S3 Buckets (SSE, Versioning, Block Public Access)
-resource "aws_s3_bucket" "docs" { bucket = "fleetpulse-docs-ap-southeast-2" }
-resource "aws_s3_bucket" "backups" { bucket = "fleetpulse-backups-ap-southeast-2" }
+resource "aws_s3_bucket" "docs" {
+  bucket = "fleetpulse-docs-ap-southeast-2"
+}
+resource "aws_s3_bucket" "backups" {
+  bucket = "fleetpulse-backups-ap-southeast-2"
+}
 
 resource "aws_s3_bucket_public_access_block" "docs" {
   bucket                  = aws_s3_bucket.docs.id

@@ -17,6 +17,17 @@ export interface LivePositionBroadcast {
   timestamp: string;
 }
 
+export interface DeviceStatusBroadcast {
+  tenantId: string;
+  deviceId: string;
+  imei: string;
+  registrationNumber: string | null;
+  previousStatus: string;
+  status: string;
+  missedHeartbeats: number;
+  timestamp: string;
+}
+
 @Injectable()
 export class PositionsWsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PositionsWsService.name);
@@ -87,6 +98,15 @@ export class PositionsWsService implements OnModuleInit, OnModuleDestroy {
     const raw = JSON.stringify({ type: 'position', payload });
     if (this.redis.isAvailable()) {
       await this.redis.publish('fleetpulse:positions', { type: 'position', payload });
+    } else {
+      this.broadcastRaw(raw);
+    }
+  }
+
+  async publishDeviceStatus(payload: DeviceStatusBroadcast): Promise<void> {
+    const raw = JSON.stringify({ type: 'device_status', payload });
+    if (this.redis.isAvailable()) {
+      await this.redis.publish('fleetpulse:positions', { type: 'device_status', payload });
     } else {
       this.broadcastRaw(raw);
     }

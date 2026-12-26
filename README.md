@@ -57,17 +57,32 @@ flowchart LR
 ## Quick Start
 
 ```powershell
-# 1. Start PostgreSQL, Redis, and the isolated Telemetry Engine container
+# 1. Copy environment template and start PostgreSQL, Redis, and optional Telemetry Engine
+Copy-Item backend/.env.example backend/.env
 docker compose up -d
 
-# 2. Run the NestJS API (:3011)
-cd backend && npm install && npx prisma migrate deploy && npm run build && npm run start
+# 2. Run the NestJS API (:3011) — use bootstrap-fresh-db.mjs on a brand-new empty DB
+cd backend && npm ci && npx prisma generate && node scripts/bootstrap-fresh-db.mjs && npm run build && npm run start
 
 # 3. Run the Next.js PWA (:3000)
-cd fleet-platform/frontend && npm install && npm run dev
+cd fleet-platform/frontend && npm ci && npm run dev
 ```
 
-*(On Windows PowerShell 5.1, run commands sequentially on separate lines instead of `&&`.)*
+*(On Windows PowerShell 5.1, run commands sequentially on separate lines instead of `&&`. For existing databases with migrations applied, run `npx prisma migrate deploy` instead of `bootstrap-fresh-db.mjs`.)*
+
+### Environment & Verification Commands
+
+- **Backend config template:** [backend/.env.example](backend/.env.example) (never commit `.env`; set `JWT_SECRET`, `DATA_ENCRYPTION_KEY`, and `GATEWAY_OSMAND_TOKEN` in production).
+- **Backend checks:** `npx prisma validate`, `npm run lint`, `npm run build`, `npm test` (inside `backend/`).
+- **Frontend checks:** `npm run lint`, `npm run build` (inside `fleet-platform/frontend/`).
+- **CI workflow:** [.github/workflows/ci.yml](.github/workflows/ci.yml) runs secret/`.env` guards, fresh-DB bootstrap, lint/build/tests, and `npm audit --audit-level=critical`.
+
+### Native GPS Gateway, SIM Lifecycle & Readiness Status
+
+- **Native Protocols (`backend/src/gateway/`):** Teltonika Codec 8/8E (`CRC-16/IBM`), Concox GT06/JM-LL01 (`CRC-ITU`), and OsmAnd HTTP with `PacketReliabilityGuard`, transactional `telemetry_outbox` + BullMQ worker, Redis mutex, and canonical 4D device status.
+- **SIM & Onboarding:** SIM inventory/lifecycle (`SimManagementModule`), `MOCK` carrier adapters, AES-256-GCM APN credential encryption, 8-step device onboarding wizard with masked PDF/QR install cards, GPS simulator, and device compatibility catalog.
+- **Infrastructure IaC:** [deploy/terraform/](deploy/terraform/) pins `hashicorp/aws v6.75.0` via `.terraform.lock.hcl` with `enable_dualstack_nlb = false` by default (`validation/dualstack-enabled.tfvars.example` documents IPv6 source NAT validation).
+- **Honesty & Verification Status:** All synthetic fleet/SIM rows are provenance-tagged (`SEEDED_DEMO` / `SIMULATED_MOCK`). Physical GPS hardware tests, Australian cellular/IPv6 network tests, carrier APIs, AWS staging provisioning, and live field trials remain **UNVERIFIED / NOT PERFORMED**. See [docs/FLEETPULSE_PILOT_GO_NO_GO.md](docs/FLEETPULSE_PILOT_GO_NO_GO.md) and [docs/FLEETPULSE_RELEASE_READINESS.md](docs/FLEETPULSE_RELEASE_READINESS.md).
 
 ---
 
@@ -91,7 +106,7 @@ FleetPulse relies on unmodified open-source infrastructure services (such as Pos
 ---
 
 ## Roadmap
-- **Australia (Current Launch):** Sydney `ap-southeast-2`, FMB920 + 1NCE hardware field rollout, Stripe AU, SES/Twilio live activation.
+- **Australia (Current Launch Prep):** Sydney `ap-southeast-2` AWS staging package prepared (not provisioned), `FTM927-Q5AB0` primary SKU (`SUPPLY_UNCONFIRMED`; `FMC130-ME3`/`MCIB0` alternatives; `FMB920` excluded as 2G-only in AU), Telstra IoT APN sign-off pending, Stripe AU & SES/Twilio currently in mock/sandbox prep.
 - **Nepal:** `NPR`, VAT 13%, eSewa & Khalti payment adapters, Aakash/Sparrow SMS gateways, Nepali (`ne`) UI localization.
 - **India:** AWS Mumbai (`ap-south-1`) RDS read replica, `INR`, GST 18%, Razorpay/UPI, MSG91 DLT templates, Hindi (`hi`) localization.
 - **Global:** Additional regional read replicas, multi-currency enterprise invoicing, and partner dashcam AI feeds.

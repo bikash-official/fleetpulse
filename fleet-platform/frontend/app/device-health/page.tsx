@@ -23,6 +23,12 @@ interface DeviceHealthResponse {
     batteryPct: number;
     isOnline: boolean;
     isFaulty: boolean;
+    heartbeatStatus?: string;
+    expectedIntervalSec?: number;
+    missedHeartbeats?: number;
+    simStatus?: string;
+    simCarrier?: string | null;
+    simIccid?: string | null;
     lastSeen: string | null;
     lastErrorCode: number | null;
     lastErrorDesc: string | null;
@@ -124,6 +130,8 @@ export default function DeviceHealthPage() {
                 <th className="px-4 py-2.5 text-right">Signal</th>
                 <th className="px-4 py-2.5 text-right">Battery</th>
                 <th className="px-4 py-2.5">Status</th>
+                <th className="px-4 py-2.5">SIM Status</th>
+                <th className="px-4 py-2.5">Heartbeat</th>
                 <th className="px-4 py-2.5">Last Error</th>
                 <th className="px-4 py-2.5">Last Seen</th>
               </tr>
@@ -139,11 +147,23 @@ export default function DeviceHealthPage() {
                   <td className="px-4 py-2 text-right tabular-nums">{d.batteryPct}%</td>
                   <td className="px-4 py-2">
                     <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                      d.isFaulty ? "bg-red-100 text-[#b91c1c]" : d.isOnline ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"
-                    }`}>{d.isFaulty ? "FAULTY" : d.isOnline ? "ONLINE" : "OFFLINE"}</span>
+                      d.isFaulty ? "bg-red-100 text-[#b91c1c]" : d.heartbeatStatus === "ONLINE" ? "bg-emerald-100 text-emerald-800" : d.heartbeatStatus === "STALE" ? "bg-amber-100 text-amber-800" : "bg-slate-200 text-slate-700"
+                    }`}>{d.isFaulty ? "FAULTY" : d.heartbeatStatus ?? (d.isOnline ? "ONLINE" : "OFFLINE")}</span>
+                  </td>
+                  <td className="px-4 py-2 text-[11px]">
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${d.simStatus === "ACTIVE" ? "bg-emerald-50 text-emerald-800" : "bg-slate-100 text-slate-600"}`}>
+                      {d.simStatus ?? "UNASSIGNED"}
+                    </span>
+                    {d.simCarrier && <div className="mt-0.5 text-[10px] text-slate-500">{d.simCarrier}</div>}
+                  </td>
+                  <td className="px-4 py-2 text-[11px] text-slate-600 dark:text-slate-300">
+                    <div>Expected: every {d.expectedIntervalSec ?? 180}s</div>
+                    <div className="text-[10px] text-slate-500">
+                      {d.missedHeartbeats ? `Missed: ${d.missedHeartbeats}` : "On schedule"}
+                    </div>
                   </td>
                   <td className="px-4 py-2 text-slate-500">{d.lastErrorCode ? `Code ${d.lastErrorCode}: ${d.lastErrorDesc}` : "—"}</td>
-                  <td className="px-4 py-2 font-mono text-slate-400">{d.lastSeen ? d.lastSeen.slice(0, 16).replace("T", " ") : "Never"}</td>
+                  <td className="px-4 py-2 font-mono text-slate-500">{d.lastSeen ? d.lastSeen.slice(0, 16).replace("T", " ") : "Never"}</td>
                 </tr>
               ))}
             </tbody>

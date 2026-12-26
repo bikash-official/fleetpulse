@@ -78,6 +78,48 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async getJson<T>(key: string): Promise<T | null> {
+    if (!this.available || !this.client) return null;
+    try {
+      const raw = await this.client.get(key);
+      return raw ? (JSON.parse(raw) as T) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async setJson(key: string, value: unknown, ttlSec = 60): Promise<void> {
+    if (!this.available || !this.client) return;
+    try {
+      await this.client.set(key, JSON.stringify(value), 'EX', ttlSec);
+    } catch {
+      // Non-fatal cache write failure
+    }
+  }
+
+  /**
+   * Acquires a short-lived Redis mutex (SET NX EX) so scheduled jobs run once across replicas.
+   */
+  async acquireLock(key: string, token: string, ttlSec = 55): Promise<boolean> {
+    if (!this.available || !this.client) return true; // Single-node fallback when Redis unavailable
+    try {
+      const res = await this.client.set(key, token, 'EX', ttlSec, 'NX');
+      return res === 'OK';
+    } catch {
+      return false;
+    }
+  }
+
+  async releaseLock(key: string, token: string): Promise<void> {
+    if (!this.available || !this.client) return;
+    try {
+      const script = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
+      await this.client.eval(script, 1, key, token);
+    } catch {
+      // Auto-expires via TTL
+    }
+  }
+
   async subscribe(
     channel: string,
     handler: (message: string) => void,

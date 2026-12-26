@@ -93,6 +93,7 @@ export default function DashboardPage() {
   const { data: ticketsRes, error: ticketsError, mutate: mutateTickets } = useSWR<{ open: number; closed: number; total: number; data: Array<{ status: string; count: number; color: string }> }>("/api/charts/tickets-status", jsonFetcher, { refreshInterval: 30000 });
   const { data: errorRes, error: errorCodesError, mutate: mutateErrors } = useSWR<{ data: Array<{ errorCode: number; label: string; count: number }> }>("/api/charts/faulty-error-codes", jsonFetcher, { refreshInterval: 30000 });
   const { data: devProjRes } = useSWR<{ byModel: Array<{ model: string; devices: number }> }>("/api/charts/devices-vs-project", jsonFetcher, { refreshInterval: 30000 });
+  const { data: hbSummary } = useSWR<{ total: number; ONLINE: number; STALE: number; OFFLINE: number; NEVER_CONNECTED: number }>("/api/device-status/summary", jsonFetcher, { refreshInterval: 30000 });
   const chartOfflineError = metricsError ?? freqError ?? brandError ?? groupError ?? usageError ?? ticketsError ?? errorCodesError;
 
   const handleSeedFullFleet = async () => {
@@ -603,13 +604,17 @@ export default function DashboardPage() {
         {/* Live Tracking Tips */}
         <div className="fp-card flex flex-col justify-between p-5 lg:col-span-4">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Live Tracking Tips</h3>
-            <p className="text-[11px] text-slate-500">Quick workflows for dispatchers</p>
-            <ul className="mt-3 space-y-2 text-xs text-slate-600 dark:text-slate-300">
-              <li>• Filter by Running, Idle, Stopped, Inactive, or No Data from the top status bar.</li>
-              <li>• Press <kbd className="rounded border border-slate-300 px-1 py-0.5 text-[10px] dark:border-slate-600">Ctrl+K</kbd> to jump straight to any vehicle, report, or submodule.</li>
-              <li>• Click any Sydney map cluster ring to zoom in, or a marker to inspect speed and telemetry.</li>
-            </ul>
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Device Heartbeat Status</h3>
+              <Link href="/gateway" className="text-[11px] font-semibold text-[#1D4ED8] hover:underline">Gateway</Link>
+            </div>
+            <p className="text-[11px] text-slate-500">Live 60s heartbeat summary (cached via Redis)</p>
+            <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+              <div className="rounded-lg bg-emerald-50 p-2.5 dark:bg-emerald-950/30"><div className="text-[10px] font-semibold text-emerald-800 dark:text-emerald-200">ONLINE</div><div className="text-lg font-bold tabular-nums text-emerald-900 dark:text-white">{hbSummary?.ONLINE ?? 0}</div></div>
+              <div className="rounded-lg bg-amber-50 p-2.5 dark:bg-amber-950/30"><div className="text-[10px] font-semibold text-amber-800 dark:text-amber-200">STALE</div><div className="text-lg font-bold tabular-nums text-amber-900 dark:text-white">{hbSummary?.STALE ?? 0}</div></div>
+              <div className="rounded-lg bg-red-50 p-2.5 dark:bg-red-950/30"><div className="text-[10px] font-semibold text-red-800 dark:text-red-200">OFFLINE</div><div className="text-lg font-bold tabular-nums text-red-900 dark:text-white">{hbSummary?.OFFLINE ?? 0}</div></div>
+              <div className="rounded-lg bg-slate-100 p-2.5 dark:bg-slate-800"><div className="text-[10px] font-semibold text-slate-700 dark:text-slate-200">NEVER SEEN</div><div className="text-lg font-bold tabular-nums text-slate-900 dark:text-white">{hbSummary?.NEVER_CONNECTED ?? 0}</div></div>
+            </div>
           </div>
           <Link
             href="/tracking"

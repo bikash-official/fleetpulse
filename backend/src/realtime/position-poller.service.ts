@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { VehicleStatus } from '@prisma/client';
 import { AlertsService } from '../alerts/alerts.service.js';
+import { PacketReliabilityGuard } from '../gateway/telemetry-reliability.guard.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { TelemetryEngineService } from '../telemetry/telemetry-engine.service.js';
 import { PositionsWsService } from './positions-ws.service.js';
@@ -13,8 +14,8 @@ import { PositionsWsService } from './positions-ws.service.js';
 @Injectable()
 export class PositionPollerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PositionPollerService.name);
+  private readonly reliability = new PacketReliabilityGuard();
   private timer: NodeJS.Timeout | null = null;
-  private lastSnapshot = new Map<string, string>();
   private polling = false;
   private engineOfflineLogged = false;
 
@@ -63,13 +64,75 @@ export class PositionPollerService implements OnModuleInit, OnModuleDestroy {
 
       for (const tenant of tenants) {
         const positions = await this.telemetryEngine.getLivePositions(tenant.id);
+        if (positions.length === 0) continue;
+
+        const receivedAt = new Date();
+        // Batch communication heartbeat update across all polled devices (avoids N+1 writes).
+        const seenDeviceIds = Array.from(new Set(positions.map((p) => p.deviceId)));
+        await this.prisma.gpsDevice.updateMany({
+          where: { id: { in: seenDeviceIds }, tenantId: tenant.id },
+          data: { lastCommunicationAt: receivedAt, isOnline: true },
+        });
+
+        const vehicleIds = Array.from(
+          new Set(positions.map((p) => p.vehicleId).filter((v): v is string => Boolean(v))),
+        );
+        const vehicleRows = vehicleIds.length
+          ? await this.prisma.vehicle.findMany({
+              where: { id: { in: vehicleIds }, tenantId: tenant.id, deletedAt: null },
+              select: { id: true, registrationNumber: true, lastPositionAt: true },
+            })
+          : [];
+        const vehicleMap = new Map(vehicleRows.map((v) => [v.id, v]));
+
+        const positionsToCreate: Array<{
+          tenantId: string;
+          gpsDeviceId: string;
+          vehicleId: string;
+          latitude: number;
+          longitude: number;
+          altitude: number;
+          speedKmh: number;
+          course: number;
+          ignition: boolean;
+          valid: boolean;
+          fixTime: Date;
+        }> = [];
+
         for (const pos of positions) {
           if (!pos.vehicleId) continue;
-          const fingerprint = `${pos.latitude.toFixed(5)}:${pos.longitude.toFixed(5)}:${pos.speedKmh}:${pos.fixTime}`;
-          if (this.lastSnapshot.get(pos.vehicleId) === fingerprint) {
+          const existingVehicle = vehicleMap.get(pos.vehicleId);
+          if (!existingVehicle) continue;
+
+          const fixDate = new Date(pos.fixTime);
+          const outcome = this.reliability.evaluate(
+            {
+              protocol: 'upstream-poller',
+              deviceImei: pos.imei,
+              packetType: 'POSITION',
+              deviceTimestamp: fixDate,
+              serverReceivedAt: receivedAt,
+              latitude: pos.latitude,
+              longitude: pos.longitude,
+              altitudeM: pos.altitude,
+              speedKmh: pos.speedKmh,
+              heading: pos.course,
+              ignition: pos.ignition,
+              gpsValid: true,
+              attributes: { source: pos.source },
+            },
+            existingVehicle.lastPositionAt,
+            receivedAt.getTime(),
+          );
+
+          if (!outcome.accepted) {
+            if (outcome.reason !== 'DUPLICATE') {
+              this.logger.warn(
+                `Poller dropped invalid position for ${pos.imei}: ${outcome.reason}`,
+              );
+            }
             continue;
           }
-          this.lastSnapshot.set(pos.vehicleId, fingerprint);
 
           const status: VehicleStatus =
             pos.speedKmh > 3
@@ -78,37 +141,21 @@ export class PositionPollerService implements OnModuleInit, OnModuleDestroy {
                 ? VehicleStatus.IDLE
                 : VehicleStatus.STOPPED;
 
-          const fixDate = new Date(pos.fixTime);
-          if (Number.isNaN(fixDate.getTime())) continue;
-
-          // Store every valid historical position, but only advance live vehicle state
-          // when fixTime is newer than or equal to the last recorded live timestamp.
-          await this.prisma.position.create({
-            data: {
-              tenantId: tenant.id,
-              gpsDeviceId: pos.deviceId,
-              vehicleId: pos.vehicleId,
-              latitude: pos.latitude,
-              longitude: pos.longitude,
-              altitude: pos.altitude,
-              speedKmh: pos.speedKmh,
-              course: pos.course,
-              ignition: pos.ignition,
-              valid: true,
-              fixTime: fixDate,
-            },
+          positionsToCreate.push({
+            tenantId: tenant.id,
+            gpsDeviceId: pos.deviceId,
+            vehicleId: pos.vehicleId,
+            latitude: pos.latitude,
+            longitude: pos.longitude,
+            altitude: pos.altitude,
+            speedKmh: pos.speedKmh,
+            course: pos.course,
+            ignition: pos.ignition,
+            valid: true,
+            fixTime: fixDate,
           });
 
-          const existingVehicle = await this.prisma.vehicle.findFirst({
-            where: { id: pos.vehicleId, tenantId: tenant.id, deletedAt: null },
-            select: { id: true, registrationNumber: true, lastPositionAt: true },
-          });
-          if (!existingVehicle) continue;
-
-          const isOutOfOrder =
-            existingVehicle.lastPositionAt != null &&
-            fixDate.getTime() < existingVehicle.lastPositionAt.getTime();
-          if (isOutOfOrder) {
+          if (outcome.isOutOfOrder) {
             continue;
           }
 
@@ -140,8 +187,12 @@ export class PositionPollerService implements OnModuleInit, OnModuleDestroy {
             speedKmh: pos.speedKmh,
             heading: pos.course,
             status,
-            timestamp: new Date().toISOString(),
+            timestamp: receivedAt.toISOString(),
           });
+        }
+
+        if (positionsToCreate.length > 0) {
+          await this.prisma.position.createMany({ data: positionsToCreate });
         }
       }
     } catch (err) {

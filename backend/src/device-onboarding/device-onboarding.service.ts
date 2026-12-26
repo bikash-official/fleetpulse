@@ -325,13 +325,24 @@ export class DeviceOnboardingService {
     return updated;
   }
 
-  async generateConfigCardPdf(tenantId: string, deviceId: string): Promise<Buffer> {
+  async generateConfigCardPdf(
+    tenantId: string,
+    deviceId: string,
+    opts?: {
+      reportingIntervalSec?: number;
+      apnOverride?: string;
+      apnUser?: string;
+      apnPassword?: string;
+      supportContact?: string;
+    },
+  ): Promise<Buffer> {
+    if (!deviceId) throw new BadRequestException('deviceId is required.');
     const device = await this.prisma.gpsDevice.findFirst({
       where: { id: deviceId, tenantId },
       include: {
         deviceModel: true,
         vehicle: { select: { registrationNumber: true, name: true, branchName: true } },
-        simCards: { take: 1 },
+        simCards: { where: { deletedAt: null }, take: 1 },
       },
     });
     if (!device) throw new NotFoundException('GPS device not found.');
@@ -339,9 +350,15 @@ export class DeviceOnboardingService {
     const serverHost = process.env.PUBLIC_TELEMETRY_HOST ?? '{{PUBLIC_URL}}';
     const port = device.deviceModel?.defaultPort ?? (device.protocol === 'concox' ? 5023 : 5027);
     const sim = device.simCards[0];
-    const apn = sim?.apn ?? 'iot.1nce.net';
+    const apn = opts?.apnOverride?.trim() || sim?.apn || 'iot.1nce.net';
+    const apnUser = opts?.apnUser?.trim() || sim?.apnUser || '—';
+    const hasApnPassword = Boolean(opts?.apnPassword?.trim() || sim?.apnPassword);
+    const apnPasswordDisplay = hasApnPassword ? '•••••••• (retrieve via authorized reveal)' : '—';
+    const intervalSec = opts?.reportingIntervalSec ?? 30;
+    const supportContact = opts?.supportContact?.trim() || 'support@fleetpulse.com.au';
     const carrier = sim?.carrier ?? '1NCE';
 
+    // NEVER embed raw APN passwords inside downloadable PDFs or QR payloads.
     const qrPayload = JSON.stringify({
       imei: device.imei,
       model: device.model ?? device.deviceModel?.model ?? 'FMB920',
@@ -349,8 +366,20 @@ export class DeviceOnboardingService {
       server: serverHost,
       port,
       apn,
+      intervalSec,
     });
     const qrDataUrl = await QRCode.toDataURL(qrPayload, { width: 140, margin: 1 });
+
+    await this.prisma.auditLog.create({
+      data: {
+        tenantId,
+        userEmail: 'authorized-operator',
+        action: 'INSTALL_CARD_PDF_GENERATED',
+        entity: 'GpsDevice',
+        entityId: device.id,
+        meta: { imei: device.imei, hasApnPassword, serverHost, port },
+      },
+    });
 
     const wiringRows: Array<{ wire: string; color: string; connectTo: string; note: string }> =
       Array.isArray(device.deviceModel?.wiringDiagram)
@@ -395,7 +424,8 @@ export class DeviceOnboardingService {
               [{ text: 'Model', bold: true, fillColor: '#F1F5F9' }, device.model ?? '—', { text: 'Protocol', bold: true, fillColor: '#F1F5F9' }, device.protocol.toUpperCase()],
               [{ text: 'Server Host', bold: true, fillColor: '#F1F5F9' }, serverHost, { text: 'TCP/UDP Port', bold: true, fillColor: '#F1F5F9' }, String(port)],
               [{ text: 'Carrier / APN', bold: true, fillColor: '#F1F5F9' }, `${carrier} · ${apn}`, { text: 'SIM ICCID', bold: true, fillColor: '#F1F5F9' }, sim?.iccid ?? 'Unassigned'],
-              [{ text: 'Assigned Vehicle', bold: true, fillColor: '#F1F5F9' }, device.vehicle?.registrationNumber ?? 'Unassigned', { text: 'Branch', bold: true, fillColor: '#F1F5F9' }, device.vehicle?.branchName ?? '—'],
+              [{ text: 'APN User / Pass', bold: true, fillColor: '#F1F5F9' }, `${apnUser} / ${apnPasswordDisplay}`, { text: 'Interval (sec)', bold: true, fillColor: '#F1F5F9' }, `${intervalSec}s`],
+              [{ text: 'Assigned Vehicle', bold: true, fillColor: '#F1F5F9' }, device.vehicle?.registrationNumber ?? 'Unassigned', { text: 'Support', bold: true, fillColor: '#F1F5F9' }, supportContact],
             ],
           },
           fontSize: 9,
@@ -418,12 +448,14 @@ export class DeviceOnboardingService {
           fontSize: 9,
           margin: [0, 0, 0, 14],
         },
-        { text: '3. SMS Provisioning Commands', fontSize: 12, bold: true, color: '#0B1E3B', margin: [0, 0, 0, 6] },
+        { text: '3. Manufacturer Reference Commands (Verify Against Installed Firmware — Do NOT Auto-Send)', fontSize: 11, bold: true, color: '#0B1E3B', margin: [0, 0, 0, 6] },
         {
           text:
-            device.protocol === 'concox'
-              ? `APN,${apn}#\nSERVER,1,${serverHost},${port},0#\nTIMER,10,60#`
-              : `  setparam 2001:${apn};2004:${serverHost};2005:${port};2006:0\n  getver\n  ggps`,
+            (device.model ?? '').toUpperCase().includes('FMB920')
+              ? 'WARNING: Teltonika FMB920 is 2G-ONLY and NOT COMPATIBLE with Australian cellular networks. Replace with FMC920/FMC130-ME3/FMC130-MCIB0.'
+              : device.protocol === 'concox'
+                ? `APN,${apn}#\nSERVER,1,${serverHost},${port},0#\nTIMER,${intervalSec},120#`
+                : `  setparam 2001:${apn};2004:${serverHost};2005:${port};2006:0\n  getver\n  ggps\n[AU Note] FMC130-ME1 lacks Band 28. Use FMC130-ME3 or FMC130-MCIB0. Telstra telstra.m2m onboards to IPv6 SS from Jul 2026 (no native 464XLAT on FMC130).`,
           fontSize: 9,
           margin: [0, 0, 0, 12],
           color: '#0F172A',
@@ -442,6 +474,87 @@ export class DeviceOnboardingService {
     });
     const buffer = await pdfDoc.getBuffer();
     return Buffer.from(buffer);
+  }
+
+  async generateWiringDiagramSvg(modelId: string): Promise<string> {
+    const model = await this.prisma.gpsDeviceModel.findFirst({
+      where: { OR: [{ id: modelId }, { model: { equals: modelId, mode: 'insensitive' } }] },
+    });
+    if (!model) throw new NotFoundException('Device model not found.');
+    const wires: Array<{ wire: string; color: string; connectTo: string; note: string }> =
+      Array.isArray(model.wiringDiagram) && model.wiringDiagram.length > 0
+        ? (model.wiringDiagram as Array<{ wire: string; color: string; connectTo: string; note: string }>)
+        : [
+            { wire: 'VCC (+)', color: 'Red', connectTo: 'Constant 12V/24V (5A fuse)', note: 'Battery +' },
+            { wire: 'GND (-)', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Bare metal' },
+            { wire: 'DIN1 (IGN)', color: 'Yellow', connectTo: 'Switched ACC / ignition', note: 'Key ON high' },
+            { wire: 'DOUT1', color: 'Blue', connectTo: 'Relay coil (Immobilizer)', note: 'Optional' },
+          ];
+    const colorMap: Record<string, string> = {
+      Red: '#dc2626',
+      Black: '#0f172a',
+      Yellow: '#eab308',
+      Blue: '#2563eb',
+      Green: '#16a34a',
+      White: '#94a3b8',
+      Orange: '#f97316',
+    };
+    const esc = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    const rowSvg = wires
+      .map((w, i) => {
+        const y = 110 + i * 52;
+        const stroke = colorMap[w.color] ?? '#334155';
+        return `<line x1="210" y1="${y}" x2="380" y2="${y}" stroke="${stroke}" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="210" cy="${y}" r="5" fill="${stroke}"/>
+          <circle cx="380" cy="${y}" r="5" fill="${stroke}"/>
+          <text x="195" y="${y + 4}" text-anchor="end" font-size="12" font-family="Inter,Arial,sans-serif" fill="#0B1E3B" font-weight="600">${esc(w.wire)}</text>
+          <text x="295" y="${y - 8}" text-anchor="middle" font-size="10" font-family="Inter,Arial,sans-serif" fill="#475569">${esc(w.color)}</text>
+          <text x="395" y="${y + 4}" font-size="12" font-family="Inter,Arial,sans-serif" fill="#0f172a">${esc(w.connectTo)} — ${esc(w.note)}</text>`;
+      })
+      .join('');
+    const h = 140 + wires.length * 52;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="760" height="${h}" viewBox="0 0 760 ${h}">
+      <rect width="760" height="${h}" fill="#f8fafc" rx="12"/>
+      <rect x="24" y="20" width="712" height="52" fill="#0B1E3B" rx="8"/>
+      <text x="44" y="47" font-size="16" font-weight="700" font-family="Inter,Arial,sans-serif" fill="#ffffff">${esc(model.brand)} ${esc(model.model)} — Wiring Reference</text>
+      <text x="44" y="63" font-size="11" font-family="Inter,Arial,sans-serif" fill="#cbd5e1">Protocol: ${esc(model.protocol.toUpperCase())} · Default Port: ${model.defaultPort} · FleetPulse Field Sheet</text>
+      <rect x="60" y="92" width="150" height="${wires.length * 52 + 8}" fill="#e2e8f0" stroke="#94a3b8" rx="8"/>
+      <text x="135" y="106" text-anchor="middle" font-size="10" font-weight="700" font-family="Inter,Arial,sans-serif" fill="#334155">TRACKER HARNESS</text>
+      ${rowSvg}
+    </svg>`;
+  }
+
+  async verifyDevice(tenantId: string, dto: { deviceId?: string; imei?: string }) {
+    const cleanImei = dto.imei?.replace(/\D/g, '');
+    const device = await this.prisma.gpsDevice.findFirst({
+      where: {
+        tenantId,
+        ...(dto.deviceId ? { id: dto.deviceId } : cleanImei ? { imei: cleanImei } : { id: '__none__' }),
+      },
+      include: {
+        heartbeat: true,
+        positions: { orderBy: { fixTime: 'desc' }, take: 1, select: { latitude: true, longitude: true, fixTime: true, valid: true } },
+        simCards: { where: { deletedAt: null }, take: 1, select: { iccid: true, status: true, carrier: true } },
+      },
+    });
+    if (!device) throw new NotFoundException('GPS device not found.');
+    const lastPos = device.positions[0] ?? null;
+    const isReceiving = Boolean(
+      device.isOnline ||
+        (device.lastCommunicationAt && Date.now() - device.lastCommunicationAt.getTime() < 5 * 60_000),
+    );
+    return {
+      deviceId: device.id,
+      imei: device.imei,
+      online: isReceiving,
+      heartbeatStatus: device.heartbeat?.status ?? (isReceiving ? 'ONLINE' : 'NEVER_CONNECTED'),
+      lastCommunicationAt: device.lastCommunicationAt?.toISOString() ?? null,
+      lastPosition: lastPos,
+      sim: device.simCards[0] ?? null,
+      message: isReceiving
+        ? 'Device is actively communicating with FleetPulse.'
+        : 'No recent telemetry packet received yet. Check SIM activation, APN settings, server host/port, and outdoor sky view.',
+    };
   }
 
   async listSimCards(tenantId: string, filters: { carrier?: string; status?: string; search?: string }) {

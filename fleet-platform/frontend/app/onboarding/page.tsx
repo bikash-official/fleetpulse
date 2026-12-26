@@ -53,10 +53,10 @@ const STEPS = [
   "Device Model",
   "IMEI & Serial",
   "SIM Card",
+  "APN Config",
   "Vehicle",
-  "Confirm",
+  "Review",
   "Install Card",
-  "Schedule",
   "Verify Online",
 ];
 
@@ -66,6 +66,10 @@ export default function OnboardingWizardPage() {
   const [imei, setImei] = useState("");
   const [serialNumber, setSerialNumber] = useState("");
   const [simCardId, setSimCardId] = useState("");
+  const [apn, setApn] = useState("iot.1nce.net");
+  const [apnUser, setApnUser] = useState("");
+  const [apnPassword, setApnPassword] = useState("");
+  const [reportingIntervalSec, setReportingIntervalSec] = useState(30);
   const [vehicleId, setVehicleId] = useState("");
   const [technicianId, setTechnicianId] = useState("");
   const [scheduledDate, setScheduledDate] = useState("");
@@ -79,9 +83,14 @@ export default function OnboardingWizardPage() {
   const { data: sims = [] } = useSWR<SimCardItem[]>("/api/onboarding/sim-cards", fuelFetchJson);
   const { data: vehicles = [] } = useSWR<VehicleItem[]>("/api/settings/objects", fuelFetchJson);
   const { data: techs = [] } = useSWR<TechItem[]>("/api/settings/technicians", fuelFetchJson);
-  const { data: health } = useSWR<{ devices: Array<{ imei: string; isOnline: boolean; lastSeen: string | null }> }>(
-    step === 7 && createdDevice ? "/api/telemetry/device-health" : null,
-    fuelFetchJson,
+  const { data: verifyRes, mutate: reverify } = useSWR<{ online: boolean; heartbeatStatus: string; message: string; lastCommunicationAt: string | null }>(
+    step === 7 && createdDevice ? ["/api/onboarding/verify-device", createdDevice.id] : null,
+    async () =>
+      fuelFetchJson("/api/onboarding/verify-device", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId: createdDevice?.id }),
+      }),
     { refreshInterval: 5000 },
   );
 
@@ -89,7 +98,6 @@ export default function OnboardingWizardPage() {
   const selectedSim = sims.find((s) => s.id === simCardId);
   const selectedVehicle = vehicles.find((v) => v.id === vehicleId);
   const imeiValid = /^\d{14,16}$/.test(imei.replace(/\D/g, ""));
-  const liveMatch = health?.devices?.find((d) => d.imei === createdDevice?.imei);
 
   const submitCreateDevice = async () => {
     setBusy(true);
@@ -107,7 +115,7 @@ export default function OnboardingWizardPage() {
         }),
       });
       setCreatedDevice(res);
-      setStep(5);
+      setStep(6);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to register GPS device.");
     } finally {
@@ -117,8 +125,20 @@ export default function OnboardingWizardPage() {
 
   const downloadPdf = async () => {
     if (!createdDevice) return;
-    const res = await fetch(`${API_BASE_URL}/api/onboarding/devices/${createdDevice.id}/config-card`, {
-      headers: getAuthHeaders(),
+    const res = await fetch(`${API_BASE_URL}/api/onboarding/generate-installation-card`, {
+      method: "POST",
+      headers: (() => {
+        const h = getAuthHeaders();
+        h.set("Content-Type", "application/json");
+        return h;
+      })(),
+      body: JSON.stringify({
+        deviceId: createdDevice.id,
+        apn,
+        apnUser: apnUser || undefined,
+        apnPassword: apnPassword || undefined,
+        reportingIntervalSec,
+      }),
     });
     if (!res.ok) {
       setErr(`PDF download failed (HTTP ${res.status}).`);
@@ -250,26 +270,53 @@ export default function OnboardingWizardPage() {
 
         {step === 2 && (
           <div className="max-w-xl space-y-4">
-            <h2 className="text-base font-bold">Step 3: Assign SIM Card (Optional)</h2>
-            <select value={simCardId} onChange={(e) => setSimCardId(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-xs dark:border-[#1E3354] dark:bg-[#10213A]">
-              <option value="">— Skip for now —</option>
+            <h2 className="text-base font-bold">Step 3: Select SIM Card (Carrier Auto-Detect)</h2>
+            <select
+              value={simCardId}
+              onChange={(e) => {
+                setSimCardId(e.target.value);
+                const s = sims.find((x) => x.id === e.target.value);
+                if (s?.apn) setApn(s.apn);
+              }}
+              className="w-full rounded-lg border px-3 py-2 text-xs dark:border-[#1E3354] dark:bg-[#10213A]"
+            >
+              <option value="">— Skip / Configure APN manually —</option>
               {sims.filter((s) => s.status === "ACTIVE").map((s) => (
                 <option key={s.id} value={s.id}>{s.iccid} · {s.carrier} ({s.apn})</option>
               ))}
             </select>
-            <Link href="/sim-cards" className="inline-flex items-center gap-1 text-xs font-semibold text-[#1D4ED8] hover:underline">
-              <Radio className="h-3.5 w-3.5" /> Manage or add SIM cards →
+            <Link href="/sim-management" className="inline-flex items-center gap-1 text-xs font-semibold text-[#1D4ED8] hover:underline">
+              <Radio className="h-3.5 w-3.5" aria-hidden="true" /> Open SIM Management →
             </Link>
             <div className="flex justify-between">
               <button type="button" onClick={() => setStep(1)} className="rounded-lg border px-4 py-2 text-xs cursor-pointer">← Back</button>
-              <button type="button" onClick={() => setStep(3)} className="rounded-lg bg-[#0B1E3B] px-4 py-2 text-xs font-semibold text-white cursor-pointer">Next: Vehicle →</button>
+              <button type="button" onClick={() => setStep(3)} className="rounded-lg bg-[#0B1E3B] px-4 py-2 text-xs font-semibold text-white cursor-pointer">Next: APN Config →</button>
             </div>
           </div>
         )}
 
         {step === 3 && (
           <div className="max-w-xl space-y-4">
-            <h2 className="text-base font-bold">Step 4: Assign to Vehicle</h2>
+            <h2 className="text-base font-bold">Step 4: Configure APN &amp; Reporting Interval</h2>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              Auto-filled from the selected carrier&apos;s defaults. Adjust if using a private corporate APN.
+            </p>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
+              <label className="font-semibold">APN *<input value={apn} onChange={(e) => setApn(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 font-mono dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
+              <label className="font-semibold">Interval (seconds)<select value={reportingIntervalSec} onChange={(e) => setReportingIntervalSec(Number(e.target.value))} className="mt-1 w-full rounded-lg border px-3 py-2 dark:border-[#1E3354] dark:bg-[#10213A]"><option value={10}>10s</option><option value={30}>30s (Recommended)</option><option value={60}>60s</option><option value={120}>120s</option></select></label>
+              <label className="font-semibold">APN Username (optional)<input value={apnUser} onChange={(e) => setApnUser(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 font-mono dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
+              <label className="font-semibold">APN Password (optional)<input type="password" value={apnPassword} onChange={(e) => setApnPassword(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 font-mono dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
+            </div>
+            <div className="flex justify-between">
+              <button type="button" onClick={() => setStep(2)} className="rounded-lg border px-4 py-2 text-xs cursor-pointer">← Back</button>
+              <button type="button" onClick={() => setStep(4)} className="rounded-lg bg-[#0B1E3B] px-4 py-2 text-xs font-semibold text-white cursor-pointer">Next: Vehicle →</button>
+            </div>
+          </div>
+        )}
+
+        {step === 4 && (
+          <div className="max-w-xl space-y-4">
+            <h2 className="text-base font-bold">Step 5: Assign to Vehicle</h2>
             <select value={vehicleId} onChange={(e) => setVehicleId(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-xs dark:border-[#1E3354] dark:bg-[#10213A]">
               <option value="">— Assign later —</option>
               {vehicles.slice(0, 120).map((v) => (
@@ -277,25 +324,25 @@ export default function OnboardingWizardPage() {
               ))}
             </select>
             <div className="flex justify-between">
-              <button type="button" onClick={() => setStep(2)} className="rounded-lg border px-4 py-2 text-xs cursor-pointer">← Back</button>
-              <button type="button" onClick={() => setStep(4)} className="rounded-lg bg-[#0B1E3B] px-4 py-2 text-xs font-semibold text-white cursor-pointer">Next: Review →</button>
+              <button type="button" onClick={() => setStep(3)} className="rounded-lg border px-4 py-2 text-xs cursor-pointer">← Back</button>
+              <button type="button" onClick={() => setStep(5)} className="rounded-lg bg-[#0B1E3B] px-4 py-2 text-xs font-semibold text-white cursor-pointer">Next: Review →</button>
             </div>
           </div>
         )}
 
-        {step === 4 && (
+        {step === 5 && (
           <div className="max-w-xl space-y-4">
-            <h2 className="text-base font-bold">Step 5: Review &amp; Confirm</h2>
+            <h2 className="text-base font-bold">Step 6: Review &amp; Confirm</h2>
             <dl className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-4 text-xs dark:bg-[#10213A]">
               <div><dt className="text-slate-500">Model</dt><dd className="font-bold">{selectedModel ? `${selectedModel.brand} ${selectedModel.model}` : "—"}</dd></div>
               <div><dt className="text-slate-500">Port / Protocol</dt><dd className="font-mono font-bold">{selectedModel?.protocol.toUpperCase()} / {selectedModel?.defaultPort}</dd></div>
               <div><dt className="text-slate-500">IMEI</dt><dd className="font-mono font-bold">{imei}</dd></div>
               <div><dt className="text-slate-500">Serial</dt><dd className="font-mono">{serialNumber || "—"}</dd></div>
-              <div><dt className="text-slate-500">SIM Card</dt><dd className="font-mono">{selectedSim ? `${selectedSim.iccid} (${selectedSim.carrier})` : "Unassigned"}</dd></div>
-              <div><dt className="text-slate-500">Vehicle</dt><dd className="font-bold">{selectedVehicle?.registrationNumber ?? "Unassigned"}</dd></div>
+              <div><dt className="text-slate-500">SIM / APN</dt><dd className="font-mono">{selectedSim ? `${selectedSim.iccid}` : "Unassigned"} · {apn}</dd></div>
+              <div><dt className="text-slate-500">Vehicle / Interval</dt><dd className="font-bold">{selectedVehicle?.registrationNumber ?? "Unassigned"} · {reportingIntervalSec}s</dd></div>
             </dl>
             <div className="flex justify-between">
-              <button type="button" onClick={() => setStep(3)} className="rounded-lg border px-4 py-2 text-xs cursor-pointer">← Back</button>
+              <button type="button" onClick={() => setStep(4)} className="rounded-lg border px-4 py-2 text-xs cursor-pointer">← Back</button>
               <button type="button" disabled={busy} onClick={() => void submitCreateDevice()} className="inline-flex items-center gap-1.5 rounded-lg bg-[#22c55e] px-5 py-2 text-xs font-bold text-white disabled:opacity-50 cursor-pointer">
                 {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 Register Device
@@ -304,37 +351,40 @@ export default function OnboardingWizardPage() {
           </div>
         )}
 
-        {step === 5 && createdDevice && (
-          <div className="max-w-xl space-y-4">
+        {step === 6 && createdDevice && (
+          <div className="max-w-2xl space-y-4">
             <div className="flex items-center gap-2 text-emerald-700">
               <CheckCircle2 className="h-6 w-6" />
-              <h2 className="text-base font-bold">Step 6: Device Registered — Download Installation Card</h2>
+              <h2 className="text-base font-bold">Step 7: Download Installation Card &amp; Wiring Diagram</h2>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-300">
-              Download the printable PDF card containing the scannable QR code, APN settings, wiring diagram, and SMS provisioning commands for <strong>{createdDevice.imei}</strong>.
+              Printable PDF with scannable QR code, APN credentials, server port, reporting interval, and support contact for <strong>{createdDevice.imei}</strong>.
             </p>
-            <button type="button" onClick={() => void downloadPdf()} className="inline-flex items-center gap-2 rounded-lg bg-[#0B1E3B] px-5 py-2.5 text-xs font-semibold text-white cursor-pointer">
-              <Download className="h-4 w-4" /> Download Installation Card (PDF + QR)
-            </button>
-            <div className="flex justify-end">
-              <button type="button" onClick={() => setStep(6)} className="rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white cursor-pointer">Next: Schedule Technician →</button>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => void downloadPdf()} className="inline-flex items-center gap-2 rounded-lg bg-[#0B1E3B] px-5 py-2.5 text-xs font-semibold text-white cursor-pointer">
+                <Download className="h-4 w-4" /> Download Installation Card (PDF + QR)
+              </button>
+              {selectedModelId && (
+                <a href={`${API_BASE_URL}/api/onboarding/device-models/${selectedModelId}/wiring-diagram`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-lg border px-4 py-2.5 text-xs font-semibold">
+                  View Wiring Diagram (SVG)
+                </a>
+              )}
             </div>
-          </div>
-        )}
-
-        {step === 6 && createdDevice && (
-          <div className="max-w-xl space-y-4">
-            <h2 className="text-base font-bold flex items-center gap-2"><Wrench className="h-4 w-4 text-[#1D4ED8]" /> Step 7: Schedule Technician Installation</h2>
-            <select value={technicianId} onChange={(e) => setTechnicianId(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-xs dark:border-[#1E3354] dark:bg-[#10213A]">
-              <option value="">— Auto-assign later —</option>
-              {techs.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.region})</option>)}
-            </select>
-            <input type="datetime-local" value={scheduledDate} onChange={(e) => setScheduledDate(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-xs dark:border-[#1E3354] dark:bg-[#10213A]" />
-            <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Depot gate code, ignition wire location notes..." className="w-full rounded-lg border px-3 py-2 text-xs dark:border-[#1E3354] dark:bg-[#10213A]" />
+            <div className="rounded-xl border border-slate-200 p-4 space-y-2 text-xs dark:border-[#1E3354]">
+              <div className="font-bold flex items-center gap-2"><Wrench className="h-4 w-4 text-[#1D4ED8]" /> Optional: Schedule Technician</div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <select value={technicianId} onChange={(e) => setTechnicianId(e.target.value)} className="rounded-lg border px-3 py-1.5 dark:border-[#1E3354] dark:bg-[#10213A]">
+                  <option value="">— Auto-assign later —</option>
+                  {techs.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.region})</option>)}
+                </select>
+                <input type="datetime-local" value={scheduledDate} onChange={(e) => setScheduledDate(e.target.value)} className="rounded-lg border px-3 py-1.5 dark:border-[#1E3354] dark:bg-[#10213A]" />
+              </div>
+              <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Depot gate code, ignition wire location notes..." className="w-full rounded-lg border px-3 py-1.5 dark:border-[#1E3354] dark:bg-[#10213A]" />
+            </div>
             <div className="flex justify-between">
-              <button type="button" onClick={() => setStep(7)} className="rounded-lg border px-4 py-2 text-xs cursor-pointer">Skip to Verify</button>
-              <button type="button" disabled={busy} onClick={() => void scheduleInstall()} className="rounded-lg bg-[#0B1E3B] px-4 py-2 text-xs font-semibold text-white cursor-pointer">
-                {busy ? "Scheduling..." : "Schedule & Verify →"}
+              <button type="button" onClick={() => setStep(7)} className="rounded-lg border px-4 py-2 text-xs cursor-pointer">Skip to Verify →</button>
+              <button type="button" disabled={busy} onClick={() => void scheduleInstall()} className="rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white cursor-pointer">
+                {busy ? "Scheduling..." : "Schedule & Verify Online →"}
               </button>
             </div>
           </div>
@@ -346,14 +396,15 @@ export default function OnboardingWizardPage() {
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs dark:border-[#1E3354] dark:bg-[#10213A]">
               <div className="flex items-center justify-between">
                 <span>IMEI: <strong className="font-mono">{createdDevice.imei}</strong></span>
-                <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${liveMatch?.isOnline ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
-                  {liveMatch?.isOnline ? "ONLINE" : "WAITING FOR FIRST PACKET"}
+                <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${verifyRes?.online ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
+                  {verifyRes?.online ? "ONLINE" : (verifyRes?.heartbeatStatus ?? "WAITING FOR PACKET")}
                 </span>
               </div>
-              <p className="mt-2 text-slate-500">
-                Polling <code>/api/telemetry/device-health</code> every 5 seconds. Power on the tracker outdoors to receive the first GNSS fix.
+              <p className="mt-2 text-slate-600 dark:text-slate-300">
+                {verifyRes?.message ?? "Polling /api/onboarding/verify-device every 5 seconds."}
                 {installationDone && " Installation job is now live on the Kanban board."}
               </p>
+              <button type="button" onClick={() => void reverify()} className="mt-3 rounded-lg border px-3 py-1 text-[11px] font-semibold cursor-pointer">Check Now</button>
             </div>
             <div className="flex flex-wrap gap-2">
               <Link href="/installations" className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B1E3B] px-4 py-2 text-xs font-semibold text-white">

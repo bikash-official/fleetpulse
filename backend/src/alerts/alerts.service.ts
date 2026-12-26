@@ -18,6 +18,8 @@ export interface PositionAlertJob {
   speedKmh: number;
   ignition: boolean;
   voltage?: number;
+  /** Optional deterministic BullMQ jobId for idempotent outbox retries. */
+  jobId?: string;
 }
 
 @Injectable()
@@ -61,7 +63,24 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
 
   async enqueuePositionEvaluation(job: PositionAlertJob): Promise<void> {
     if (this.queue) {
-      await this.queue.add('evaluate', job, { removeOnComplete: 50, removeOnFail: 20 });
+      if (job.jobId && typeof this.queue.getJob === 'function') {
+        const existing = await this.queue.getJob(job.jobId);
+        if (existing) {
+          const state = await existing.getState();
+          // Retained failed/completed BullMQ jobs ignore duplicate custom jobId adds;
+          // remove a terminal job before re-enqueueing so explicit replays execute.
+          if (state === 'failed' || state === 'completed') {
+            await existing.remove();
+          } else {
+            return; // Job is already queued or active
+          }
+        }
+      }
+      await this.queue.add('evaluate', job, {
+        ...(job.jobId ? { jobId: job.jobId } : {}),
+        removeOnComplete: 50,
+        removeOnFail: 20,
+      });
     } else {
       await this.evaluatePosition(job);
     }

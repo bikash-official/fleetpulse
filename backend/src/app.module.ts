@@ -2,17 +2,24 @@ import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { createObserveModule } from '@nestjs/observe';
+import { JwtAuthGuard } from './auth/jwt-auth.guard.js';
 import { AddressesModule } from './addresses/addresses.module.js';
 import { AdminModule } from './admin/admin.module.js';
 import { AnalyticsPlusModule } from './analytics-plus/analytics-plus.module.js';
 import { AssetTrackingModule } from './assets/assets.module.js';
 import { CoachingModule } from './coaching/coaching.module.js';
+import { CarrierIntegrationModule } from './carrier-integration/carrier-integration.module.js';
+import { DeviceCompatibilityModule } from './device-compatibility/device-compatibility.module.js';
 import { DeviceOnboardingModule } from './device-onboarding/device-onboarding.module.js';
+import { DeviceStatusModule } from './device-status/device-status.module.js';
 import { DriversV2Module } from './drivers/drivers-v2.module.js';
 import { EldModule } from './eld/eld.module.js';
 import { EsgModule } from './esg/esg.module.js';
 import { FuelCardsModule } from './fuel-cards/fuel-cards.module.js';
+import { GatewayModule } from './gateway/gateway.module.js';
+import { GpsSimulatorModule } from './simulator/gps-simulator.module.js';
 import { IntegrationsModule } from './integrations/integrations.module.js';
+import { SimManagementModule } from './sim-management/sim-management.module.js';
 import { OperationsModule } from './operations/operations.module.js';
 import { PredictiveMaintenanceModule } from './predictive-maintenance/predictive-maintenance.module.js';
 import { RoutingModule } from './routing/routing.module.js';
@@ -125,6 +132,12 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     PredictiveMaintenanceModule,
     EldModule,
     YardManagementModule,
+    GatewayModule,
+    CarrierIntegrationModule,
+    SimManagementModule,
+    DeviceStatusModule,
+    GpsSimulatorModule,
+    DeviceCompatibilityModule,
   ],
   controllers: [AppController],
   providers: [
@@ -132,6 +145,10 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     {
       provide: APP_GUARD,
       useClass: ThrottlerGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: JwtAuthGuard,
     },
   ],
 })
