@@ -7,7 +7,7 @@
 // - Background Sync ('sync-fleetpulse'): Flushes IndexedDB offline mutation queue
 // - Web Push + deep-link notificationclick
 
-const SW_VERSION = "fleetpulse-pwa-v2";
+const SW_VERSION = "fleetpulse-pwa-v3";
 const STATIC_CACHE = `${SW_VERSION}-static`;
 const PAGES_CACHE = `${SW_VERSION}-pages`;
 const API_CACHE = `${SW_VERSION}-api`;
@@ -121,16 +121,17 @@ async function networkFirstApi(request) {
   }
 }
 
-async function staleWhileRevalidatePage(request) {
+async function networkFirstPage(request) {
   const cache = await caches.open(PAGES_CACHE);
-  const cached = await cache.match(request);
-  const fetchPromise = fetch(request)
-    .then((res) => {
-      if (res.ok) cache.put(request, res.clone());
-      return res;
-    })
-    .catch(async () => cached || (await caches.match("/offline")) || new Response("Offline", { status: 503 }));
-  return cached || fetchPromise;
+  try {
+    const res = await fetch(request);
+    if (res.ok) cache.put(request, res.clone());
+    return res;
+  } catch {
+    const cached = await cache.match(request);
+    if (cached) return cached;
+    return (await caches.match("/offline")) || new Response("Offline", { status: 503 });
+  }
 }
 
 self.addEventListener("fetch", (event) => {
@@ -148,7 +149,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (request.mode === "navigate") {
-    event.respondWith(staleWhileRevalidatePage(request));
+    event.respondWith(networkFirstPage(request));
     return;
   }
   if (
