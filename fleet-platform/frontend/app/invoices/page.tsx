@@ -2,12 +2,17 @@
 
 import useSWR from "swr";
 import { useState } from "react";
-import { Check, CreditCard, Download, FileText, ShieldCheck } from "lucide-react";
+import { AlertCircle, Check, CreditCard, Download, FileText, ShieldCheck } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { SkeletonTableRows } from "@/components/ui/Skeleton";
 import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
 
 const fetcher = async (p: string) => {
   const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
+  if (!res.ok) {
+    throw new Error(`Request failed (HTTP ${res.status})`);
+  }
   return res.json();
 };
 
@@ -21,34 +26,45 @@ const PLANS = [
 export default function InvoicesPage() {
   const [tab, setTab] = useState<"payment" | "postpaid" | "expiry" | "plans">("payment");
   const [feedback, setFeedback] = useState<string | null>(null);
-  const { data: ent, mutate: mutateEnt } = useSWR("/api/billing/entitlements", fetcher);
-  const { data: invoices = [], mutate: mutateInv } = useSWR<Array<{ id: string; invoiceNumber: string; tariffPlanName: string; vehicleCount: number; subtotalAud: number; gstAud: number; totalAud: number; status: string; issuedAt: string }>>("/api/billing/invoices", fetcher);
-  const { data: expiryDocs } = useSWR("/api/documents?expiringDays=60", fetcher);
+  const { data: ent, error: entError, mutate: mutateEnt } = useSWR("/api/billing/entitlements", fetcher);
+  const { data: rawInvoices, error: invError, isLoading: invLoading, mutate: mutateInv } = useSWR<Array<{ id: string; invoiceNumber: string; tariffPlanName: string; vehicleCount: number; subtotalAud: number; gstAud: number; totalAud: number; status: string; issuedAt: string }>>("/api/billing/invoices", fetcher);
+  const { data: expiryDocs, error: expiryError, mutate: mutateExpiry } = useSWR("/api/documents?expiringDays=60", fetcher);
+
+  const invoices = Array.isArray(rawInvoices) ? rawInvoices : [];
+  const expiryList = Array.isArray(expiryDocs?.documents) ? expiryDocs.documents : [];
 
   const startCheckout = async (planCode: string, provider: string = "stripe") => {
-    const headers = getAuthHeaders();
-    headers.set("Content-Type", "application/json");
-    const res = await fetch(`${API_BASE_URL}/api/billing/checkout`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ planCode, provider }),
-    });
-    const data = await res.json();
-    setFeedback(`Checkout session ready via ${data.provider} (${data.mode}) — Subtotal ${data.currency} ${data.subtotal} + Tax ${data.taxAmount} = ${data.total} (${data.taxCode}).`);
+    try {
+      const headers = getAuthHeaders();
+      headers.set("Content-Type", "application/json");
+      const res = await fetch(`${API_BASE_URL}/api/billing/checkout`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ planCode, provider }),
+      });
+      if (!res.ok) throw new Error(`Checkout request failed (HTTP ${res.status})`);
+      const data = await res.json();
+      setFeedback(`Checkout session ready via ${data.provider} (${data.mode}) — Subtotal ${data.currency} ${data.subtotal} + Tax ${data.taxAmount} = ${data.total} (${data.taxCode}).`);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : "Unable to start checkout right now.");
+    }
   };
 
   const switchPlan = async (planCode: string) => {
-    const headers = getAuthHeaders();
-    headers.set("Content-Type", "application/json");
-    const res = await fetch(`${API_BASE_URL}/api/billing/change-plan`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ planCode }),
-    });
-    if (res.ok) {
+    try {
+      const headers = getAuthHeaders();
+      headers.set("Content-Type", "application/json");
+      const res = await fetch(`${API_BASE_URL}/api/billing/change-plan`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ planCode }),
+      });
+      if (!res.ok) throw new Error(`Plan update failed (HTTP ${res.status})`);
       const data = await res.json();
       setFeedback(`Plan updated to ${planCode}. Prorated AU GST invoice ${data.invoice.invoiceNumber} issued (A$${data.invoice.totalAud.toFixed(2)}).`);
       await Promise.all([mutateEnt(), mutateInv()]);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : "Unable to update plan right now.");
     }
   };
 
@@ -76,6 +92,22 @@ export default function InvoicesPage() {
         </div>
       </div>
 
+      {(entError || invError) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
+          <span className="inline-flex items-center gap-1.5">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            Unable to load billing data: {(invError ?? entError)?.message}
+          </span>
+          <button
+            type="button"
+            onClick={() => void Promise.all([mutateEnt(), mutateInv(), mutateExpiry()])}
+            className="rounded-lg bg-[#0B1E3B] px-3 py-1 text-[11px] font-semibold text-white cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {feedback && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900">{feedback}</div>}
 
       <div className="flex flex-wrap gap-2 text-xs">
@@ -96,6 +128,17 @@ export default function InvoicesPage() {
           <div className="flex items-center gap-2 border-b border-slate-200 px-5 py-3 text-xs font-bold dark:border-[#1E3354]">
             <FileText className="h-4 w-4 text-[#1D4ED8]" /> {tab === "payment" ? "Payment Details (AU Tax Invoices)" : "Postpaid Billing History"}
           </div>
+          {invLoading ? (
+            <SkeletonTableRows rows={4} />
+          ) : invoices.length === 0 ? (
+            <div className="p-4">
+              <EmptyState
+                title="No invoices available"
+                description={invError ? "Reconnect to the FleetPulse API and retry." : "Issued tax invoices will appear here once billed."}
+              />
+            </div>
+          ) : (
+          <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 text-slate-600 dark:bg-[#10213A]">
               <tr>
@@ -140,20 +183,28 @@ export default function InvoicesPage() {
               ))}
             </tbody>
           </table>
+          </div>
+          )}
         </section>
       )}
 
       {tab === "expiry" && (
         <section className="fp-card overflow-hidden">
           <div className="border-b border-slate-200 px-5 py-3 text-xs font-bold dark:border-[#1E3354]">Object &amp; Compliance Expiry Log (Next 60 Days)</div>
+          {expiryError ? (
+            <div className="p-6 text-xs text-red-700">Unable to load expiry records ({expiryError.message}).</div>
+          ) : expiryList.length === 0 ? (
+            <div className="p-4"><EmptyState title="No upcoming expiries" description="No compliance documents are expiring within the next 60 days." /></div>
+          ) : (
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-[#10213A]"><tr><th className="px-4 py-2">Name</th><th className="px-4 py-2">Type</th><th className="px-4 py-2">Expiry</th><th className="px-4 py-2">Status</th></tr></thead>
             <tbody className="divide-y divide-slate-100 dark:divide-[#1E3354]">
-              {(expiryDocs?.documents ?? []).map((d: { id: string; name: string; docType: string; expiryDate: string; status: string }) => (
+              {expiryList.map((d: { id: string; name: string; docType: string; expiryDate: string; status: string }) => (
                 <tr key={d.id}><td className="px-4 py-2 font-medium">{d.name}</td><td className="px-4 py-2">{d.docType}</td><td className="px-4 py-2 font-mono">{d.expiryDate.slice(0, 10)}</td><td className="px-4 py-2 font-bold text-amber-600">{d.status}</td></tr>
               ))}
             </tbody>
           </table>
+          )}
         </section>
       )}
 

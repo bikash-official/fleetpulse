@@ -2,8 +2,9 @@
 
 import useSWR from "swr";
 import { useState } from "react";
-import { ShieldCheck, Star, UserCheck } from "lucide-react";
+import { AlertCircle, ShieldCheck, Star, UserCheck } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
 
 interface DriverItem {
@@ -21,12 +22,17 @@ interface DriverItem {
 
 const fetcher = async (p: string) => {
   const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
+  if (!res.ok) {
+    throw new Error(`Request failed (HTTP ${res.status})`);
+  }
   return res.json();
 };
 
 export default function DriversPage() {
-  const { data: drivers = [], mutate } = useSWR<DriverItem[]>("/api/settings/drivers", fetcher);
-  const { data: vehicles = [] } = useSWR<Array<{ id: string; registrationNumber: string }>>("/api/settings/objects", fetcher);
+  const { data: rawDrivers, error: driversError, isLoading, mutate } = useSWR<DriverItem[]>("/api/settings/drivers", fetcher);
+  const { data: rawVehicles } = useSWR<Array<{ id: string; registrationNumber: string }>>("/api/settings/objects", fetcher);
+  const drivers = Array.isArray(rawDrivers) ? rawDrivers : [];
+  const vehicles = Array.isArray(rawVehicles) ? rawVehicles : [];
   const [assigning, setAssigning] = useState<DriverItem | null>(null);
   const [vehicleId, setVehicleId] = useState("");
   const [consentChecked, setConsentChecked] = useState(false);
@@ -35,18 +41,21 @@ export default function DriversPage() {
   const submitAssign = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!assigning || !vehicleId || !consentChecked) return;
-    const headers = getAuthHeaders();
-    headers.set("Content-Type", "application/json");
-    const res = await fetch(`${API_BASE_URL}/api/settings/drivers/${assigning.id}/assign`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ vehicleId, consentAccepted: true }),
-    });
-    if (res.ok) {
+    try {
+      const headers = getAuthHeaders();
+      headers.set("Content-Type", "application/json");
+      const res = await fetch(`${API_BASE_URL}/api/settings/drivers/${assigning.id}/assign`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ vehicleId, consentAccepted: true }),
+      });
+      if (!res.ok) throw new Error(`Assignment failed (HTTP ${res.status})`);
       setNotice(`Assigned ${assigning.name} with AU Privacy Act consent recorded.`);
       setAssigning(null);
       setConsentChecked(false);
       await mutate();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Unable to assign driver right now.");
     }
   };
 
@@ -61,6 +70,26 @@ export default function DriversPage() {
 
       {notice && <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-xs text-blue-900">{notice}</div>}
 
+      {isLoading ? (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="fp-card h-48 animate-pulse bg-slate-100 dark:bg-[#10213A]" />
+          ))}
+        </div>
+      ) : driversError ? (
+        <div className="fp-card flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+          <AlertCircle className="h-7 w-7 text-red-600" aria-hidden="true" />
+          <p className="text-xs font-semibold text-slate-900 dark:text-white">Unable to load drivers</p>
+          <p className="text-xs text-slate-600 dark:text-slate-300">{driversError.message}</p>
+          <button type="button" onClick={() => void mutate()} className="mt-2 rounded-lg bg-[#0B1E3B] px-3.5 py-1.5 text-xs font-semibold text-white cursor-pointer">
+            Retry
+          </button>
+        </div>
+      ) : drivers.length === 0 ? (
+        <div className="fp-card p-4">
+          <EmptyState title="No drivers registered" description="Add drivers in Settings to manage assignments, RFID tags, and privacy consent." />
+        </div>
+      ) : (
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
         {drivers.map((d) => (
           <div key={d.id} className="fp-card flex flex-col justify-between p-5">
@@ -104,6 +133,7 @@ export default function DriversPage() {
           </div>
         ))}
       </div>
+      )}
 
       {assigning && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">

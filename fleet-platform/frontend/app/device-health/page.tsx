@@ -2,8 +2,10 @@
 
 import useSWR from "swr";
 import { useState } from "react";
-import { Cpu, Signal, Wifi, WifiOff, Wrench } from "lucide-react";
+import { AlertCircle, Cpu, Signal, Wifi, WifiOff, Wrench } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { SkeletonTableRows } from "@/components/ui/Skeleton";
 import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
 
 interface DeviceHealthResponse {
@@ -27,13 +29,24 @@ interface DeviceHealthResponse {
   }>;
 }
 
-const fetcher = async (p: string) => {
+const fetcher = async (p: string): Promise<DeviceHealthResponse> => {
   const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-  return res.json();
+  if (!res.ok) {
+    throw new Error(`Unable to reach device health API (HTTP ${res.status})`);
+  }
+  const body = (await res.json()) as DeviceHealthResponse;
+  if (!body || !Array.isArray(body.devices)) {
+    throw new Error("Unexpected response format from device health API.");
+  }
+  return body;
 };
 
 export default function DeviceHealthPage() {
-  const { data } = useSWR<DeviceHealthResponse>("/api/telemetry/device-health", fetcher, { refreshInterval: 15000 });
+  const { data, error, isLoading, mutate } = useSWR<DeviceHealthResponse>(
+    "/api/telemetry/device-health",
+    fetcher,
+    { refreshInterval: 15000 },
+  );
   const [filter, setFilter] = useState<"ALL" | "ONLINE" | "OFFLINE" | "FAULTY">("ALL");
 
   const devices = (data?.devices ?? []).filter((d) => {
@@ -73,6 +86,33 @@ export default function DeviceHealthPage() {
       </div>
 
       <section className="fp-card overflow-hidden">
+        {isLoading ? (
+          <SkeletonTableRows rows={6} />
+        ) : error ? (
+          <div className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+            <AlertCircle className="h-7 w-7 text-red-600" aria-hidden="true" />
+            <p className="text-xs font-semibold text-slate-900 dark:text-white">
+              Unable to load device health
+            </p>
+            <p className="max-w-md text-xs text-slate-600 dark:text-slate-300">
+              {error instanceof Error ? error.message : "Backend telemetry service is unreachable."}
+            </p>
+            <button
+              type="button"
+              onClick={() => void mutate()}
+              className="mt-2 rounded-lg bg-[#0B1E3B] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#16335F] cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        ) : devices.length === 0 ? (
+          <div className="p-4">
+            <EmptyState
+              title="No matching hardware devices"
+              description={filter === "ALL" ? "No GPS trackers have been registered for this tenant yet." : `No trackers match the ${filter} filter right now.`}
+            />
+          </div>
+        ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-[#1E3354] dark:bg-[#10213A]">
@@ -109,6 +149,7 @@ export default function DeviceHealthPage() {
             </tbody>
           </table>
         </div>
+        )}
       </section>
     </AppShell>
   );
