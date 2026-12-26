@@ -363,11 +363,11 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        <div className="fp-card p-5 lg:col-span-5">
+        <div className="fp-card p-5 lg:col-span-3">
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Inactive Devices</h3>
-              <p className="text-[11px] text-slate-500">Exact non-cumulative offline ranges (&gt;7d / &gt;30d / &gt;90d)</p>
+              <p className="text-[11px] text-slate-500">Offline ranges (&gt;7d / &gt;30d / &gt;90d)</p>
             </div>
             <Clock className="h-4 w-4 text-slate-400" />
           </div>
@@ -389,7 +389,7 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        <Link href="/alerts" className="fp-card p-5 lg:col-span-2 flex flex-col justify-between">
+        <Link href="/alerts" className="fp-card p-5 lg:col-span-3 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Alerts</h3>
             <Bell className="h-4 w-4 text-[#f59e0b]" />
@@ -397,12 +397,12 @@ export default function DashboardPage() {
           <div className="my-4 text-4xl font-bold text-slate-900 tabular-nums dark:text-white">
             {metrics.alertsCount.toLocaleString()}
           </div>
-          <div className="flex items-center gap-1 text-[11px] font-medium text-amber-800">
-            <AlertTriangle className="h-3.5 w-3.5" /> Open alert log →
+          <div className="flex items-center gap-1 whitespace-nowrap text-[11px] font-medium text-amber-800">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> Open alert log →
           </div>
         </Link>
 
-        <div className="fp-card p-5 lg:col-span-2 flex flex-col justify-between">
+        <div className="fp-card p-5 lg:col-span-3 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Faulty Devices</h3>
             <Wrench className="h-4 w-4 text-[#b91c1c]" />
@@ -410,7 +410,7 @@ export default function DashboardPage() {
           <div className="my-4 text-4xl font-bold text-[#b91c1c] tabular-nums">
             {metrics.faultyDevices.toLocaleString()}
           </div>
-          <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-red-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#b91c1c] dark:bg-red-950/50">
+          <span className="inline-flex w-fit items-center gap-1.5 whitespace-nowrap rounded-full bg-red-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#b91c1c] dark:bg-red-950/50">
             Needs inspection
           </span>
         </div>
