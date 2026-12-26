@@ -1,0 +1,112 @@
+name: FleetPulse CI
+
+on:
+  push:
+    branches: [main, feat/**]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  secret-and-env-guard:
+    name: Secret & Env File Guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Block committed .env files
+        run: |
+          if git ls-files | grep -E '(^|/)\.env($|\.(local|production|staging)$)'; then
+            echo "ERROR: Environment file committed to git!"
+            exit 1
+          fi
+      - name: Scan repository for leaked token signatures
+        run: |
+          if git grep -nE '(vcp_[A-Za-z0-9]{20,}|sk_live_[A-Za-z0-9]{16,}|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY)' -- ':!*.md'; then
+            echo "ERROR: Potential secret detected in tracked files!"
+            exit 1
+          fi
+
+  backend:
+    name: Backend Lint, Build, Tests & Fresh DB Bootstrap
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_postgres_password
+          POSTGRES_DB: fleetdb_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://postgres:ci_postgres_password@127.0.0.1:5432/fleetdb_ci?schema=public
+      REDIS_URL: redis://127.0.0.1:6379
+      JWT_SECRET: ci-only-random-test-secret-do-not-use-in-prod-123456
+      DATA_ENCRYPTION_KEY: ci-only-encryption-key-do-not-use-in-prod-123456
+      NODE_ENV: test
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Validate Prisma schema & generate client
+        run: |
+          npx prisma validate
+          npx prisma generate
+      - name: Clean-install fresh database bootstrap
+        run: node scripts/bootstrap-fresh-db.mjs
+      - name: Verify schema matches Prisma datamodel
+        run: npx prisma migrate status
+      - name: Lint backend (oxlint type-aware)
+        run: npm run lint
+      - name: Build backend (NestJS)
+        run: npm run build
+      - name: Run unit, protocol, TCP, auth & integration tests
+        run: npm run test
+      - name: Dependency vulnerability check (non-blocking summary)
+        run: npm audit --audit-level=high || true
+
+  frontend:
+    name: Frontend ESLint & Production Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fleet-platform/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: fleet-platform/frontend/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci
+      - name: ESLint
+        run: npm run lint
+      - name: TypeScript & Next.js production build
+        run: npm run build

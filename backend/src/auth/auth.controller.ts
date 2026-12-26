@@ -13,6 +13,7 @@ import {
   TenantId,
   type AuthenticatedUser,
 } from '../common/tenant.decorator.js';
+import { Public } from './jwt-auth.guard.js';
 import { AuthService } from './auth.service.js';
 
 @Throttle({ default: { limit: 10, ttl: 60_000 } })
@@ -20,6 +21,7 @@ import { AuthService } from './auth.service.js';
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
+  @Public()
   @Post('register')
   register(
     @Body()
@@ -40,6 +42,7 @@ export class AuthController {
     );
   }
 
+  @Public()
   @Post('login')
   login(
     @Body() body: { email: string; password: string; tenantId?: string },
@@ -48,6 +51,7 @@ export class AuthController {
     return this.authService.login(body, req.ip, req.headers['user-agent']);
   }
 
+  @Public()
   @Post('refresh')
   refresh(@Body() body: { refreshToken: string }) {
     return this.authService.refresh(body.refreshToken);

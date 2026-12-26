@@ -15,11 +15,15 @@ import {
 } from '@nestjs/common';
 import { timingSafeEqual } from 'node:crypto';
 import { createServer, type Server as TcpServer, type Socket } from 'node:net';
+import { AlertsModule } from '../alerts/alerts.module.js';
+import { Public } from '../auth/jwt-auth.guard.js';
 import { TenantId } from '../common/tenant.decorator.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { RealtimeModule } from '../realtime/realtime.module.js';
 import { ConcoxGt06Adapter } from './concox-gt06.adapter.js';
 import { evaluateDeviceStatus } from './device-status.engine.js';
 import { parseOsmAndPayload } from './osmand-http.adapter.js';
+import { OutboxWorkerService } from './outbox-worker.service.js';
 import type { NormalizedTelemetryPacket, ProtocolAdapter } from './protocol-adapter.types.js';
 import { PacketReliabilityGuard } from './telemetry-reliability.guard.js';
 import { TeltonikaCodec8Adapter } from './teltonika-codec8.adapter.js';
@@ -219,6 +223,10 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
                   deviceId: device.id,
                   vehicleId: device.vehicleId,
                   imei: packet.deviceImei,
+                  latitude: packet.latitude ?? 0,
+                  longitude: packet.longitude ?? 0,
+                  heading: packet.heading ?? 0,
+                  ignition: Boolean(packet.ignition),
                   fixTime: packet.deviceTimestamp.toISOString(),
                   speedKmh: packet.speedKmh ?? 0,
                   isOutOfOrder: outcome.isOutOfOrder,
@@ -310,6 +318,7 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
 export class GatewayController {
   constructor(private readonly gateway: GatewayService) {}
 
+  @Public()
   @Get('health')
   health() {
     return { status: 'ok', timestamp: new Date().toISOString(), ...this.gateway.getMetrics() };
@@ -330,6 +339,7 @@ export class GatewayController {
     return this.gateway.getDeviceStatuses(tenantId);
   }
 
+  @Public()
   @Post('ingest/osmand')
   async ingestOsmAnd(
     @Headers('x-gateway-token') headerToken: string | undefined,
@@ -357,8 +367,9 @@ export class GatewayController {
 }
 
 @Module({
+  imports: [AlertsModule, RealtimeModule],
   controllers: [GatewayController],
-  providers: [GatewayService],
-  exports: [GatewayService],
+  providers: [GatewayService, OutboxWorkerService],
+  exports: [GatewayService, OutboxWorkerService],
 })
 export class GatewayModule {}

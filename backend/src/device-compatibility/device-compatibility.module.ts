@@ -7,7 +7,9 @@ export type VerificationStage =
   | 'SIM_NETWORK_VERIFIED'
   | 'SERVER_PROTOCOL_VERIFIED'
   | 'PHYSICAL_BENCH_VERIFIED'
-  | 'FIELD_VERIFIED';
+  | 'FIELD_VERIFIED'
+  | 'END_OF_LIFE'
+  | 'SUPPLY_UNCONFIRMED';
 
 interface DeviceVariant {
   variantCode: string;
@@ -161,14 +163,91 @@ const COMPAT_META: Record<string, DeviceCompatMeta> = {
     completedStages: ['SPECIFICATION_VERIFIED'],
     unverifiedStages: ['CONFIGURATION_VERIFIED', 'SIM_NETWORK_VERIFIED', 'SERVER_PROTOCOL_VERIFIED', 'PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED'],
   },
+  FTM927: {
+    transports: ['TCP', 'UDP'],
+    recommendedPort: 5027,
+    intervalSec: 30,
+    tlsSupport: 'TLS / DTLS supported (Codec 8 Extended)',
+    firmwareRef: 'Next-gen FTM firmware (verify distributor rev)',
+    supportedAuOperators: ['Telstra IoT Cat-M1/NB2 (verify IPv6 SS vs IPv4v6 APN)', 'Optus IoT Cat-M1', '1NCE roaming'],
+    variants: [
+      { variantCode: 'FTM927-Q5AB0', modemModule: 'Quectel BG95-M6', bands: 'Cat-M1 B1/2/3/4/5/8/12/13/18/19/20/25/26/27/B28/66/85; NB2 incl. B28', band28: true, auCompatible: true, ipv6Notes: 'PDP supports IPv4/IPv6/IPv4v6; RCM certified. Verify stock/order code before pilot.' },
+    ],
+    smsCommands: ['Verify exact FTM927 firmware command syntax via Teltonika Configurator (do NOT assume FMB commands blindly)'],
+    limitations: [
+      'New launch hardware — mark SUPPLY_UNCONFIRMED until Australian distributor confirms stock & exact order code.',
+      'No physical bench test completed yet.',
+    ],
+    cellular: '4G LTE Cat-M1 / NB2 + Dead Reckoning + BLE 5.4 LE (Band 28)',
+    completedStages: ['SPECIFICATION_VERIFIED', 'SERVER_PROTOCOL_VERIFIED'],
+    unverifiedStages: ['CONFIGURATION_VERIFIED', 'SIM_NETWORK_VERIFIED', 'PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED', 'SUPPLY_UNCONFIRMED'],
+  },
+  FMM920: {
+    transports: ['TCP', 'UDP'],
+    recommendedPort: 5027,
+    intervalSec: 30,
+    tlsSupport: 'TLS / DTLS supported',
+    firmwareRef: 'FMM platform firmware',
+    supportedAuOperators: ['Telstra IoT Cat-M1', 'Optus IoT Cat-M1', '1NCE roaming'],
+    variants: [
+      { variantCode: 'FMM920 (BG95-M3)', modemModule: 'Quectel BG95-M3', bands: 'Cat-M1 / NB-IoT incl. B28', band28: true, auCompatible: true, ipv6Notes: 'Direct 4G LPWA successor to 2G-only FMB920.' },
+    ],
+    smsCommands: ['  setparam 2001:<APN>;2004:<HOST>;2005:5027;2006:0'],
+    limitations: ['Verify exact regional order code and IPv6 PDP behavior on target AU carrier.'],
+    cellular: '4G LTE Cat-M1 / NB-IoT (Band 28)',
+    completedStages: ['SPECIFICATION_VERIFIED'],
+    unverifiedStages: ['CONFIGURATION_VERIFIED', 'SIM_NETWORK_VERIFIED', 'SERVER_PROTOCOL_VERIFIED', 'PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED'],
+  },
+  FMC920: {
+    transports: ['TCP', 'UDP'],
+    recommendedPort: 5027,
+    intervalSec: 30,
+    tlsSupport: 'TLS / DTLS supported',
+    firmwareRef: 'FMC platform firmware',
+    supportedAuOperators: ['Verify regional Band 28 variant code before purchase'],
+    variants: [],
+    smsCommands: ['  setparam 2001:<APN>;2004:<HOST>;2005:5027;2006:0'],
+    limitations: ['Regional SKUs differ on Band 28 — confirm exact order code before AU order.'],
+    cellular: '4G LTE Cat-1 (SKU-dependent Band 28)',
+    completedStages: ['SPECIFICATION_VERIFIED'],
+    unverifiedStages: ['CONFIGURATION_VERIFIED', 'SIM_NETWORK_VERIFIED', 'SERVER_PROTOCOL_VERIFIED', 'PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED'],
+  },
+  FTC961: {
+    transports: ['TCP', 'UDP'],
+    recommendedPort: 5027,
+    intervalSec: 30,
+    tlsSupport: 'Verify firmware rev',
+    firmwareRef: 'FTC high-voltage IP69K platform',
+    supportedAuOperators: ['Telstra/Optus/Vodafone (confirm global/APAC Band 28 SKU)'],
+    variants: [
+      { variantCode: 'FTC961 (Global/APAC Cat-1)', modemModule: 'LTE-FDD Cat-1', bands: 'B1/B3/B5/B7/B8/B20/B28 (10-90V IP69K)', band28: true, auCompatible: true, ipv6Notes: 'Designed for e-mobility, motorcycles & heavy machinery.' },
+    ],
+    smsCommands: ['Configure via Teltonika Configurator -> <HOST>:5027'],
+    limitations: ['Verify exact regional SKU, firmware Codec mode, and distributor stock.'],
+    cellular: '4G LTE Cat-1 High-Voltage IP69K (Band 28)',
+    completedStages: ['SPECIFICATION_VERIFIED'],
+    unverifiedStages: ['CONFIGURATION_VERIFIED', 'SIM_NETWORK_VERIFIED', 'SERVER_PROTOCOL_VERIFIED', 'PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED', 'SUPPLY_UNCONFIRMED'],
+  },
 };
+
+const EXTRA_AU_CANDIDATES = [
+  { id: 'cand-ftm927', brand: 'Teltonika', model: 'FTM927', protocol: 'teltonika', defaultPort: 5027, features: { catM1: true, nb2: true, deadReckoning: true, ble54: true, rcm: true }, imageUrl: null },
+  { id: 'cand-fmm920', brand: 'Teltonika', model: 'FMM920', protocol: 'teltonika', defaultPort: 5027, features: { catM1: true, nbIot: true, band28: true }, imageUrl: null },
+  { id: 'cand-fmc920', brand: 'Teltonika', model: 'FMC920', protocol: 'teltonika', defaultPort: 5027, features: { cat1: true, compact: true }, imageUrl: null },
+  { id: 'cand-ftc961', brand: 'Teltonika', model: 'FTC961', protocol: 'teltonika', defaultPort: 5027, features: { cat1: true, ip69k: true, highVoltage: true }, imageUrl: null },
+];
 
 @Injectable()
 export class DeviceCompatibilityService {
   constructor(private readonly prisma: PrismaService) {}
 
   async listSupported(filters: { manufacturer?: string; protocol?: string; feature?: string; search?: string }) {
-    const models = await this.prisma.gpsDeviceModel.findMany({ orderBy: [{ brand: 'asc' }, { model: 'asc' }] });
+    const dbModels = await this.prisma.gpsDeviceModel.findMany({ orderBy: [{ brand: 'asc' }, { model: 'asc' }] });
+    const existingNames = new Set(dbModels.map((m) => m.model.toUpperCase()));
+    const models = [
+      ...dbModels,
+      ...EXTRA_AU_CANDIDATES.filter((c) => !existingNames.has(c.model.toUpperCase())),
+    ];
     return models
       .map((m) => {
         const meta = COMPAT_META[m.model] ?? {
