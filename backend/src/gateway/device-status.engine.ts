@@ -1,3 +1,5 @@
+import { evaluateCanonicalDeviceStatus } from '../device-status/canonical-device-status.js';
+
 export type DeviceHealthState =
   | 'ONLINE'
   | 'OFFLINE'
@@ -30,9 +32,8 @@ export interface DeviceStatusResult {
 }
 
 /**
- * Separates lastCommunicationAt (any valid frame / heartbeat) from
- * lastValidPositionAt (valid GNSS fix) so stale DB coordinates can never
- * masquerade as an online tracker.
+ * Compatibility facade delegating to canonical 4-dimension evaluateCanonicalDeviceStatus
+ * so GatewayModule and DeviceStatusService never compute conflicting device health states.
  */
 export function evaluateDeviceStatus(
   input: DeviceStatusInput,
@@ -41,51 +42,40 @@ export function evaluateDeviceStatus(
   if (input.connecting) {
     return { state: 'CONNECTING', commAgeSec: null, posAgeSec: null, warnings: [] };
   }
-
-  const commMs = input.lastCommunicationAt?.getTime() ?? null;
-  const posMs = input.lastValidPositionAt?.getTime() ?? null;
-  const commAgeSec = commMs !== null ? Math.max(0, Math.round((nowMs - commMs) / 1000)) : null;
-  const posAgeSec = posMs !== null ? Math.max(0, Math.round((nowMs - posMs) / 1000)) : null;
-
-  if (commAgeSec === null && posAgeSec === null) {
-    return { state: 'NEVER_CONNECTED', commAgeSec: null, posAgeSec: null, warnings: [] };
-  }
-
-  const hbSec = Math.max(30, input.heartbeatIntervalSec ?? 180);
-  const repSec = Math.max(10, input.reportingIntervalSec ?? 60);
-  const onlineWindowSec = Math.max(hbSec * 2, 180);
-  const stalePosWindowSec = Math.max(repSec * 3, 300);
+  const canonical = evaluateCanonicalDeviceStatus({
+    lastHeartbeatAt: input.lastCommunicationAt,
+    lastValidPositionAt: input.lastValidPositionAt,
+    expectedIntervalSec: input.heartbeatIntervalSec ?? 180,
+    reportingIntervalSec: input.reportingIntervalSec ?? 60,
+    gpsFixReportedValid: input.gpsValid,
+    batteryVoltage: input.batteryVoltage,
+    externalPowerV: input.externalPowerV,
+    nowMs,
+  });
 
   const warnings: DeviceHealthState[] = [];
-  if (
-    input.batteryVoltage != null &&
-    input.batteryVoltage > 0 &&
-    input.batteryVoltage < (input.lowBatteryThresholdV ?? 3.5)
-  ) {
-    warnings.push('LOW_BATTERY');
-  }
-  if (input.externalPowerV != null && input.externalPowerV < 1.0) {
-    warnings.push('POWER_DISCONNECTED');
+  if (canonical.lowBatteryWarning) warnings.push('LOW_BATTERY');
+  if (canonical.power === 'POWER_LOSS') warnings.push('POWER_DISCONNECTED');
+
+  let state: DeviceHealthState = 'ONLINE';
+  if (input.lastCommunicationAt === null && input.lastValidPositionAt === null) {
+    state = 'NEVER_CONNECTED';
+  } else if (input.lastCommunicationAt === null) {
+    state = 'UNKNOWN';
+  } else if (canonical.communication === 'OFFLINE') {
+    state = 'OFFLINE';
+  } else if (canonical.communication === 'STALE') {
+    state = 'NO_RECENT_COMM';
+  } else if (canonical.gps === 'NO_FIX') {
+    state = 'GPS_UNAVAILABLE';
+  } else if (canonical.gps === 'STALE_FIX' || canonical.gps === 'NEVER_RECEIVED') {
+    state = 'STALE_POSITION';
   }
 
-  if (commAgeSec === null) {
-    return { state: 'UNKNOWN', commAgeSec, posAgeSec, warnings };
-  }
-
-  if (commAgeSec > onlineWindowSec * 2) {
-    return { state: 'OFFLINE', commAgeSec, posAgeSec, warnings };
-  }
-  if (commAgeSec > onlineWindowSec) {
-    return { state: 'NO_RECENT_COMM', commAgeSec, posAgeSec, warnings };
-  }
-
-  // Device is communicating recently — inspect GNSS health independently
-  if (input.gpsValid === false) {
-    return { state: 'GPS_UNAVAILABLE', commAgeSec, posAgeSec, warnings };
-  }
-  if (posAgeSec === null || posAgeSec > stalePosWindowSec) {
-    return { state: 'STALE_POSITION', commAgeSec, posAgeSec, warnings };
-  }
-
-  return { state: 'ONLINE', commAgeSec, posAgeSec, warnings };
+  return {
+    state,
+    commAgeSec: canonical.commAgeSec,
+    posAgeSec: canonical.posAgeSec,
+    warnings,
+  };
 }

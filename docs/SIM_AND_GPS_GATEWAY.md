@@ -24,3 +24,9 @@ FleetPulse runs a **hybrid GPS ingestion architecture**:
 
 ## Rollback Plan (Zero Destructive Changes)
 All additions live under `backend/src/gateway/`, `backend/scripts/gps-simulator.mjs`, and `fleet-platform/frontend/app/gateway/`. Zero tables or columns are modified or dropped. To roll back, set `GATEWAY_ENABLED=false` (default) or switch off branch `feat/gps-gateway-audit-hardening`.
+
+
+## Phase 8 Canonical Status & Outbox Notes
+- `evaluateDeviceStatus()` now delegates to canonical `evaluateCanonicalDeviceStatus()` (`backend/src/device-status/canonical-device-status.ts`) so Gateway and DeviceStatusService cannot disagree.
+- Valid `POSITION` packets write to `telemetry_outbox` atomically via `prisma.$transaction`.
+- Both physical acceptance test plans (Test A Native Gateway vs Test B Traccar Bridge) are documented in [AUSTRALIA_PRODUCTION_READINESS_2026.md](./AUSTRALIA_PRODUCTION_READINESS_2026.md).

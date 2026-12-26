@@ -148,6 +148,7 @@ model Tenant {
   yardMoves            YardMove[]
   simDataUsages        SimDataUsage[]
   deviceHeartbeats     DeviceHeartbeat[]
+  telemetryOutboxes    TelemetryOutbox[]
 
   @@index([resellerId])
   @@map("tenants")
@@ -212,6 +213,7 @@ model Vehicle {
   lastLatitude       Float?
   lastLongitude      Float?
   lastPositionAt     DateTime?     @db.Timestamptz(6)
+  dataSource         String        @default("LIVE")
   createdAt          DateTime      @default(now()) @db.Timestamptz(6)
   updatedAt          DateTime      @updatedAt @db.Timestamptz(6)
   deletedAt          DateTime?     @db.Timestamptz(6)
@@ -315,6 +317,7 @@ model Position {
   course      Float    @default(0)
   ignition    Boolean  @default(false)
   valid       Boolean  @default(true)
+  dataSource  String   @default("LIVE")
   attributes  Json?
   fixTime     DateTime @db.Timestamptz(6)
   createdAt   DateTime @default(now()) @db.Timestamptz(6)
@@ -1925,6 +1928,7 @@ model SimCard {
   assignedToVehicleId String?
   activatedAt         DateTime? @db.Timestamptz(6)
   expiresAt           DateTime? @db.Timestamptz(6)
+  dataSource          String    @default("LIVE")
   notes               String?
   deletedAt           DateTime? @db.Timestamptz(6)
   createdAt           DateTime  @default(now()) @db.Timestamptz(6)
@@ -1952,6 +1956,7 @@ model SimDataUsage {
   bytesRemaining     BigInt   @default(0)
   billingPeriodStart DateTime @db.Timestamptz(6)
   billingPeriodEnd   DateTime @db.Timestamptz(6)
+  dataSource         String   @default("LIVE")
   createdAt          DateTime @default(now()) @db.Timestamptz(6)
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
@@ -1962,25 +1967,53 @@ model SimDataUsage {
 }
 
 model DeviceHeartbeat {
-  id                  String    @id @default(cuid())
-  tenantId            String
-  deviceId            String    @unique
-  expectedIntervalSec Int       @default(180)
-  lastHeartbeatAt     DateTime? @db.Timestamptz(6)
-  lastValidPositionAt DateTime? @db.Timestamptz(6)
-  missedHeartbeats    Int       @default(0)
-  batteryPct          Float?
-  tcpConnected        Boolean   @default(false)
-  status              String    @default("NEVER_CONNECTED")
-  createdAt           DateTime  @default(now()) @db.Timestamptz(6)
-  updatedAt           DateTime  @updatedAt @db.Timestamptz(6)
+  id                   String    @id @default(cuid())
+  tenantId             String
+  deviceId             String    @unique
+  expectedIntervalSec  Int       @default(180)
+  reportingIntervalSec Int       @default(60)
+  gpsStaleThresholdSec Int       @default(300)
+  deviceProfile        String    @default("CONTINUOUS")
+  lastHeartbeatAt      DateTime? @db.Timestamptz(6)
+  lastValidPositionAt  DateTime? @db.Timestamptz(6)
+  missedHeartbeats     Int       @default(0)
+  batteryPct           Float?
+  tcpConnected         Boolean   @default(false)
+  status               String    @default("NEVER_CONNECTED")
+  communicationStatus  String    @default("NEVER_CONNECTED")
+  gpsStatus            String    @default("NEVER_RECEIVED")
+  powerStatus          String    @default("UNKNOWN")
+  cellularStatus       String    @default("UNKNOWN")
+  dataSource           String    @default("LIVE")
+  createdAt            DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt            DateTime  @updatedAt @db.Timestamptz(6)
 
   tenant Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   device GpsDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, status])
+  @@index([tenantId, communicationStatus])
   @@index([tenantId, lastHeartbeatAt(sort: Desc)])
   @@map("device_heartbeats")
+}
+
+model TelemetryOutbox {
+  id          String    @id @default(cuid())
+  tenantId    String
+  eventType   String
+  dedupeKey   String?   @unique
+  payload     Json
+  status      String    @default("PENDING")
+  attempts    Int       @default(0)
+  lastError   String?
+  processedAt DateTime? @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt])
+  @@index([tenantId, status])
+  @@map("telemetry_outbox")
 }
 
 model DeviceInstallation {

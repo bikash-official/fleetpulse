@@ -4,6 +4,7 @@ import {
   ConflictException,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Injectable,
   Module,
@@ -16,10 +17,20 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { CarrierIntegrationModule, CarrierIntegrationService } from '../carrier-integration/carrier-integration.module.js';
+import {
+  decryptSecret,
+  encryptSecret,
+  hasCsvFormulaPrefix,
+  maskIccid,
+  maskImsi,
+  maskPhone,
+  sanitizeCsvCell,
+} from '../common/secret-box.js';
 import { CurrentUser, TenantId, type AuthenticatedUser } from '../common/tenant.decorator.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 const VALID_SIM_STATUSES = ['ACTIVE', 'SUSPENDED', 'EXPIRED', 'LOST'] as const;
+const ALLOWED_CARRIER_NAMES = ['TELSTRA IOT', 'OPTUS IOT', 'VODAFONE IOT', '1NCE', 'TELSTRA', 'OPTUS', 'VODAFONE'];
 
 interface SimCardInputDto {
   iccid?: string;
@@ -58,17 +69,30 @@ function validateOptionalImsi(raw: unknown): string | null {
 
 function enrichSimCard<
   T extends {
+    iccid: string;
+    imsi?: string | null;
+    phoneNumber?: string | null;
+    apnPassword?: string | null;
     dataLimitMb: number;
     dataUsedMb: number;
     expiresAt: Date | null;
+    dataSource?: string;
   },
 >(sim: T) {
   const usagePct = sim.dataLimitMb > 0 ? Number(((sim.dataUsedMb / sim.dataLimitMb) * 100).toFixed(1)) : 0;
   const expiresInDays = sim.expiresAt
     ? Math.ceil((sim.expiresAt.getTime() - Date.now()) / 86_400_000)
     : null;
+  const hasApnPassword = Boolean(sim.apnPassword);
   return {
     ...sim,
+    // Never expose raw APN password in ordinary API responses!
+    apnPassword: null,
+    hasApnPassword,
+    apnPasswordMasked: hasApnPassword ? '••••••••' : null,
+    iccidMasked: maskIccid(sim.iccid),
+    imsiMasked: maskImsi(sim.imsi),
+    phoneNumberMasked: maskPhone(sim.phoneNumber),
     dataPlanMb: sim.dataLimitMb,
     usagePct,
     over80Alert: usagePct >= 80,
@@ -180,10 +204,20 @@ export class SimManagementService {
       throw new ConflictException(`SIM ICCID ${iccid} already exists in this workspace.`);
     }
 
+    if (dto.phoneNumber?.trim()) {
+      const dupPhone = await this.prisma.simCard.findFirst({
+        where: { tenantId, phoneNumber: dto.phoneNumber.trim(), deletedAt: null },
+      });
+      if (dupPhone) {
+        throw new ConflictException(`SIM phone number ${dto.phoneNumber.trim()} is already registered in this workspace.`);
+      }
+    }
+
     const carrierMeta = await this.prisma.simCarrier.findFirst({
       where: { tenantId, name: { contains: carrierName.split(' ')[0], mode: 'insensitive' } },
     });
     const apnDefaults = (carrierMeta?.apnDefaults ?? {}) as Record<string, string>;
+    const rawPass = dto.apnPassword?.trim() || apnDefaults.password || null;
 
     const created = await this.prisma.simCard.create({
       data: {
@@ -194,7 +228,7 @@ export class SimManagementService {
         carrier: carrierMeta?.name ?? carrierName,
         apn: dto.apn?.trim() || apnDefaults.apn || 'iot.1nce.net',
         apnUser: dto.apnUser?.trim() || apnDefaults.username || null,
-        apnPassword: dto.apnPassword?.trim() || apnDefaults.password || null,
+        apnPassword: rawPass ? encryptSecret(rawPass) : null,
         dataLimitMb: limitMb,
         dataUsedMb: Math.max(0, Number(dto.dataUsedMb ?? 0)),
         status: dto.status && VALID_SIM_STATUSES.includes(dto.status.toUpperCase() as (typeof VALID_SIM_STATUSES)[number])
@@ -247,7 +281,9 @@ export class SimManagementService {
         ...(dto.carrier !== undefined ? { carrier: dto.carrier.trim() } : {}),
         ...(dto.apn !== undefined ? { apn: dto.apn.trim() } : {}),
         ...(dto.apnUser !== undefined ? { apnUser: dto.apnUser?.trim() || null } : {}),
-        ...(dto.apnPassword !== undefined ? { apnPassword: dto.apnPassword?.trim() || null } : {}),
+        ...(dto.apnPassword !== undefined
+          ? { apnPassword: dto.apnPassword?.trim() ? encryptSecret(dto.apnPassword.trim()) : null }
+          : {}),
         ...(dto.dataPlanMb !== undefined || dto.dataLimitMb !== undefined
           ? { dataLimitMb: Number(dto.dataPlanMb ?? dto.dataLimitMb) }
           : {}),
@@ -320,6 +356,32 @@ export class SimManagementService {
     };
   }
 
+  async revealApnPassword(tenantId: string, id: string, user: AuthenticatedUser | null) {
+    if (process.env.NODE_ENV === 'production' && (!user || !['SUPER_ADMIN', 'OWNER', 'ADMIN', 'MANAGER'].includes(user.role.toUpperCase()))) {
+      throw new ForbiddenException('Authorized admin/manager JWT role required to reveal APN credentials.');
+    }
+    const sim = await this.prisma.simCard.findFirst({ where: { id, tenantId, deletedAt: null } });
+    if (!sim) throw new NotFoundException('SIM card not found.');
+    await this.prisma.auditLog.create({
+      data: {
+        tenantId,
+        userEmail: user?.email ?? 'dev-operator',
+        action: 'SIM_APN_SECRET_REVEALED',
+        entity: 'SimCard',
+        entityId: id,
+        meta: { iccidMasked: maskIccid(sim.iccid) },
+      },
+    });
+    return {
+      simId: id,
+      apn: sim.apn,
+      apnUser: sim.apnUser,
+      apnPassword: decryptSecret(sim.apnPassword),
+      warning: 'Retrieved via audited short-lived reveal endpoint. Do not log or share in plain text.',
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+  }
+
   async setCarrierState(tenantId: string, id: string, action: 'suspend' | 'activate', actorEmail = 'operator') {
     const sim = await this.prisma.simCard.findFirst({ where: { id, tenantId, deletedAt: null } });
     if (!sim) throw new NotFoundException('SIM card not found.');
@@ -329,19 +391,33 @@ export class SimManagementService {
         ? await this.carrierService.suspendSim(sim.carrier, sim.iccid)
         : await this.carrierService.activateSim(sim.carrier, sim.iccid);
 
-    const newStatus = action === 'suspend' ? 'SUSPENDED' : 'ACTIVE';
-    const updated = await this.prisma.simCard.update({ where: { id }, data: { status: newStatus } });
+    const desiredStatus = action === 'suspend' ? 'SUSPENDED' : 'ACTIVE';
+    const updated = await this.prisma.simCard.update({ where: { id }, data: { status: desiredStatus } });
     await this.prisma.auditLog.create({
       data: {
         tenantId,
         userEmail: actorEmail,
-        action: action === 'suspend' ? 'SIM_SUSPENDED' : 'SIM_ACTIVATED',
+        action: carrierResult.providerExecuted
+          ? (action === 'suspend' ? 'SIM_SUSPENDED_CARRIER' : 'SIM_ACTIVATED_CARRIER')
+          : (action === 'suspend' ? 'SIM_SUSPEND_REQUESTED_LOCAL_MOCK' : 'SIM_ACTIVATE_REQUESTED_LOCAL_MOCK'),
         entity: 'SimCard',
         entityId: id,
-        meta: { iccid: sim.iccid, carrierMode: carrierResult.mode },
+        meta: {
+          iccidMasked: maskIccid(sim.iccid),
+          executionMode: carrierResult.executionMode,
+          providerExecuted: carrierResult.providerExecuted,
+        },
       },
     });
-    return { sim: enrichSimCard(updated), carrierResult };
+    return {
+      desiredStatus,
+      localStatus: updated.status,
+      carrierReportedStatus: carrierResult.carrierReportedStatus,
+      executionMode: carrierResult.executionMode,
+      providerExecuted: carrierResult.providerExecuted,
+      sim: enrichSimCard(updated),
+      carrierResult,
+    };
   }
 
   async changePlan(tenantId: string, id: string, newLimitMb: number, actorEmail = 'operator') {
@@ -399,7 +475,18 @@ export class SimManagementService {
     const errors: Array<{ row: number; iccid: string; error: string }> = [];
     for (let i = 0; i < parsedRows.length; i++) {
       try {
-        await this.createCard(tenantId, parsedRows[i], actorEmail);
+        const r = parsedRows[i];
+        const phoneFormulaUnsafe =
+          r.phoneNumber &&
+          hasCsvFormulaPrefix(r.phoneNumber) &&
+          !/^\+\d{7,15}$/.test(r.phoneNumber.trim());
+        if (hasCsvFormulaPrefix(r.iccid) || hasCsvFormulaPrefix(r.apn) || hasCsvFormulaPrefix(r.carrier) || phoneFormulaUnsafe) {
+          throw new BadRequestException('Rejected row containing spreadsheet formula prefix (=, +, -, @).');
+        }
+        if (r.carrier && !ALLOWED_CARRIER_NAMES.some((c) => r.carrier?.toUpperCase().includes(c.split(' ')[0]))) {
+          throw new BadRequestException(`Unsupported or invalid carrier identifier: ${r.carrier}`);
+        }
+        await this.createCard(tenantId, r, actorEmail);
         created++;
       } catch (err) {
         if (err instanceof ConflictException) skipped++;
@@ -424,20 +511,21 @@ export class SimManagementService {
       },
       orderBy: { createdAt: 'asc' },
     });
-    const header = 'ICCID,IMSI,PhoneNumber,Carrier,APN,DataUsedMB,DataPlanMB,Status,DeviceIMEI,VehicleReg,ExpiresAt';
+    const header = 'ICCID,IMSI,PhoneNumber,Carrier,APN,DataUsedMB,DataPlanMB,Status,DeviceIMEI,VehicleReg,ExpiresAt,DataSource';
     const lines = rows.map((s) =>
       [
-        s.iccid,
-        s.imsi ?? '',
-        s.phoneNumber ?? '',
-        `"${s.carrier.replaceAll('"', '""')}"`,
-        s.apn,
-        s.dataUsedMb,
-        s.dataLimitMb,
-        s.status,
-        s.assignedToDevice?.imei ?? '',
-        s.assignedToVehicle?.registrationNumber ?? '',
-        s.expiresAt ? s.expiresAt.toISOString().slice(0, 10) : '',
+        sanitizeCsvCell(s.iccid),
+        sanitizeCsvCell(s.imsi ?? ''),
+        sanitizeCsvCell(s.phoneNumber ?? ''),
+        sanitizeCsvCell(s.carrier),
+        sanitizeCsvCell(s.apn),
+        sanitizeCsvCell(s.dataUsedMb),
+        sanitizeCsvCell(s.dataLimitMb),
+        sanitizeCsvCell(s.status),
+        sanitizeCsvCell(s.assignedToDevice?.imei ?? ''),
+        sanitizeCsvCell(s.assignedToVehicle?.registrationNumber ?? ''),
+        sanitizeCsvCell(s.expiresAt ? s.expiresAt.toISOString().slice(0, 10) : ''),
+        sanitizeCsvCell(s.dataSource),
       ].join(','),
     );
     return [header, ...lines].join('\n');
@@ -538,6 +626,15 @@ export class SimManagementController {
     @Body() body: { newLimitMb: number },
   ) {
     return this.service.changePlan(tenantId, id, Number(body.newLimitMb), user?.email);
+  }
+
+  @Post('cards/:id/reveal-apn-password')
+  revealApnPassword(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: AuthenticatedUser | null,
+    @Param('id') id: string,
+  ) {
+    return this.service.revealApnPassword(tenantId, id, user);
   }
 
   @Post('bulk-import')

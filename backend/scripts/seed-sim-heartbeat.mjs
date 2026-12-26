@@ -7,6 +7,11 @@
  */
 import { PrismaClient } from '@prisma/client';
 
+if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_SEED !== 'true') {
+  console.error('Refusing to run synthetic demo seed script in production (set ALLOW_DEMO_SEED=true only for staging sandboxes).');
+  process.exit(1);
+}
+
 const prisma = new PrismaClient();
 const TENANT_ID = 'tenant_fleetpulse_sydney';
 

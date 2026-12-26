@@ -31,3 +31,10 @@ GATEWAY_OSMAND_TOKEN=<random secret if exposing HTTP ingest>
 3. Add global fail-closed JWT `AuthGuard` with explicit `@Public()` allowlist.
 4. Configure `.github/workflows/ci.yml` to run build/lint/test on every PR.
 5. Configure live Stripe keys (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`), SES/Twilio SMS keys, and Sentry/CloudWatch uptime alerts.
+
+
+## Phase 8 Additions (Australian IPv6 Single-Stack & Secrets)
+- Set `DATA_ENCRYPTION_KEY` (>= 16 random chars) in production to encrypt `apnPassword` at rest (AES-256-GCM).
+- Set `ALLOW_DEMO_SEED=false` in production (seed scripts exit `1` otherwise).
+- **Telstra July 2026 Mandate:** Provision dual-stack IPv4 + **native IPv6 (`AAAA`)** listeners if using `telstra.m2m`, because `FMC130` lacks native 464XLAT.
+- See [AUSTRALIA_PRODUCTION_READINESS_2026.md](./AUSTRALIA_PRODUCTION_READINESS_2026.md) for hosting evaluation, launch matrix, and Test A/B plans.

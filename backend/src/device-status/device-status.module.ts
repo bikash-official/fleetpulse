@@ -9,33 +9,38 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { TenantId } from '../common/tenant.decorator.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { PositionsWsService } from '../realtime/positions-ws.service.js';
 import { RealtimeModule } from '../realtime/realtime.module.js';
 import { RedisService } from '../redis/redis.service.js';
+import {
+  evaluateCanonicalDeviceStatus,
+  type CommunicationStatus,
+  type DeviceProfile,
+} from './canonical-device-status.js';
 
-export type HeartbeatStatus = 'ONLINE' | 'STALE' | 'OFFLINE' | 'NEVER_CONNECTED';
+export type HeartbeatStatus = CommunicationStatus;
 
 export function computeHeartbeatState(params: {
   lastHeartbeatAt: Date | null;
   expectedIntervalSec: number;
+  deviceProfile?: DeviceProfile;
   nowMs?: number;
-}): { status: HeartbeatStatus; missedHeartbeats: number; ageSec: number | null } {
-  const nowMs = params.nowMs ?? Date.now();
-  const interval = Math.max(10, params.expectedIntervalSec);
-  if (!params.lastHeartbeatAt) {
-    return { status: 'NEVER_CONNECTED', missedHeartbeats: 0, ageSec: null };
-  }
-  const ageSec = Math.max(0, Math.round((nowMs - params.lastHeartbeatAt.getTime()) / 1000));
-  const missedHeartbeats = Math.floor(ageSec / interval);
-  if (ageSec <= interval) {
-    return { status: 'ONLINE', missedHeartbeats: 0, ageSec };
-  }
-  if (missedHeartbeats <= 2 && ageSec <= 3600) {
-    return { status: 'STALE', missedHeartbeats, ageSec };
-  }
-  return { status: 'OFFLINE', missedHeartbeats, ageSec };
+}) {
+  const res = evaluateCanonicalDeviceStatus({
+    lastHeartbeatAt: params.lastHeartbeatAt,
+    lastValidPositionAt: null,
+    expectedIntervalSec: params.expectedIntervalSec,
+    deviceProfile: params.deviceProfile,
+    nowMs: params.nowMs,
+  });
+  return {
+    status: res.communication,
+    missedHeartbeats: res.missedHeartbeats,
+    ageSec: res.commAgeSec,
+  };
 }
 
 @Injectable()
@@ -66,18 +71,28 @@ export class DeviceStatusService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async refreshAllTenants(): Promise<void> {
-    if (this.running) return;
+  async refreshAllTenants(): Promise<{ skippedByLock?: boolean }> {
+    if (this.running) return { skippedByLock: true };
+    const lockKey = 'fleetpulse:lock:device-status-refresh';
+    const lockToken = randomUUID();
+    const locked = await this.redis.acquireLock(lockKey, lockToken, 55);
+    if (!locked) {
+      return { skippedByLock: true };
+    }
+
     this.running = true;
     try {
       const tenants = await this.prisma.tenant.findMany({ where: { isActive: true }, select: { id: true } });
       for (const t of tenants) {
         await this.refreshTenant(t.id);
       }
+      return {};
     } catch (err) {
       this.logger.warn(`DeviceStatus refresh error: ${err instanceof Error ? err.message : String(err)}`);
+      return {};
     } finally {
       this.running = false;
+      await this.redis.releaseLock(lockKey, lockToken);
     }
   }
 
@@ -94,35 +109,64 @@ export class DeviceStatusService implements OnModuleInit, OnModuleDestroy {
     let transitions = 0;
 
     for (const d of devices) {
-      const expected = d.heartbeat?.expectedIntervalSec ?? 180;
+      const profile = (d.heartbeat?.deviceProfile as DeviceProfile | undefined) ?? 'CONTINUOUS';
+      const expected = d.heartbeat?.expectedIntervalSec ?? (profile === 'SLEEPING_ASSET' ? 43_200 : 180);
       const lastHb = d.lastCommunicationAt ?? d.heartbeat?.lastHeartbeatAt ?? null;
-      const computed = computeHeartbeatState({ lastHeartbeatAt: lastHb, expectedIntervalSec: expected, nowMs });
+      const lastPos = d.vehicle?.lastPositionAt ?? d.heartbeat?.lastValidPositionAt ?? null;
 
-      if (!d.heartbeat || d.heartbeat.status !== computed.status || d.heartbeat.missedHeartbeats !== computed.missedHeartbeats) {
-        const previousStatus = d.heartbeat?.status ?? 'NEVER_CONNECTED';
+      const canonical = evaluateCanonicalDeviceStatus({
+        lastHeartbeatAt: lastHb,
+        lastValidPositionAt: lastPos,
+        expectedIntervalSec: expected,
+        reportingIntervalSec: d.heartbeat?.reportingIntervalSec ?? 60,
+        gpsStaleThresholdSec: d.heartbeat?.gpsStaleThresholdSec ?? 300,
+        deviceProfile: profile,
+        batteryPct: d.heartbeat?.batteryPct ?? null,
+        nowMs,
+      });
+
+      const changed =
+        !d.heartbeat ||
+        d.heartbeat.communicationStatus !== canonical.communication ||
+        d.heartbeat.gpsStatus !== canonical.gps ||
+        d.heartbeat.powerStatus !== canonical.power ||
+        d.heartbeat.cellularStatus !== canonical.cellular ||
+        d.heartbeat.missedHeartbeats !== canonical.missedHeartbeats;
+
+      if (changed) {
+        const previousStatus = d.heartbeat?.communicationStatus ?? 'NEVER_CONNECTED';
         await this.prisma.deviceHeartbeat.upsert({
           where: { deviceId: d.id },
           update: {
             lastHeartbeatAt: lastHb,
-            lastValidPositionAt: d.vehicle?.lastPositionAt ?? null,
-            missedHeartbeats: computed.missedHeartbeats,
-            tcpConnected: computed.status === 'ONLINE',
-            status: computed.status,
+            lastValidPositionAt: lastPos,
+            missedHeartbeats: canonical.missedHeartbeats,
+            tcpConnected: canonical.communication === 'ONLINE',
+            status: canonical.communication,
+            communicationStatus: canonical.communication,
+            gpsStatus: canonical.gps,
+            powerStatus: canonical.power,
+            cellularStatus: canonical.cellular,
           },
           create: {
             tenantId,
             deviceId: d.id,
             expectedIntervalSec: expected,
+            deviceProfile: profile,
             lastHeartbeatAt: lastHb,
-            lastValidPositionAt: d.vehicle?.lastPositionAt ?? null,
-            missedHeartbeats: computed.missedHeartbeats,
-            tcpConnected: computed.status === 'ONLINE',
-            status: computed.status,
+            lastValidPositionAt: lastPos,
+            missedHeartbeats: canonical.missedHeartbeats,
+            tcpConnected: canonical.communication === 'ONLINE',
+            status: canonical.communication,
+            communicationStatus: canonical.communication,
+            gpsStatus: canonical.gps,
+            powerStatus: canonical.power,
+            cellularStatus: canonical.cellular,
           },
         });
         updated += 1;
 
-        if (d.heartbeat && previousStatus !== computed.status) {
+        if (d.heartbeat && previousStatus !== canonical.communication) {
           transitions += 1;
           await this.wsService.publishDeviceStatus({
             tenantId,
@@ -130,8 +174,8 @@ export class DeviceStatusService implements OnModuleInit, OnModuleDestroy {
             imei: d.imei,
             registrationNumber: d.vehicle?.registrationNumber ?? null,
             previousStatus,
-            status: computed.status,
-            missedHeartbeats: computed.missedHeartbeats,
+            status: canonical.communication,
+            missedHeartbeats: canonical.missedHeartbeats,
             timestamp: new Date(nowMs).toISOString(),
           });
         }
@@ -147,11 +191,11 @@ export class DeviceStatusService implements OnModuleInit, OnModuleDestroy {
 
   private async buildSummaryFromDb(tenantId: string) {
     const groups = await this.prisma.deviceHeartbeat.groupBy({
-      by: ['status'],
+      by: ['communicationStatus'],
       where: { tenantId },
       _count: { _all: true },
     });
-    const counts: Record<HeartbeatStatus, number> = {
+    const counts: Record<CommunicationStatus, number> = {
       ONLINE: 0,
       STALE: 0,
       OFFLINE: 0,
@@ -159,8 +203,8 @@ export class DeviceStatusService implements OnModuleInit, OnModuleDestroy {
     };
     let total = 0;
     for (const g of groups) {
-      if (g.status in counts) {
-        counts[g.status as HeartbeatStatus] = g._count._all;
+      if (g.communicationStatus in counts) {
+        counts[g.communicationStatus as CommunicationStatus] = g._count._all;
       }
       total += g._count._all;
     }
@@ -187,7 +231,7 @@ export class DeviceStatusService implements OnModuleInit, OnModuleDestroy {
     const pageSize = Math.min(200, Math.max(10, Number(query.pageSize ?? 50)));
     const where = {
       tenantId,
-      ...(query.status ? { status: query.status.toUpperCase() } : {}),
+      ...(query.status ? { communicationStatus: query.status.toUpperCase() } : {}),
       ...(query.search
         ? {
             device: {
@@ -213,11 +257,15 @@ export class DeviceStatusService implements OnModuleInit, OnModuleDestroy {
               protocol: true,
               isFaulty: true,
               vehicle: { select: { registrationNumber: true, name: true, branchName: true } },
-              simCards: { where: { deletedAt: null }, take: 1, select: { iccid: true, carrier: true, status: true } },
+              simCards: {
+                where: { deletedAt: null },
+                take: 1,
+                select: { iccid: true, carrier: true, status: true, dataSource: true },
+              },
             },
           },
         },
-        orderBy: [{ status: 'asc' }, { lastHeartbeatAt: 'desc' }],
+        orderBy: [{ communicationStatus: 'asc' }, { lastHeartbeatAt: 'desc' }],
         skip: (page - 1) * pageSize,
         take: pageSize,
       }),
@@ -235,8 +283,16 @@ export class DeviceStatusService implements OnModuleInit, OnModuleDestroy {
         protocol: r.device.protocol,
         registrationNumber: r.device.vehicle?.registrationNumber ?? 'UNASSIGNED',
         branchName: r.device.vehicle?.branchName ?? '—',
-        status: r.status,
+        status: r.communicationStatus,
+        dimensions: {
+          communication: r.communicationStatus,
+          gps: r.gpsStatus,
+          power: r.powerStatus,
+          cellular: r.cellularStatus,
+        },
+        deviceProfile: r.deviceProfile,
         expectedIntervalSec: r.expectedIntervalSec,
+        reportingIntervalSec: r.reportingIntervalSec,
         lastHeartbeatAt: r.lastHeartbeatAt?.toISOString() ?? null,
         lastHeartbeatAgeSec: r.lastHeartbeatAt
           ? Math.max(0, Math.round((nowMs - r.lastHeartbeatAt.getTime()) / 1000))
@@ -246,6 +302,7 @@ export class DeviceStatusService implements OnModuleInit, OnModuleDestroy {
         batteryPct: r.batteryPct,
         tcpConnected: r.tcpConnected,
         isFaulty: r.device.isFaulty,
+        dataSource: r.dataSource,
         sim: r.device.simCards[0] ?? null,
       })),
     };

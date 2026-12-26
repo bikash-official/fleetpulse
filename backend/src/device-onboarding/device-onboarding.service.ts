@@ -352,11 +352,13 @@ export class DeviceOnboardingService {
     const sim = device.simCards[0];
     const apn = opts?.apnOverride?.trim() || sim?.apn || 'iot.1nce.net';
     const apnUser = opts?.apnUser?.trim() || sim?.apnUser || '—';
-    const apnPassword = opts?.apnPassword?.trim() || sim?.apnPassword || '—';
+    const hasApnPassword = Boolean(opts?.apnPassword?.trim() || sim?.apnPassword);
+    const apnPasswordDisplay = hasApnPassword ? '•••••••• (retrieve via authorized reveal)' : '—';
     const intervalSec = opts?.reportingIntervalSec ?? 30;
     const supportContact = opts?.supportContact?.trim() || 'support@fleetpulse.com.au';
     const carrier = sim?.carrier ?? '1NCE';
 
+    // NEVER embed raw APN passwords inside downloadable PDFs or QR payloads.
     const qrPayload = JSON.stringify({
       imei: device.imei,
       model: device.model ?? device.deviceModel?.model ?? 'FMB920',
@@ -367,6 +369,17 @@ export class DeviceOnboardingService {
       intervalSec,
     });
     const qrDataUrl = await QRCode.toDataURL(qrPayload, { width: 140, margin: 1 });
+
+    await this.prisma.auditLog.create({
+      data: {
+        tenantId,
+        userEmail: 'authorized-operator',
+        action: 'INSTALL_CARD_PDF_GENERATED',
+        entity: 'GpsDevice',
+        entityId: device.id,
+        meta: { imei: device.imei, hasApnPassword, serverHost, port },
+      },
+    });
 
     const wiringRows: Array<{ wire: string; color: string; connectTo: string; note: string }> =
       Array.isArray(device.deviceModel?.wiringDiagram)
@@ -411,7 +424,7 @@ export class DeviceOnboardingService {
               [{ text: 'Model', bold: true, fillColor: '#F1F5F9' }, device.model ?? '—', { text: 'Protocol', bold: true, fillColor: '#F1F5F9' }, device.protocol.toUpperCase()],
               [{ text: 'Server Host', bold: true, fillColor: '#F1F5F9' }, serverHost, { text: 'TCP/UDP Port', bold: true, fillColor: '#F1F5F9' }, String(port)],
               [{ text: 'Carrier / APN', bold: true, fillColor: '#F1F5F9' }, `${carrier} · ${apn}`, { text: 'SIM ICCID', bold: true, fillColor: '#F1F5F9' }, sim?.iccid ?? 'Unassigned'],
-              [{ text: 'APN User / Pass', bold: true, fillColor: '#F1F5F9' }, `${apnUser} / ${apnPassword}`, { text: 'Interval (sec)', bold: true, fillColor: '#F1F5F9' }, `${intervalSec}s`],
+              [{ text: 'APN User / Pass', bold: true, fillColor: '#F1F5F9' }, `${apnUser} / ${apnPasswordDisplay}`, { text: 'Interval (sec)', bold: true, fillColor: '#F1F5F9' }, `${intervalSec}s`],
               [{ text: 'Assigned Vehicle', bold: true, fillColor: '#F1F5F9' }, device.vehicle?.registrationNumber ?? 'Unassigned', { text: 'Support', bold: true, fillColor: '#F1F5F9' }, supportContact],
             ],
           },
@@ -435,12 +448,14 @@ export class DeviceOnboardingService {
           fontSize: 9,
           margin: [0, 0, 0, 14],
         },
-        { text: '3. SMS Provisioning Commands', fontSize: 12, bold: true, color: '#0B1E3B', margin: [0, 0, 0, 6] },
+        { text: '3. Manufacturer Reference Commands (Verify Against Installed Firmware — Do NOT Auto-Send)', fontSize: 11, bold: true, color: '#0B1E3B', margin: [0, 0, 0, 6] },
         {
           text:
-            device.protocol === 'concox'
-              ? `APN,${apn}#\nSERVER,1,${serverHost},${port},0#\nTIMER,10,60#`
-              : `  setparam 2001:${apn};2004:${serverHost};2005:${port};2006:0\n  getver\n  ggps`,
+            (device.model ?? '').toUpperCase().includes('FMB920')
+              ? 'WARNING: Teltonika FMB920 is 2G-ONLY and NOT COMPATIBLE with Australian cellular networks. Replace with FMC920/FMC130-ME3/FMC130-MCIB0.'
+              : device.protocol === 'concox'
+                ? `APN,${apn}#\nSERVER,1,${serverHost},${port},0#\nTIMER,${intervalSec},120#`
+                : `  setparam 2001:${apn};2004:${serverHost};2005:${port};2006:0\n  getver\n  ggps\n[AU Note] FMC130-ME1 lacks Band 28. Use FMC130-ME3 or FMC130-MCIB0. Telstra telstra.m2m onboards to IPv6 SS from Jul 2026 (no native 464XLAT on FMC130).`,
           fontSize: 9,
           margin: [0, 0, 0, 12],
           color: '#0F172A',

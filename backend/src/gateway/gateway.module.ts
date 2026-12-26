@@ -182,30 +182,53 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
       if (outcome.isOutOfOrder) this.metrics.outOfOrderAccepted += 1;
 
       if (packet.packetType === 'POSITION' && device.vehicleId) {
-        await this.prisma.position.create({
-          data: {
-            tenantId: device.tenantId,
-            gpsDeviceId: device.id,
-            vehicleId: device.vehicleId,
-            latitude: packet.latitude ?? 0,
-            longitude: packet.longitude ?? 0,
-            altitude: packet.altitudeM ?? 0,
-            speedKmh: packet.speedKmh ?? 0,
-            course: packet.heading ?? 0,
-            ignition: Boolean(packet.ignition),
-            valid: packet.gpsValid !== false,
-            attributes: {
-              ...packet.attributes,
-              protocol: packet.protocol,
-              protocolVersion: packet.protocolVersion ?? null,
-              satellites: packet.satellites ?? null,
-              batteryVoltage: packet.batteryVoltage ?? null,
-              externalPowerV: packet.externalPowerV ?? null,
-              gsmSignal: packet.gsmSignal ?? null,
-            },
-            fixTime: packet.deviceTimestamp,
+        const positionData = {
+          tenantId: device.tenantId,
+          gpsDeviceId: device.id,
+          vehicleId: device.vehicleId,
+          latitude: packet.latitude ?? 0,
+          longitude: packet.longitude ?? 0,
+          altitude: packet.altitudeM ?? 0,
+          speedKmh: packet.speedKmh ?? 0,
+          course: packet.heading ?? 0,
+          ignition: Boolean(packet.ignition),
+          valid: packet.gpsValid !== false,
+          attributes: {
+            ...packet.attributes,
+            protocol: packet.protocol,
+            protocolVersion: packet.protocolVersion ?? null,
+            satellites: packet.satellites ?? null,
+            batteryVoltage: packet.batteryVoltage ?? null,
+            externalPowerV: packet.externalPowerV ?? null,
+            gsmSignal: packet.gsmSignal ?? null,
           },
-        });
+          fixTime: packet.deviceTimestamp,
+        };
+        const outboxDedupe = `${device.id}:${packet.deviceTimestamp.getTime()}:${(packet.latitude ?? 0).toFixed(5)}:${(packet.longitude ?? 0).toFixed(5)}`;
+        if (typeof this.prisma.$transaction === 'function') {
+          await this.prisma.$transaction([
+            this.prisma.position.create({ data: positionData }),
+            this.prisma.telemetryOutbox.upsert({
+              where: { dedupeKey: outboxDedupe },
+              update: {},
+              create: {
+                tenantId: device.tenantId,
+                eventType: 'POSITION_INGESTED',
+                dedupeKey: outboxDedupe,
+                payload: {
+                  deviceId: device.id,
+                  vehicleId: device.vehicleId,
+                  imei: packet.deviceImei,
+                  fixTime: packet.deviceTimestamp.toISOString(),
+                  speedKmh: packet.speedKmh ?? 0,
+                  isOutOfOrder: outcome.isOutOfOrder,
+                },
+              },
+            }),
+          ]);
+        } else {
+          await this.prisma.position.create({ data: positionData });
+        }
 
         // Never overwrite a newer live location with an older historical packet
         if (!outcome.isOutOfOrder) {

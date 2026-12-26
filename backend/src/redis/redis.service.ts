@@ -97,6 +97,29 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * Acquires a short-lived Redis mutex (SET NX EX) so scheduled jobs run once across replicas.
+   */
+  async acquireLock(key: string, token: string, ttlSec = 55): Promise<boolean> {
+    if (!this.available || !this.client) return true; // Single-node fallback when Redis unavailable
+    try {
+      const res = await this.client.set(key, token, 'EX', ttlSec, 'NX');
+      return res === 'OK';
+    } catch {
+      return false;
+    }
+  }
+
+  async releaseLock(key: string, token: string): Promise<void> {
+    if (!this.available || !this.client) return;
+    try {
+      const script = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
+      await this.client.eval(script, 1, key, token);
+    } catch {
+      // Auto-expires via TTL
+    }
+  }
+
   async subscribe(
     channel: string,
     handler: (message: string) => void,

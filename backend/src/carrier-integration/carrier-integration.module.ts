@@ -2,7 +2,10 @@ import { Controller, Get, Injectable, Module, Param } from '@nestjs/common';
 
 export interface CarrierResult<T> {
   mode: 'LIVE' | 'MOCK';
+  executionMode: 'LIVE' | 'MOCK';
   liveConnected: boolean;
+  providerExecuted: boolean;
+  carrierReportedStatus: string | null;
   carrier: string;
   message: string;
   data: T;
@@ -11,13 +14,15 @@ export interface CarrierResult<T> {
 export interface CarrierProvider {
   readonly code: string;
   readonly name: string;
+  readonly envKey: string;
+  readonly prerequisites: string[];
   isConfigured(): boolean;
-  getSimStatus(iccid: string): Promise<CarrierResult<{ iccid: string; status: string; networkRegistered: boolean }>>;
-  getDataUsage(iccid: string): Promise<CarrierResult<{ iccid: string; usedMb: number; limitMb: number; updatedAt: string }>>;
-  suspendSim(iccid: string): Promise<CarrierResult<{ iccid: string; status: string }>>;
-  activateSim(iccid: string): Promise<CarrierResult<{ iccid: string; status: string }>>;
-  changeDataPlan(iccid: string, newLimitMb: number): Promise<CarrierResult<{ iccid: string; limitMb: number }>>;
-  getCoverageSummary(): Promise<CarrierResult<{ country: string; technologies: string[]; coverageNote: string; ruralRating: string }>>;
+  getSimStatus(iccid: string): Promise<CarrierResult<{ iccid: string; status: string | null; networkRegistered: boolean | null }>>;
+  getDataUsage(iccid: string): Promise<CarrierResult<{ iccid: string; usedMb: number | null; limitMb: number | null; updatedAt: string }>>;
+  suspendSim(iccid: string): Promise<CarrierResult<{ iccid: string; desiredStatus: string; providerActionCompleted: boolean }>>;
+  activateSim(iccid: string): Promise<CarrierResult<{ iccid: string; desiredStatus: string; providerActionCompleted: boolean }>>;
+  changeDataPlan(iccid: string, newLimitMb: number): Promise<CarrierResult<{ iccid: string; desiredLimitMb: number; providerActionCompleted: boolean }>>;
+  getCoverageSummary(): Promise<CarrierResult<{ country: string; technologies: string[]; coverageNote: string; ruralRating: string; ipv6Note: string }>>;
 }
 
 function makeMockAdapter(meta: {
@@ -27,79 +32,96 @@ function makeMockAdapter(meta: {
   technologies: string[];
   coverageNote: string;
   ruralRating: string;
+  ipv6Note: string;
+  prerequisites: string[];
 }): CarrierProvider {
   const configured = () => Boolean(process.env[meta.envKey]?.trim());
   const note = (action: string) =>
     configured()
-      ? `${meta.name} API key detected, using safe local adapter stub pending carrier sandbox activation (${action}).`
-      : `${meta.name} credentials (${meta.envKey}) not configured — returning explicit MOCK result (${action}).`;
+      ? `${meta.name} key detected, but live HTTP execution is not enabled yet (${action}). No carrier-side change was performed.`
+      : `${meta.name} credentials (${meta.envKey}) not configured — MOCK only (${action}). No carrier-side change was performed.`;
 
   return {
     code: meta.code,
     name: meta.name,
+    envKey: meta.envKey,
+    prerequisites: meta.prerequisites,
     isConfigured: configured,
     getSimStatus(iccid) {
       return Promise.resolve({
         mode: 'MOCK',
+        executionMode: 'MOCK',
         liveConnected: false,
+        providerExecuted: false,
+        carrierReportedStatus: null,
         carrier: meta.name,
         message: note('getSimStatus'),
-        data: { iccid, status: 'ACTIVE', networkRegistered: true },
+        data: { iccid, status: null, networkRegistered: null },
       });
     },
     getDataUsage(iccid) {
-      const seed = iccid.split('').reduce((a, c) => a + c.charCodeAt(0), 0);
       return Promise.resolve({
         mode: 'MOCK',
+        executionMode: 'MOCK',
         liveConnected: false,
+        providerExecuted: false,
+        carrierReportedStatus: null,
         carrier: meta.name,
-        message: note('getDataUsage'),
-        data: {
-          iccid,
-          usedMb: Number((85 + (seed % 340)).toFixed(1)),
-          limitMb: 500,
-          updatedAt: new Date().toISOString(),
-        },
+        message: note('getDataUsage — refusing to invent live carrier byte counts.'),
+        data: { iccid, usedMb: null, limitMb: null, updatedAt: new Date().toISOString() },
       });
     },
     suspendSim(iccid) {
       return Promise.resolve({
         mode: 'MOCK',
+        executionMode: 'MOCK',
         liveConnected: false,
+        providerExecuted: false,
+        carrierReportedStatus: null,
         carrier: meta.name,
-        message: note('suspendSim'),
-        data: { iccid, status: 'SUSPENDED' },
+        message: note('suspendSim — only desired/local DB state can be updated.'),
+        data: { iccid, desiredStatus: 'SUSPENDED', providerActionCompleted: false },
       });
     },
     activateSim(iccid) {
       return Promise.resolve({
         mode: 'MOCK',
+        executionMode: 'MOCK',
         liveConnected: false,
+        providerExecuted: false,
+        carrierReportedStatus: null,
         carrier: meta.name,
-        message: note('activateSim'),
-        data: { iccid, status: 'ACTIVE' },
+        message: note('activateSim — only desired/local DB state can be updated.'),
+        data: { iccid, desiredStatus: 'ACTIVE', providerActionCompleted: false },
       });
     },
     changeDataPlan(iccid, newLimitMb) {
       return Promise.resolve({
         mode: 'MOCK',
+        executionMode: 'MOCK',
         liveConnected: false,
+        providerExecuted: false,
+        carrierReportedStatus: null,
         carrier: meta.name,
-        message: note('changeDataPlan'),
-        data: { iccid, limitMb: newLimitMb },
+        message: note('changeDataPlan — only local plan metadata updated.'),
+        data: { iccid, desiredLimitMb: newLimitMb, providerActionCompleted: false },
       });
     },
     getCoverageSummary() {
       return Promise.resolve({
         mode: 'MOCK',
+        executionMode: 'MOCK',
         liveConnected: false,
+        providerExecuted: false,
+        carrierReportedStatus: null,
         carrier: meta.name,
-        message: note('getCoverageSummary'),
+        message: 'Reference carrier specification summary (not a live coverage probe).',
         data: {
           country: 'AU',
           technologies: meta.technologies,
           coverageNote: meta.coverageNote,
           ruralRating: meta.ruralRating,
+          ipv6Note: meta.ipv6Note,
         },
       });
     },
@@ -110,18 +132,22 @@ export const TelstraIoTAdapter = makeMockAdapter({
   code: 'TELSTRA_IOT',
   name: 'Telstra IoT',
   envKey: 'TELSTRA_IOT_API_KEY',
-  technologies: ['LTE-M', 'NB-IoT', '4G LTE Cat-1'],
+  technologies: ['LTE-M', 'NB-IoT', '4G LTE Cat-1 (Band 28)'],
   coverageNote: 'Broadest regional, mining, and outback AU coverage (Band 28 / 700 MHz).',
   ruralRating: 'EXCELLENT',
+  ipv6Note: 'From 1 July 2026, new dedicated M2M APNs (telstra.m2m) onboard to IPv6 Single-Stack. Verify native IPv6 server or dual-stack APN.',
+  prerequisites: ['Telstra Enterprise IoT agreement', 'Cisco IoT Control Center / Jasper API credentials', 'Band 28 certified modem', 'IPv6 SS or IPv4v6 APN confirmation'],
 });
 
 export const OptusIoTAdapter = makeMockAdapter({
   code: 'OPTUS_IOT',
   name: 'Optus IoT',
   envKey: 'OPTUS_IOT_API_KEY',
-  technologies: ['LTE-M', '4G LTE Cat-1'],
+  technologies: ['LTE-M', '4G LTE Cat-1 (Band 28)'],
   coverageNote: 'Strong metro and interstate highway corridor redundancy.',
   ruralRating: 'GOOD',
+  ipv6Note: 'Confirm enterprise M2M APN IPv4/IPv6 context before fleet rollout.',
+  prerequisites: ['Optus Enterprise IoT account', 'M2M Management API credentials', 'Approved enterprise APN'],
 });
 
 export const VodafoneIoTAdapter = makeMockAdapter({
@@ -131,6 +157,8 @@ export const VodafoneIoTAdapter = makeMockAdapter({
   technologies: ['NB-IoT', '4G LTE Cat-1'],
   coverageNote: 'Cost-effective metro Sydney, Melbourne, and Brisbane fleet deployments.',
   ruralRating: 'METRO_FOCUSED',
+  ipv6Note: 'Confirm TPG/Vodafone IoT APN stack and roaming agreements.',
+  prerequisites: ['TPG/Vodafone Business IoT account', 'IoT connectivity platform API credentials'],
 });
 
 export const MockCarrierAdapter = makeMockAdapter({
@@ -138,8 +166,10 @@ export const MockCarrierAdapter = makeMockAdapter({
   name: '1NCE',
   envKey: 'ONCE_IOT_API_KEY',
   technologies: ['Multi-IMSI', 'LTE-M', 'NB-IoT', '4G LTE Cat-1'],
-  coverageNote: 'Global flat-rate roaming SIM across 170+ countries (dev/pilot default).',
+  coverageNote: 'Global flat-rate roaming SIM (500MB/10yr) — strong pilot option across AU roaming partners.',
   ruralRating: 'MULTI_CARRIER',
+  ipv6Note: '1NCE APN iot.1nce.net supports standard IPv4 data transport across roaming partners (verify latency & AU operator steering).',
+  prerequisites: ['1NCE business account & order', '1NCE Management API OAuth credentials (optional for live telemetry ingestion)'],
 });
 
 @Injectable()
@@ -164,8 +194,11 @@ export class CarrierIntegrationService {
     return this.providers.map((p) => ({
       code: p.code,
       name: p.name,
-      mode: 'MOCK' as const,
+      executionMode: 'MOCK' as const,
+      liveConnected: false,
       credentialsPresent: p.isConfigured(),
+      requiredEnv: p.envKey,
+      prerequisites: p.prerequisites,
     }));
   }
 
@@ -201,7 +234,7 @@ export class CarrierIntegrationController {
   @Get('status')
   status() {
     return {
-      note: 'All carrier adapters operate safely in MOCK mode until live carrier M2M API credentials are provisioned.',
+      note: 'All carrier adapters operate strictly in MOCK mode until live M2M API integrations and credentials are provisioned. Ordinary GPS telemetry ingestion does NOT require carrier APIs.',
       providers: this.service.listProviders(),
     };
   }

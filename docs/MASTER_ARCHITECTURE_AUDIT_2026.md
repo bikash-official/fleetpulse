@@ -256,3 +256,13 @@ node backend/scripts/gps-simulator.mjs --mode=osmand --imei=864210060000001 --ap
 - Live Stripe keys, Xero/MYOB OAuth credentials, AWS SES/Twilio keys, and Firebase Admin credentials are not configured.
 - Permanent HTTPS cloud backend URL (AWS Sydney / Railway) is not yet provisioned (current Vercel env points at an ephemeral Cloudflare quick-tunnel).
 - Merging `feat/gps-gateway-audit-hardening` into `main` and deploying to Vercel/prod are intentionally held pending explicit user approval.
+
+
+---
+
+## Phase 8 Update (2026-12-26)
+- Added `dataSource` provenance across `vehicles`, `positions`, `sim_cards`, `sim_data_usage`, `device_heartbeats` (`SEEDED_DEMO` / `SIMULATED_MOCK` vs `LIVE`).
+- Added `telemetry_outbox` transactional outbox table and canonical 4-dimension device status (`communicationStatus`, `gpsStatus`, `powerStatus`, `cellularStatus`) with `deviceProfile` (`CONTINUOUS` / `SLEEPING_ASSET` / `BUFFERED`) and Redis mutex (`SET NX EX`).
+- Encrypted `apnPassword` at rest with AES-256-GCM (`backend/src/common/secret-box.ts`), masked PDF/QR secrets, neutralized CSV formula injection (`CWE-1236`), enforced truthful `MOCK` carrier responses (`providerExecuted: false`, `usedMb: null`).
+- Verified exact Australian variant rules (`FMC130-ME1` lacks Band 28; `FMC130-ME3`/`MCIB0` have B28 but lack native 464XLAT; `FMB920` is 2G-only; Telstra July 2026 IPv6 SS mandate).
+- Full report: [AUSTRALIA_PRODUCTION_READINESS_2026.md](./AUSTRALIA_PRODUCTION_READINESS_2026.md).
