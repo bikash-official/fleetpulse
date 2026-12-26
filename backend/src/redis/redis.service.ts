@@ -78,6 +78,25 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async getJson<T>(key: string): Promise<T | null> {
+    if (!this.available || !this.client) return null;
+    try {
+      const raw = await this.client.get(key);
+      return raw ? (JSON.parse(raw) as T) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async setJson(key: string, value: unknown, ttlSec = 60): Promise<void> {
+    if (!this.available || !this.client) return;
+    try {
+      await this.client.set(key, JSON.stringify(value), 'EX', ttlSec);
+    } catch {
+      // Non-fatal cache write failure
+    }
+  }
+
   async subscribe(
     channel: string,
     handler: (message: string) => void,

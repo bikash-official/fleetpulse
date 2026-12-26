@@ -93,6 +93,47 @@ export class DeviceOnboardingController {
     res.send(pdf);
   }
 
+  @Post('generate-installation-card')
+  async generateInstallationCard(
+    @TenantId() tenantId: string,
+    @Body()
+    body: {
+      deviceId?: string;
+      reportingIntervalSec?: number;
+      apn?: string;
+      apnUser?: string;
+      apnPassword?: string;
+      supportContact?: string;
+    },
+    @Res() res: Response,
+  ) {
+    const pdf = await this.service.generateConfigCardPdf(tenantId, String(body.deviceId ?? ''), {
+      reportingIntervalSec: body.reportingIntervalSec,
+      apnOverride: body.apn,
+      apnUser: body.apnUser,
+      apnPassword: body.apnPassword,
+      supportContact: body.supportContact,
+    });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="fleetpulse-install-card-${body.deviceId ?? 'device'}.pdf"`);
+    res.send(pdf);
+  }
+
+  @Get('device-models/:id/wiring-diagram')
+  async wiringDiagram(@Param('id') id: string, @Res() res: Response) {
+    const svg = await this.service.generateWiringDiagramSvg(id);
+    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+    res.send(svg);
+  }
+
+  @Post('verify-device')
+  verifyDevice(
+    @TenantId() tenantId: string,
+    @Body() body: { deviceId?: string; imei?: string },
+  ) {
+    return this.service.verifyDevice(tenantId, body);
+  }
+
   @Get('sim-cards')
   listSims(
     @TenantId() tenantId: string,

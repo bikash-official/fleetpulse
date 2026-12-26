@@ -146,6 +146,8 @@ model Tenant {
   hosViolations        HOSViolation[]
   yards                Yard[]
   yardMoves            YardMove[]
+  simDataUsages        SimDataUsage[]
+  deviceHeartbeats     DeviceHeartbeat[]
 
   @@index([resellerId])
   @@map("tenants")
@@ -257,6 +259,7 @@ model Vehicle {
   eldRecords          ELDRecord[]
   iftaRecords         IFTARecord[]
   gateEvents          GateEvent[]
+  simCards            SimCard[]
 
   @@unique([tenantId, registrationNumber])
   @@index([tenantId, status])
@@ -292,6 +295,7 @@ model GpsDevice {
   commandLogs   CommandLog[]
   simCards      SimCard[]
   installations DeviceInstallation[]
+  heartbeat     DeviceHeartbeat?
 
   @@unique([tenantId, imei])
   @@index([tenantId, traccarDeviceId])
@@ -322,6 +326,7 @@ model Position {
   @@index([tenantId, vehicleId, fixTime(sort: Desc)])
   @@index([tenantId, gpsDeviceId, fixTime(sort: Desc)])
   @@index([tenantId, fixTime(sort: Desc)])
+  @@index([vehicleId, fixTime(sort: Desc)])
   @@map("positions")
 }
 
@@ -1757,16 +1762,20 @@ model Branch {
 }
 
 model SimCarrier {
-  id         String   @id @default(cuid())
-  tenantId   String
-  code       String
-  name       String
-  country    String   @default("AU")
-  apiBaseUrl String?
-  apiMode    String   @default("MOCK")
-  isActive   Boolean  @default(true)
-  createdAt  DateTime @default(now()) @db.Timestamptz(6)
-  updatedAt  DateTime @updatedAt @db.Timestamptz(6)
+  id                    String   @id @default(cuid())
+  tenantId              String
+  code                  String
+  name                  String
+  country               String   @default("AU")
+  apiBaseUrl            String?
+  apiMode               String   @default("MOCK")
+  supportedTechnologies Json?
+  apnDefaults           Json?
+  contactEmail          String?
+  website               String?
+  isActive              Boolean  @default(true)
+  createdAt             DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime @updatedAt @db.Timestamptz(6)
 
   tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   simResources SimResource[]
@@ -1900,28 +1909,78 @@ model GpsDeviceModel {
 }
 
 model SimCard {
-  id                 String    @id @default(cuid())
-  tenantId           String
-  iccid              String
-  imsi               String?
-  carrier            String
-  apn                String
-  dataLimitMb        Float     @default(500)
-  dataUsedMb         Float     @default(0)
-  status             String    @default("ACTIVE")
-  assignedToDeviceId String?
-  activatedAt        DateTime? @db.Timestamptz(6)
-  expiresAt          DateTime? @db.Timestamptz(6)
-  createdAt          DateTime  @default(now()) @db.Timestamptz(6)
-  updatedAt          DateTime  @updatedAt @db.Timestamptz(6)
+  id                  String    @id @default(cuid())
+  tenantId            String
+  iccid               String
+  imsi                String?
+  phoneNumber         String?
+  carrier             String
+  apn                 String
+  apnUser             String?
+  apnPassword         String?
+  dataLimitMb         Float     @default(500)
+  dataUsedMb          Float     @default(0)
+  status              String    @default("ACTIVE")
+  assignedToDeviceId  String?
+  assignedToVehicleId String?
+  activatedAt         DateTime? @db.Timestamptz(6)
+  expiresAt           DateTime? @db.Timestamptz(6)
+  notes               String?
+  deletedAt           DateTime? @db.Timestamptz(6)
+  createdAt           DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(6)
 
-  tenant           Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  assignedToDevice GpsDevice? @relation(fields: [assignedToDeviceId], references: [id], onDelete: SetNull)
+  tenant            Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  assignedToDevice  GpsDevice?     @relation(fields: [assignedToDeviceId], references: [id], onDelete: SetNull)
+  assignedToVehicle Vehicle?       @relation(fields: [assignedToVehicleId], references: [id], onDelete: SetNull)
+  usageRecords      SimDataUsage[]
 
   @@unique([tenantId, iccid])
   @@index([tenantId, status])
   @@index([tenantId, carrier])
+  @@index([tenantId, deletedAt])
+  @@index([tenantId, expiresAt])
   @@map("sim_cards")
+}
+
+model SimDataUsage {
+  id                 String   @id @default(cuid())
+  tenantId           String
+  simCardId          String
+  timestamp          DateTime @default(now()) @db.Timestamptz(6)
+  bytesUsed          BigInt   @default(0)
+  bytesRemaining     BigInt   @default(0)
+  billingPeriodStart DateTime @db.Timestamptz(6)
+  billingPeriodEnd   DateTime @db.Timestamptz(6)
+  createdAt          DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  simCard SimCard @relation(fields: [simCardId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, simCardId, timestamp(sort: Desc)])
+  @@map("sim_data_usage")
+}
+
+model DeviceHeartbeat {
+  id                  String    @id @default(cuid())
+  tenantId            String
+  deviceId            String    @unique
+  expectedIntervalSec Int       @default(180)
+  lastHeartbeatAt     DateTime? @db.Timestamptz(6)
+  lastValidPositionAt DateTime? @db.Timestamptz(6)
+  missedHeartbeats    Int       @default(0)
+  batteryPct          Float?
+  tcpConnected        Boolean   @default(false)
+  status              String    @default("NEVER_CONNECTED")
+  createdAt           DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  device GpsDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status])
+  @@index([tenantId, lastHeartbeatAt(sort: Desc)])
+  @@map("device_heartbeats")
 }
 
 model DeviceInstallation {

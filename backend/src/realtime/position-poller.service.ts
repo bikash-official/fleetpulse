@@ -64,23 +64,47 @@ export class PositionPollerService implements OnModuleInit, OnModuleDestroy {
 
       for (const tenant of tenants) {
         const positions = await this.telemetryEngine.getLivePositions(tenant.id);
+        if (positions.length === 0) continue;
+
+        const receivedAt = new Date();
+        // Batch communication heartbeat update across all polled devices (avoids N+1 writes).
+        const seenDeviceIds = Array.from(new Set(positions.map((p) => p.deviceId)));
+        await this.prisma.gpsDevice.updateMany({
+          where: { id: { in: seenDeviceIds }, tenantId: tenant.id },
+          data: { lastCommunicationAt: receivedAt, isOnline: true },
+        });
+
+        const vehicleIds = Array.from(
+          new Set(positions.map((p) => p.vehicleId).filter((v): v is string => Boolean(v))),
+        );
+        const vehicleRows = vehicleIds.length
+          ? await this.prisma.vehicle.findMany({
+              where: { id: { in: vehicleIds }, tenantId: tenant.id, deletedAt: null },
+              select: { id: true, registrationNumber: true, lastPositionAt: true },
+            })
+          : [];
+        const vehicleMap = new Map(vehicleRows.map((v) => [v.id, v]));
+
+        const positionsToCreate: Array<{
+          tenantId: string;
+          gpsDeviceId: string;
+          vehicleId: string;
+          latitude: number;
+          longitude: number;
+          altitude: number;
+          speedKmh: number;
+          course: number;
+          ignition: boolean;
+          valid: boolean;
+          fixTime: Date;
+        }> = [];
+
         for (const pos of positions) {
-          const receivedAt = new Date();
-          // Always record device communication heartbeat separately from GNSS validity.
-          await this.prisma.gpsDevice.updateMany({
-            where: { id: pos.deviceId, tenantId: tenant.id },
-            data: { lastCommunicationAt: receivedAt, isOnline: true },
-          });
-
           if (!pos.vehicleId) continue;
-
-          const fixDate = new Date(pos.fixTime);
-          const existingVehicle = await this.prisma.vehicle.findFirst({
-            where: { id: pos.vehicleId, tenantId: tenant.id, deletedAt: null },
-            select: { id: true, registrationNumber: true, lastPositionAt: true },
-          });
+          const existingVehicle = vehicleMap.get(pos.vehicleId);
           if (!existingVehicle) continue;
 
+          const fixDate = new Date(pos.fixTime);
           const outcome = this.reliability.evaluate(
             {
               protocol: 'upstream-poller',
@@ -117,22 +141,18 @@ export class PositionPollerService implements OnModuleInit, OnModuleDestroy {
                 ? VehicleStatus.IDLE
                 : VehicleStatus.STOPPED;
 
-          // Store every validated historical position, but only advance live vehicle state
-          // when fixTime is newer than or equal to the last recorded live timestamp.
-          await this.prisma.position.create({
-            data: {
-              tenantId: tenant.id,
-              gpsDeviceId: pos.deviceId,
-              vehicleId: pos.vehicleId,
-              latitude: pos.latitude,
-              longitude: pos.longitude,
-              altitude: pos.altitude,
-              speedKmh: pos.speedKmh,
-              course: pos.course,
-              ignition: pos.ignition,
-              valid: true,
-              fixTime: fixDate,
-            },
+          positionsToCreate.push({
+            tenantId: tenant.id,
+            gpsDeviceId: pos.deviceId,
+            vehicleId: pos.vehicleId,
+            latitude: pos.latitude,
+            longitude: pos.longitude,
+            altitude: pos.altitude,
+            speedKmh: pos.speedKmh,
+            course: pos.course,
+            ignition: pos.ignition,
+            valid: true,
+            fixTime: fixDate,
           });
 
           if (outcome.isOutOfOrder) {
@@ -169,6 +189,10 @@ export class PositionPollerService implements OnModuleInit, OnModuleDestroy {
             status,
             timestamp: receivedAt.toISOString(),
           });
+        }
+
+        if (positionsToCreate.length > 0) {
+          await this.prisma.position.createMany({ data: positionsToCreate });
         }
       }
     } catch (err) {
