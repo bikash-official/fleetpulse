@@ -1,0 +1,111 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import useSWR from "swr";
+import { CreditCard, Plus, Route, Trash2, Webhook } from "lucide-react";
+import { AppShell } from "@/components/AppShell";
+import { DataTable } from "@/components/ui/DataTable";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { fuelFetchJson } from "@/lib/fuel-api";
+
+interface FuelCardRow { id: string; provider: string; cardNumber: string; liters: number; amountAud: number; station: string | null; matchedStatus: string; transactionAt: string; vehicle: { registrationNumber: string } | null; }
+interface TollRow { id: string; provider: string; tagNumber: string; gantry: string; amountAud: number; crossedAt: string; allocated: boolean; vehicle: { registrationNumber: string } | null; }
+interface ZapRow { id: string; eventType: string; targetUrl: string; active: boolean; }
+
+export default function IntegrationsPage() {
+  const { data: cards = [], mutate: mutateCards } = useSWR<FuelCardRow[]>("/api/integrations/fuel-cards", fuelFetchJson);
+  const { data: tolls = [] } = useSWR<TollRow[]>("/api/integrations/tolls", fuelFetchJson);
+  const { data: zaps = [], mutate: mutateZaps } = useSWR<ZapRow[]>("/api/integrations/zapier/subscriptions", fuelFetchJson);
+
+  const [eventType, setEventType] = useState("NEW_ALERT");
+  const [targetUrl, setTargetUrl] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const addZap = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await fuelFetchJson("/api/integrations/zapier/subscriptions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ eventType, targetUrl }),
+      });
+      setTargetUrl("");
+      setMsg("Zapier webhook subscription saved.");
+      await mutateZaps();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "Invalid Zapier URL (must start with https://).");
+    }
+  };
+
+  return (
+    <AppShell title="Integrations & Marketplace" subtitle="AU fuel cards, toll roads, Xero/MYOB accounting & Zapier automation hooks">
+      <PageHeader
+        breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Integrations" }]}
+        title="Integrations Marketplace"
+        badge="Phase 10"
+        description="Connect Ampol/BP/Caltex/Viva fuel cards, Linkt/E-Toll/NorthConnex tolls, accounting sync, and Zapier triggers."
+        actions={
+          <Link href="/settings/billing" className="rounded-lg bg-[#0B1E3B] px-3.5 py-1.5 text-xs font-semibold text-white">Xero / MYOB Setup</Link>
+        }
+      />
+
+      {msg && <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-xs text-blue-900">{msg}</div>}
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="fp-card p-5 text-xs"><CreditCard className="h-5 w-5 text-[#1D4ED8]" /><h3 className="mt-2 font-bold">AU Fuel Cards</h3><p className="mt-1 text-slate-500">Ampol Cardlock · BP · Caltex · Viva Energy ({cards.length} imported)</p></div>
+        <div className="fp-card p-5 text-xs"><Route className="h-5 w-5 text-[#22c55e]" /><h3 className="mt-2 font-bold">Toll Roads</h3><p className="mt-1 text-slate-500">Linkt · E-Toll · NorthConnex ({tolls.length} crossings)</p></div>
+        <div className="fp-card p-5 text-xs"><Webhook className="h-5 w-5 text-[#f59e0b]" /><h3 className="mt-2 font-bold">Zapier &amp; Accounting</h3><p className="mt-1 text-slate-500">Xero · MYOB · {zaps.length} active Zapier hooks</p></div>
+      </div>
+
+      <DataTable
+        title="Fuel Card Transactions"
+        rows={cards}
+        columns={[
+          { key: "p", header: "Provider", render: (r) => r.provider },
+          { key: "c", header: "Card #", render: (r) => <span className="font-mono text-[11px]">{r.cardNumber}</span> },
+          { key: "v", header: "Vehicle", render: (r) => r.vehicle?.registrationNumber ?? "Unmatched" },
+          { key: "s", header: "Station", render: (r) => r.station ?? "—" },
+          { key: "l", header: "Litres", align: "right", render: (r) => r.liters },
+          { key: "a", header: "Amount", align: "right", render: (r) => `A$${r.amountAud.toFixed(2)}` },
+          { key: "m", header: "Status", render: (r) => r.matchedStatus },
+          { key: "act", header: "Action", align: "right", render: (r) => r.matchedStatus !== "RECONCILED" ? <button type="button" onClick={() => void fuelFetchJson(`/api/integrations/fuel-cards/${r.id}/reconcile`, { method: "POST" }).then(() => mutateCards())} className="rounded bg-[#0B1E3B] px-2 py-1 text-[10px] font-bold text-white cursor-pointer">Reconcile</button> : "Done" },
+        ]}
+      />
+
+      <DataTable
+        title="Toll Road Transactions"
+        rows={tolls}
+        columns={[
+          { key: "p", header: "Provider", render: (r) => r.provider },
+          { key: "t", header: "Tag", render: (r) => <span className="font-mono text-[11px]">{r.tagNumber}</span> },
+          { key: "g", header: "Gantry", render: (r) => r.gantry },
+          { key: "v", header: "Vehicle", render: (r) => r.vehicle?.registrationNumber ?? "Unallocated" },
+          { key: "a", header: "Amount", align: "right", render: (r) => `A$${r.amountAud.toFixed(2)}` },
+          { key: "d", header: "Crossed", render: (r) => r.crossedAt.slice(0, 16).replace("T", " ") },
+        ]}
+      />
+
+      <section className="fp-card space-y-3 p-5 text-xs">
+        <h2 className="text-sm font-bold">Zapier Webhook Triggers</h2>
+        <form onSubmit={(e) => void addZap(e)} className="flex flex-wrap gap-2">
+          <select value={eventType} onChange={(e) => setEventType(e.target.value)} className="rounded-lg border px-2.5 py-1.5 dark:border-[#1E3354] dark:bg-[#10213A]">
+            <option value="NEW_ALERT">New Alert</option>
+            <option value="NEW_TRIP">New Trip</option>
+            <option value="NEW_FUEL_RECORD">New Fuel Record</option>
+          </select>
+          <input required value={targetUrl} onChange={(e) => setTargetUrl(e.target.value)} placeholder="https://hooks.zapier.com/hooks/catch/..." className="flex-1 min-w-[240px] rounded-lg border px-3 py-1.5 font-mono dark:border-[#1E3354] dark:bg-[#10213A]" />
+          <button type="submit" className="inline-flex items-center gap-1 rounded-lg bg-[#0B1E3B] px-3.5 py-1.5 font-semibold text-white cursor-pointer"><Plus className="h-3.5 w-3.5" /> Subscribe</button>
+        </form>
+        <div className="space-y-1.5">
+          {zaps.map((z) => (
+            <div key={z.id} className="flex items-center justify-between rounded bg-slate-50 px-3 py-2 dark:bg-[#10213A]">
+              <span><strong>{z.eventType}</strong> → <span className="font-mono text-[11px]">{z.targetUrl}</span></span>
+              <button type="button" onClick={() => void fuelFetchJson(`/api/integrations/zapier/subscriptions/${z.id}`, { method: "DELETE" }).then(() => mutateZaps())} className="text-red-600 cursor-pointer"><Trash2 className="h-3.5 w-3.5" /></button>
+            </div>
+          ))}
+        </div>
+      </section>
+    </AppShell>
+  );
+}

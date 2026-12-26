@@ -34,6 +34,7 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/multer": "^2.3.0",
     "@types/pdfmake": "^0.3.6",
+    "@types/qrcode": "^1.5.6",
     "@types/web-push": "^3.6.4",
     "@types/ws": "^8.18.2",
     "bcryptjs": "^3.0.3",
@@ -45,8 +46,10 @@
     "openid-client": "^6.9.1",
     "pdfmake": "^0.3.16",
     "prisma": "^5.22.0",
+    "qrcode": "^1.5.4",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
+    "stripe": "^23.4.0",
     "web-push": "^4.0.0",
     "ws": "^8.23.4"
   },

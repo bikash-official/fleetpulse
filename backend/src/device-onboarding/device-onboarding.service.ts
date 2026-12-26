@@ -1,0 +1,670 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { resolve } from 'node:path';
+import pdfmake from 'pdfmake';
+import QRCode from 'qrcode';
+import { PrismaService } from '../prisma/prisma.service.js';
+
+export const AU_CARRIERS = [
+  {
+    code: 'TELSTRA_IOT',
+    name: 'Telstra IoT',
+    apn: 'telstra.m2m',
+    username: '',
+    password: '',
+    smsCenter: '+61418706700',
+    bands: 'LTE-M / NB-IoT / 4G B1,B3,B28',
+    coverageNote: 'Widest regional & outback Australia coverage',
+  },
+  {
+    code: 'OPTUS_IOT',
+    name: 'Optus IoT',
+    apn: 'yesinternet',
+    username: '',
+    password: '',
+    smsCenter: '+61411990001',
+    bands: 'LTE-M / 4G B1,B3,B28,B40',
+    coverageNote: 'Strong metro & highway corridor redundancy',
+  },
+  {
+    code: 'VODAFONE_IOT',
+    name: 'Vodafone IoT',
+    apn: 'live.vodafone.com',
+    username: '',
+    password: '',
+    smsCenter: '+61415011501',
+    bands: 'NB-IoT / 4G B1,B3,B5',
+    coverageNote: 'Cost-effective metro Sydney/Melbourne fleets',
+  },
+  {
+    code: '1NCE',
+    name: '1NCE',
+    apn: 'iot.1nce.net',
+    username: '',
+    password: '',
+    smsCenter: '',
+    bands: 'Multi-IMSI 2G/3G/4G/LTE-M (170+ countries)',
+    coverageNote: 'Global flat-rate 500MB/10yr roaming SIM (primary pilot SIM)',
+  },
+];
+
+let pdfFontsReady = false;
+function ensurePdfFonts() {
+  if (pdfFontsReady) return;
+  const fontsDir = resolve(import.meta.dirname, '../../node_modules/pdfmake/fonts/Roboto');
+  pdfmake.addFonts({
+    Roboto: {
+      normal: resolve(fontsDir, 'Roboto-Regular.ttf'),
+      bold: resolve(fontsDir, 'Roboto-Medium.ttf'),
+      italics: resolve(fontsDir, 'Roboto-Italic.ttf'),
+      bolditalics: resolve(fontsDir, 'Roboto-MediumItalic.ttf'),
+    },
+  });
+  pdfFontsReady = true;
+}
+
+@Injectable()
+export class DeviceOnboardingService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  listDeviceModels() {
+    return this.prisma.gpsDeviceModel.findMany({ orderBy: [{ brand: 'asc' }, { model: 'asc' }] });
+  }
+
+  listCarriers() {
+    return AU_CARRIERS;
+  }
+
+  async listDevices(
+    tenantId: string,
+    filters: { model?: string; status?: string; carrier?: string; search?: string },
+  ) {
+    const devices = await this.prisma.gpsDevice.findMany({
+      where: {
+        tenantId,
+        ...(filters.model ? { model: { contains: filters.model, mode: 'insensitive' } } : {}),
+        ...(filters.search
+          ? {
+              OR: [
+                { imei: { contains: filters.search, mode: 'insensitive' } },
+                { serialNumber: { contains: filters.search, mode: 'insensitive' } },
+                { model: { contains: filters.search, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
+      },
+      include: {
+        deviceModel: true,
+        vehicle: { select: { id: true, registrationNumber: true, name: true, branchName: true, status: true } },
+        simCards: { select: { id: true, iccid: true, carrier: true, apn: true, dataUsedMb: true, dataLimitMb: true, status: true } },
+        installations: { orderBy: { createdAt: 'desc' }, take: 1, select: { id: true, status: true, installedAt: true, scheduledAt: true } },
+      },
+      orderBy: [{ isOnline: 'desc' }, { updatedAt: 'desc' }],
+      take: 500,
+    });
+
+    return devices
+      .map((d) => {
+        const activeSim = d.simCards[0] ?? null;
+        const derivedStatus = d.isFaulty
+          ? 'FAULTY'
+          : d.isOnline
+            ? 'ONLINE'
+            : d.lastCommunicationAt
+              ? 'OFFLINE'
+              : 'INACTIVE';
+        return {
+          id: d.id,
+          imei: d.imei,
+          serialNumber: d.serialNumber,
+          protocol: d.protocol,
+          model: d.deviceModel ? `${d.deviceModel.brand} ${d.deviceModel.model}` : (d.model ?? 'Unknown'),
+          modelId: d.modelId,
+          defaultPort: d.deviceModel?.defaultPort ?? 5027,
+          status: derivedStatus,
+          isOnline: d.isOnline,
+          isFaulty: d.isFaulty,
+          lastCommunicationAt: d.lastCommunicationAt,
+          vehicle: d.vehicle,
+          sim: activeSim,
+          latestInstallation: d.installations[0] ?? null,
+        };
+      })
+      .filter((d) => {
+        if (filters.status && d.status !== filters.status.toUpperCase()) return false;
+        if (filters.carrier && d.sim?.carrier !== filters.carrier) return false;
+        return true;
+      });
+  }
+
+  async exportDevicesCsv(tenantId: string): Promise<string> {
+    const rows = await this.listDevices(tenantId, {});
+    const header = 'IMEI,SerialNumber,Model,Protocol,Port,SIM_ICCID,Carrier,Vehicle,Status,LastSeen';
+    const body = rows.map((r) =>
+      [
+        r.imei,
+        r.serialNumber ?? '',
+        `"${r.model.replaceAll('"', '""')}"`,
+        r.protocol,
+        r.defaultPort,
+        r.sim?.iccid ?? '',
+        r.sim?.carrier ?? '',
+        r.vehicle?.registrationNumber ?? '',
+        r.status,
+        r.lastCommunicationAt ? r.lastCommunicationAt.toISOString() : '',
+      ].join(','),
+    );
+    return [header, ...body].join('\n');
+  }
+
+  async createDevice(
+    tenantId: string,
+    dto: {
+      imei: string;
+      serialNumber?: string;
+      modelId?: string;
+      model?: string;
+      protocol?: string;
+      simCardId?: string;
+      vehicleId?: string;
+      hasElock?: boolean;
+    },
+    actorEmail?: string,
+  ) {
+    const cleanImei = String(dto.imei ?? '').replace(/\D/g, '');
+    if (!/^\d{14,16}$/.test(cleanImei)) {
+      throw new BadRequestException('IMEI must be 14–16 numeric digits.');
+    }
+    const existing = await this.prisma.gpsDevice.findUnique({
+      where: { tenantId_imei: { tenantId, imei: cleanImei } },
+    });
+    if (existing) {
+      throw new ConflictException(`A device with IMEI ${cleanImei} already exists in this workspace.`);
+    }
+
+    let modelRow = dto.modelId
+      ? await this.prisma.gpsDeviceModel.findUnique({ where: { id: dto.modelId } })
+      : null;
+    if (!modelRow && dto.model) {
+      modelRow = await this.prisma.gpsDeviceModel.findFirst({
+        where: { model: { contains: dto.model, mode: 'insensitive' } },
+      });
+    }
+
+    const device = await this.prisma.gpsDevice.create({
+      data: {
+        tenantId,
+        imei: cleanImei,
+        serialNumber: dto.serialNumber?.trim() || null,
+        modelId: modelRow?.id ?? null,
+        model: modelRow ? `${modelRow.brand} ${modelRow.model}` : (dto.model?.trim() || 'Teltonika FMB920'),
+        protocol: modelRow?.protocol ?? dto.protocol ?? 'teltonika',
+        hasElock: Boolean(dto.hasElock),
+        isOnline: false,
+      },
+      include: { deviceModel: true },
+    });
+
+    if (dto.simCardId) {
+      await this.assignSim(tenantId, device.id, dto.simCardId, actorEmail);
+    }
+    if (dto.vehicleId) {
+      await this.assignVehicle(tenantId, device.id, dto.vehicleId, actorEmail);
+    }
+
+    await this.prisma.auditLog.create({
+      data: {
+        tenantId,
+        action: 'ONBOARDING_DEVICE_CREATED',
+        entity: 'GpsDevice',
+        entityId: device.id,
+        userEmail: actorEmail ?? 'system',
+        meta: { imei: cleanImei, model: device.model },
+      },
+    });
+    await this.recordStep(tenantId, actorEmail ?? 'default', 'DEVICE_ADDED', { deviceId: device.id, imei: cleanImei });
+
+    return device;
+  }
+
+  async bulkImportDevices(
+    tenantId: string,
+    rows: Array<{ imei: string; model?: string; serialNumber?: string; iccid?: string; vehicleRegistration?: string }>,
+    actorEmail?: string,
+  ) {
+    let created = 0;
+    let skipped = 0;
+    const errors: Array<{ row: number; imei: string; error: string }> = [];
+
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      try {
+        const sim = r.iccid
+          ? await this.prisma.simCard.findUnique({ where: { tenantId_iccid: { tenantId, iccid: r.iccid.trim() } } })
+          : null;
+        const veh = r.vehicleRegistration
+          ? await this.prisma.vehicle.findFirst({ where: { tenantId, registrationNumber: r.vehicleRegistration.trim() } })
+          : null;
+        await this.createDevice(
+          tenantId,
+          { imei: r.imei, model: r.model, serialNumber: r.serialNumber, simCardId: sim?.id, vehicleId: veh?.id },
+          actorEmail,
+        );
+        created++;
+      } catch (err) {
+        if (err instanceof ConflictException) skipped++;
+        else errors.push({ row: i + 1, imei: String(r.imei), error: err instanceof Error ? err.message : 'Invalid row' });
+      }
+    }
+    return { total: rows.length, created, skipped, errors };
+  }
+
+  async assignVehicle(tenantId: string, deviceId: string, vehicleId: string, actorEmail?: string) {
+    const device = await this.prisma.gpsDevice.findFirst({ where: { id: deviceId, tenantId } });
+    if (!device) throw new NotFoundException('GPS device not found.');
+    const vehicle = await this.prisma.vehicle.findFirst({ where: { id: vehicleId, tenantId } });
+    if (!vehicle) throw new NotFoundException('Vehicle not found.');
+
+    const occupied = await this.prisma.gpsDevice.findFirst({
+      where: { tenantId, vehicleId, id: { not: deviceId } },
+    });
+    if (occupied) {
+      await this.prisma.gpsDevice.update({ where: { id: occupied.id }, data: { vehicleId: null } });
+    }
+
+    const updated = await this.prisma.gpsDevice.update({
+      where: { id: deviceId },
+      data: { vehicleId },
+      include: { vehicle: { select: { id: true, registrationNumber: true, name: true } } },
+    });
+    await this.prisma.auditLog.create({
+      data: {
+        tenantId,
+        action: 'ONBOARDING_DEVICE_ASSIGNED_VEHICLE',
+        entity: 'GpsDevice',
+        entityId: deviceId,
+        userEmail: actorEmail ?? 'system',
+        meta: { vehicleId, registrationNumber: vehicle.registrationNumber },
+      },
+    });
+    return updated;
+  }
+
+  async assignSim(tenantId: string, deviceId: string, simCardId: string, actorEmail?: string) {
+    const device = await this.prisma.gpsDevice.findFirst({ where: { id: deviceId, tenantId } });
+    if (!device) throw new NotFoundException('GPS device not found.');
+    const sim = await this.prisma.simCard.findFirst({ where: { id: simCardId, tenantId } });
+    if (!sim) throw new NotFoundException('SIM card not found.');
+    if (sim.status !== 'ACTIVE') {
+      throw new BadRequestException(`SIM card ${sim.iccid} is ${sim.status} and cannot be assigned.`);
+    }
+
+    await this.prisma.simCard.updateMany({
+      where: { tenantId, assignedToDeviceId: deviceId },
+      data: { assignedToDeviceId: null },
+    });
+
+    const updated = await this.prisma.simCard.update({
+      where: { id: simCardId },
+      data: { assignedToDeviceId: deviceId, activatedAt: sim.activatedAt ?? new Date() },
+    });
+    await this.prisma.auditLog.create({
+      data: {
+        tenantId,
+        action: 'ONBOARDING_DEVICE_ASSIGNED_SIM',
+        entity: 'SimCard',
+        entityId: simCardId,
+        userEmail: actorEmail ?? 'system',
+        meta: { deviceId, imei: device.imei, iccid: sim.iccid },
+      },
+    });
+    return updated;
+  }
+
+  async generateConfigCardPdf(tenantId: string, deviceId: string): Promise<Buffer> {
+    const device = await this.prisma.gpsDevice.findFirst({
+      where: { id: deviceId, tenantId },
+      include: {
+        deviceModel: true,
+        vehicle: { select: { registrationNumber: true, name: true, branchName: true } },
+        simCards: { take: 1 },
+      },
+    });
+    if (!device) throw new NotFoundException('GPS device not found.');
+
+    const serverHost = process.env.PUBLIC_TELEMETRY_HOST ?? '{{PUBLIC_URL}}';
+    const port = device.deviceModel?.defaultPort ?? (device.protocol === 'concox' ? 5023 : 5027);
+    const sim = device.simCards[0];
+    const apn = sim?.apn ?? 'iot.1nce.net';
+    const carrier = sim?.carrier ?? '1NCE';
+
+    const qrPayload = JSON.stringify({
+      imei: device.imei,
+      model: device.model ?? device.deviceModel?.model ?? 'FMB920',
+      protocol: device.protocol,
+      server: serverHost,
+      port,
+      apn,
+    });
+    const qrDataUrl = await QRCode.toDataURL(qrPayload, { width: 140, margin: 1 });
+
+    const wiringRows: Array<{ wire: string; color: string; connectTo: string; note: string }> =
+      Array.isArray(device.deviceModel?.wiringDiagram)
+        ? (device.deviceModel.wiringDiagram as Array<{ wire: string; color: string; connectTo: string; note: string }>)
+        : [
+            { wire: 'VCC (+)', color: 'Red', connectTo: 'Constant 12V/24V fused (5A)', note: 'Permanent battery feed' },
+            { wire: 'GND (-)', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Clean bare metal' },
+            { wire: 'DIN1 (IGN)', color: 'Yellow', connectTo: 'Switched ignition (ACC)', note: 'High when key ON' },
+            { wire: 'DOUT1', color: 'Blue', connectTo: 'Relay coil (Immobilizer)', note: 'Optional safety cut' },
+          ];
+
+    ensurePdfFonts();
+    const pdfDoc = pdfmake.createPdf({
+      pageMargins: [36, 36, 36, 36],
+      content: [
+        {
+          table: {
+            widths: ['*', 110],
+            body: [
+              [
+                {
+                  stack: [
+                    { text: 'FleetPulse — Device Installation Card', fontSize: 18, bold: true, color: '#0B1E3B' },
+                    { text: 'Field Technician Configuration & Wiring Reference', fontSize: 10, color: '#475569', margin: [0, 3, 0, 0] },
+                    { text: `Generated: ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`, fontSize: 8, color: '#64748b', margin: [0, 4, 0, 0] },
+                  ],
+                  border: [false, false, false, true],
+                  borderColor: ['#0B1E3B', '#0B1E3B', '#0B1E3B', '#0B1E3B'],
+                },
+                { image: qrDataUrl, width: 95, alignment: 'right', border: [false, false, false, true], borderColor: ['#0B1E3B', '#0B1E3B', '#0B1E3B', '#0B1E3B'] },
+              ],
+            ],
+          },
+          margin: [0, 0, 0, 14],
+        },
+        { text: '1. Hardware & Connectivity', fontSize: 12, bold: true, color: '#0B1E3B', margin: [0, 0, 0, 6] },
+        {
+          table: {
+            widths: [130, '*', 130, '*'],
+            body: [
+              [{ text: 'IMEI', bold: true, fillColor: '#F1F5F9' }, device.imei, { text: 'Serial No.', bold: true, fillColor: '#F1F5F9' }, device.serialNumber ?? '—'],
+              [{ text: 'Model', bold: true, fillColor: '#F1F5F9' }, device.model ?? '—', { text: 'Protocol', bold: true, fillColor: '#F1F5F9' }, device.protocol.toUpperCase()],
+              [{ text: 'Server Host', bold: true, fillColor: '#F1F5F9' }, serverHost, { text: 'TCP/UDP Port', bold: true, fillColor: '#F1F5F9' }, String(port)],
+              [{ text: 'Carrier / APN', bold: true, fillColor: '#F1F5F9' }, `${carrier} · ${apn}`, { text: 'SIM ICCID', bold: true, fillColor: '#F1F5F9' }, sim?.iccid ?? 'Unassigned'],
+              [{ text: 'Assigned Vehicle', bold: true, fillColor: '#F1F5F9' }, device.vehicle?.registrationNumber ?? 'Unassigned', { text: 'Branch', bold: true, fillColor: '#F1F5F9' }, device.vehicle?.branchName ?? '—'],
+            ],
+          },
+          fontSize: 9,
+          margin: [0, 0, 0, 14],
+        },
+        { text: '2. Wiring Diagram Reference', fontSize: 12, bold: true, color: '#0B1E3B', margin: [0, 0, 0, 6] },
+        {
+          table: {
+            widths: [80, 65, 165, '*'],
+            body: [
+              [
+                { text: 'Pin / Signal', bold: true, color: '#FFFFFF', fillColor: '#0B1E3B' },
+                { text: 'Wire Color', bold: true, color: '#FFFFFF', fillColor: '#0B1E3B' },
+                { text: 'Vehicle Connection', bold: true, color: '#FFFFFF', fillColor: '#0B1E3B' },
+                { text: 'Installer Note', bold: true, color: '#FFFFFF', fillColor: '#0B1E3B' },
+              ],
+              ...wiringRows.map((w) => [w.wire, w.color, w.connectTo, w.note]),
+            ],
+          },
+          fontSize: 9,
+          margin: [0, 0, 0, 14],
+        },
+        { text: '3. SMS Provisioning Commands', fontSize: 12, bold: true, color: '#0B1E3B', margin: [0, 0, 0, 6] },
+        {
+          text:
+            device.protocol === 'concox'
+              ? `APN,${apn}#\nSERVER,1,${serverHost},${port},0#\nTIMER,10,60#`
+              : `  setparam 2001:${apn};2004:${serverHost};2005:${port};2006:0\n  getver\n  ggps`,
+          fontSize: 9,
+          margin: [0, 0, 0, 12],
+          color: '#0F172A',
+        },
+        { text: '4. Post-Installation Checklist', fontSize: 12, bold: true, color: '#0B1E3B', margin: [0, 0, 0, 4] },
+        {
+          ul: [
+            'Verify Power LED solid / GNSS LED blinking outdoors (clear sky view under dash).',
+            'Confirm ignition ON/OFF toggles live in FleetPulse Tracking within 60 seconds.',
+            'Upload before/after wiring photos and customer sign-off in /installations.',
+          ],
+          fontSize: 9,
+          color: '#334155',
+        },
+      ],
+    });
+    const buffer = await pdfDoc.getBuffer();
+    return Buffer.from(buffer);
+  }
+
+  async listSimCards(tenantId: string, filters: { carrier?: string; status?: string; search?: string }) {
+    const sims = await this.prisma.simCard.findMany({
+      where: {
+        tenantId,
+        ...(filters.carrier ? { carrier: filters.carrier } : {}),
+        ...(filters.status ? { status: filters.status.toUpperCase() } : {}),
+        ...(filters.search
+          ? {
+              OR: [
+                { iccid: { contains: filters.search, mode: 'insensitive' } },
+                { imsi: { contains: filters.search, mode: 'insensitive' } },
+                { carrier: { contains: filters.search, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
+      },
+      include: {
+        assignedToDevice: {
+          select: { id: true, imei: true, model: true, vehicle: { select: { registrationNumber: true } } },
+        },
+      },
+      orderBy: [{ status: 'asc' }, { dataUsedMb: 'desc' }],
+    });
+
+    return sims.map((s) => {
+      const usagePct = s.dataLimitMb > 0 ? Number(((s.dataUsedMb / s.dataLimitMb) * 100).toFixed(1)) : 0;
+      return { ...s, usagePct, over80Alert: usagePct >= 80 };
+    });
+  }
+
+  async createSimCard(
+    tenantId: string,
+    dto: {
+      iccid: string;
+      imsi?: string;
+      carrier: string;
+      apn?: string;
+      dataLimitMb?: number;
+      dataUsedMb?: number;
+      status?: string;
+      expiresAt?: string;
+    },
+  ) {
+    const cleanIccid = String(dto.iccid ?? '').trim();
+    if (cleanIccid.length < 15) {
+      throw new BadRequestException('ICCID must be at least 15 characters.');
+    }
+    const carrierMeta = AU_CARRIERS.find((c) => c.name === dto.carrier || c.code === dto.carrier);
+    return this.prisma.simCard.create({
+      data: {
+        tenantId,
+        iccid: cleanIccid,
+        imsi: dto.imsi?.trim() || null,
+        carrier: carrierMeta?.name ?? dto.carrier,
+        apn: dto.apn?.trim() || carrierMeta?.apn || 'iot.1nce.net',
+        dataLimitMb: dto.dataLimitMb ?? 500,
+        dataUsedMb: dto.dataUsedMb ?? 0,
+        status: dto.status ?? 'ACTIVE',
+        expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
+      },
+    });
+  }
+
+  async bulkImportSimCards(
+    tenantId: string,
+    rows: Array<{ iccid: string; imsi?: string; carrier: string; apn?: string; dataLimitMb?: number }>,
+  ) {
+    let created = 0;
+    let skipped = 0;
+    for (const r of rows) {
+      try {
+        await this.createSimCard(tenantId, r);
+        created++;
+      } catch {
+        skipped++;
+      }
+    }
+    return { total: rows.length, created, skipped };
+  }
+
+  async updateSimCard(tenantId: string, id: string, dto: { status?: string; dataUsedMb?: number; dataLimitMb?: number }) {
+    const sim = await this.prisma.simCard.findFirst({ where: { id, tenantId } });
+    if (!sim) throw new NotFoundException('SIM card not found.');
+    return this.prisma.simCard.update({
+      where: { id },
+      data: {
+        ...(dto.status ? { status: dto.status.toUpperCase() } : {}),
+        ...(dto.dataUsedMb !== undefined ? { dataUsedMb: Number(dto.dataUsedMb) } : {}),
+        ...(dto.dataLimitMb !== undefined ? { dataLimitMb: Number(dto.dataLimitMb) } : {}),
+      },
+    });
+  }
+
+  listInstallations(tenantId: string) {
+    return this.prisma.deviceInstallation.findMany({
+      where: { tenantId },
+      include: {
+        device: { select: { id: true, imei: true, model: true, isOnline: true, lastCommunicationAt: true } },
+        vehicle: { select: { id: true, registrationNumber: true, name: true, branchName: true } },
+        technician: { select: { id: true, name: true, phone: true, region: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }],
+    });
+  }
+
+  async scheduleInstallation(
+    tenantId: string,
+    dto: { deviceId: string; vehicleId?: string; technicianId?: string; scheduledAt?: string; notes?: string },
+    actorEmail?: string,
+  ) {
+    const device = await this.prisma.gpsDevice.findFirst({ where: { id: dto.deviceId, tenantId } });
+    if (!device) throw new NotFoundException('GPS device not found.');
+    const inst = await this.prisma.deviceInstallation.create({
+      data: {
+        tenantId,
+        deviceId: dto.deviceId,
+        vehicleId: dto.vehicleId || device.vehicleId || null,
+        technicianId: dto.technicianId || null,
+        scheduledAt: dto.scheduledAt ? new Date(dto.scheduledAt) : new Date(Date.now() + 86_400_000),
+        status: 'SCHEDULED',
+        notes: dto.notes ?? null,
+      },
+      include: { device: true, vehicle: true, technician: true },
+    });
+    await this.recordStep(tenantId, actorEmail ?? 'default', 'INSTALLATION_SCHEDULED', { installationId: inst.id });
+    return inst;
+  }
+
+  async updateInstallation(
+    tenantId: string,
+    id: string,
+    dto: { status?: string; technicianId?: string; notes?: string; beforePhotoUrl?: string; afterPhotoUrl?: string; wiringPhotoUrl?: string },
+  ) {
+    const existing = await this.prisma.deviceInstallation.findFirst({ where: { id, tenantId } });
+    if (!existing) throw new NotFoundException('Installation not found.');
+    return this.prisma.deviceInstallation.update({
+      where: { id },
+      data: {
+        ...(dto.status ? { status: dto.status.toUpperCase() } : {}),
+        ...(dto.technicianId !== undefined ? { technicianId: dto.technicianId || null } : {}),
+        ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
+        ...(dto.beforePhotoUrl !== undefined ? { beforePhotoUrl: dto.beforePhotoUrl } : {}),
+        ...(dto.afterPhotoUrl !== undefined ? { afterPhotoUrl: dto.afterPhotoUrl } : {}),
+        ...(dto.wiringPhotoUrl !== undefined ? { wiringPhotoUrl: dto.wiringPhotoUrl } : {}),
+      },
+      include: { device: true, vehicle: true, technician: true },
+    });
+  }
+
+  async completeInstallation(
+    tenantId: string,
+    id: string,
+    dto: {
+      beforePhotoUrl?: string;
+      afterPhotoUrl?: string;
+      wiringPhotoUrl?: string;
+      signOffUrl?: string;
+      notes?: string;
+      verifyOnline?: boolean;
+    },
+    actorEmail?: string,
+  ) {
+    const existing = await this.prisma.deviceInstallation.findFirst({
+      where: { id, tenantId },
+      include: { device: true },
+    });
+    if (!existing) throw new NotFoundException('Installation not found.');
+    const updated = await this.prisma.deviceInstallation.update({
+      where: { id },
+      data: {
+        status: 'COMPLETED',
+        installedAt: new Date(),
+        ...(dto.beforePhotoUrl !== undefined ? { beforePhotoUrl: dto.beforePhotoUrl } : {}),
+        ...(dto.afterPhotoUrl !== undefined ? { afterPhotoUrl: dto.afterPhotoUrl } : {}),
+        ...(dto.wiringPhotoUrl !== undefined ? { wiringPhotoUrl: dto.wiringPhotoUrl } : {}),
+        ...(dto.signOffUrl !== undefined ? { signOffUrl: dto.signOffUrl } : {}),
+        ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
+        ...(dto.verifyOnline || existing.device.isOnline ? { verifiedOnlineAt: new Date() } : {}),
+      },
+      include: { device: true, vehicle: true, technician: true },
+    });
+    await this.prisma.auditLog.create({
+      data: {
+        tenantId,
+        action: 'INSTALLATION_COMPLETED',
+        entity: 'DeviceInstallation',
+        entityId: id,
+        userEmail: actorEmail ?? 'technician',
+        meta: { deviceId: existing.deviceId, imei: existing.device.imei },
+      },
+    });
+    return updated;
+  }
+
+  async getProgress(tenantId: string, userId = 'default') {
+    const steps = await this.prisma.onboardingStep.findMany({
+      where: { tenantId, userId },
+      orderBy: { completedAt: 'asc' },
+    });
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { onboardingStep: true, onboardingCompleted: true },
+    });
+    const [deviceCount, simCount, installCount] = await Promise.all([
+      this.prisma.gpsDevice.count({ where: { tenantId } }),
+      this.prisma.simCard.count({ where: { tenantId } }),
+      this.prisma.deviceInstallation.count({ where: { tenantId } }),
+    ]);
+    return {
+      tenantStep: tenant?.onboardingStep ?? 0,
+      completed: tenant?.onboardingCompleted ?? false,
+      counts: { devices: deviceCount, simCards: simCount, installations: installCount },
+      steps,
+    };
+  }
+
+  recordStep(tenantId: string, userId: string, step: string, metadata?: Record<string, unknown>) {
+    return this.prisma.onboardingStep.upsert({
+      where: { tenantId_userId_step: { tenantId, userId, step } },
+      update: { completedAt: new Date(), ...(metadata ? { metadata: metadata as object } : {}) },
+      create: { tenantId, userId, step, ...(metadata ? { metadata: metadata as object } : {}) },
+    });
+  }
+}

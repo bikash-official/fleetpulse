@@ -44,6 +44,9 @@ model Tenant {
   ssoConfig            Json?
   onboardingStep       Int       @default(0)
   onboardingCompleted  Boolean   @default(false)
+  auditRetentionDays   Int       @default(2555)
+  ipWhitelistEnabled   Boolean   @default(false)
+  ipWhitelist          Json?
   resellerId           String?
   createdAt            DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @db.Timestamptz(6)
@@ -116,6 +119,17 @@ model Tenant {
   addressBookEntries   AddressBookEntry[]
   alertEscalationRules AlertEscalationRule[]
   ticketComments       TicketComment[]
+  simCards             SimCard[]
+  deviceInstallations  DeviceInstallation[]
+  onboardingSteps      OnboardingStep[]
+  serviceSchedules     ServiceSchedule[]
+  serviceRecords       ServiceRecord[]
+  complianceRecords    VehicleComplianceRecord[]
+  userSessions         UserSession[]
+  fuelTheftEvents      FuelTheftEvent[]
+  fuelCardTransactions FuelCardTransaction[]
+  tollTransactions     TollTransaction[]
+  zapierSubscriptions  ZapierSubscription[]
 
   @@index([resellerId])
   @@map("tenants")
@@ -133,6 +147,10 @@ model User {
   preferences        Json?
   termsAcceptedAt    DateTime? @db.Timestamptz(6)
   termsVersion       String?
+  totpSecret         String?
+  totpEnabled        Boolean   @default(false)
+  backupCodes        Json?
+  sessionTimeoutMin  Int       @default(60)
   createdAt          DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt          DateTime  @updatedAt @db.Timestamptz(6)
   deletedAt          DateTime? @db.Timestamptz(6)
@@ -140,6 +158,7 @@ model User {
   tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   auditLogs  AuditLog[]
   accessLogs UserAccessLog[]
+  sessions   UserSession[]
 
   @@unique([tenantId, email])
   @@index([tenantId])
@@ -209,6 +228,13 @@ model Vehicle {
   fuelAdjustments     FuelAdjustment[]
   simResources        SimResource[]
   locationRequestLogs LocationRequestLog[]
+  deviceInstallations DeviceInstallation[]
+  serviceSchedules    ServiceSchedule[]
+  serviceRecords      ServiceRecord[]
+  complianceRecords   VehicleComplianceRecord[]
+  fuelTheftEvents     FuelTheftEvent[]
+  fuelCardTx          FuelCardTransaction[]
+  tollTx              TollTransaction[]
 
   @@unique([tenantId, registrationNumber])
   @@index([tenantId, status])
@@ -227,6 +253,8 @@ model GpsDevice {
   traccarDeviceId     Int?
   protocol            String    @default("osmand")
   model               String?
+  serialNumber        String?
+  modelId             String?
   isOnline            Boolean   @default(false)
   isFaulty            Boolean   @default(false)
   hasElock            Boolean   @default(false)
@@ -234,11 +262,14 @@ model GpsDevice {
   createdAt           DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt           DateTime  @updatedAt @db.Timestamptz(6)
 
-  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  vehicle     Vehicle?         @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
-  positions   Position[]
-  errorLogs   DeviceErrorLog[]
-  commandLogs CommandLog[]
+  tenant        Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle       Vehicle?             @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  deviceModel   GpsDeviceModel?      @relation(fields: [modelId], references: [id], onDelete: SetNull)
+  positions     Position[]
+  errorLogs     DeviceErrorLog[]
+  commandLogs   CommandLog[]
+  simCards      SimCard[]
+  installations DeviceInstallation[]
 
   @@unique([tenantId, imei])
   @@index([tenantId, traccarDeviceId])
@@ -282,11 +313,18 @@ model Driver {
   licenseNumber     String
   licenseClass      String    @default("HC")
   licenseExpiry     DateTime? @db.Timestamptz(6)
+  medicalExpiry     DateTime? @db.Timestamptz(6)
   photoUrl          String?
   rfidId            String?
+  rfidTagId         String?
+  emergencyContact  String?
+  address           String?
+  dateOfBirth       DateTime? @db.Timestamptz(6)
   rating            Float     @default(4.6)
   status            String    @default("ACTIVE")
   safetyScore       Float     @default(92)
+  ragStatus         String    @default("GREEN")
+  behaviorBreakdown Json?
   consentCapturedAt DateTime? @db.Timestamptz(6)
   consentNote       String?
   createdAt         DateTime  @default(now()) @db.Timestamptz(6)
@@ -357,6 +395,19 @@ model Trip {
   avgSpeed       Float
   idleMin        Float     @default(0)
   classification String    @default("BUSINESS")
+  origin         String?
+  destination    String?
+  stops          Json?
+  plannedStart   DateTime? @db.Timestamptz(6)
+  actualStart    DateTime? @db.Timestamptz(6)
+  plannedEnd     DateTime? @db.Timestamptz(6)
+  actualEnd      DateTime? @db.Timestamptz(6)
+  fuelUsedL      Float?
+  costAud        Float?
+  status         String    @default("COMPLETED")
+  approvalStatus String    @default("APPROVED")
+  approvedBy     String?
+  approvedAt     DateTime? @db.Timestamptz(6)
   createdAt      DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
   deletedAt      DateTime? @db.Timestamptz(6)
@@ -608,9 +659,11 @@ model Technician {
   updatedAt          DateTime  @updatedAt @db.Timestamptz(6)
   deletedAt          DateTime? @db.Timestamptz(6)
 
-  tenant Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  tasks  TechnicianTask[]
-  leaves TechnicianLeave[]
+  tenant        Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tasks         TechnicianTask[]
+  leaves        TechnicianLeave[]
+  installations DeviceInstallation[]
+  serviceRecs   ServiceRecord[]
 
   @@unique([tenantId, code])
   @@index([tenantId, availabilityStatus])
@@ -1780,4 +1833,277 @@ model TicketComment {
 
   @@index([tenantId, ticketId])
   @@map("ticket_comments")
+}
+
+// =========================================================================
+// Phase 1: Device Onboarding Catalog, SIM Cards, Installations, Progress
+// =========================================================================
+
+model GpsDeviceModel {
+  id            String   @id @default(cuid())
+  brand         String
+  model         String   @unique
+  protocol      String
+  defaultPort   Int
+  features      Json
+  wiringDiagram Json?
+  imageUrl      String?
+  createdAt     DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(6)
+
+  devices GpsDevice[]
+
+  @@map("gps_device_models")
+}
+
+model SimCard {
+  id                 String    @id @default(cuid())
+  tenantId           String
+  iccid              String
+  imsi               String?
+  carrier            String
+  apn                String
+  dataLimitMb        Float     @default(500)
+  dataUsedMb         Float     @default(0)
+  status             String    @default("ACTIVE")
+  assignedToDeviceId String?
+  activatedAt        DateTime? @db.Timestamptz(6)
+  expiresAt          DateTime? @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime  @updatedAt @db.Timestamptz(6)
+
+  tenant           Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  assignedToDevice GpsDevice? @relation(fields: [assignedToDeviceId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, iccid])
+  @@index([tenantId, status])
+  @@index([tenantId, carrier])
+  @@map("sim_cards")
+}
+
+model DeviceInstallation {
+  id               String    @id @default(cuid())
+  tenantId         String
+  deviceId         String
+  vehicleId        String?
+  technicianId     String?
+  scheduledAt      DateTime? @db.Timestamptz(6)
+  installedAt      DateTime? @db.Timestamptz(6)
+  wiringPhotoUrl   String?
+  beforePhotoUrl   String?
+  afterPhotoUrl    String?
+  status           String    @default("SCHEDULED")
+  notes            String?
+  signOffUrl       String?
+  verifiedOnlineAt DateTime? @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(6)
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  device     GpsDevice   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  vehicle    Vehicle?    @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  technician Technician? @relation(fields: [technicianId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, status])
+  @@index([tenantId, deviceId])
+  @@map("device_installations")
+}
+
+model OnboardingStep {
+  id          String   @id @default(cuid())
+  tenantId    String
+  userId      String   @default("default")
+  step        String
+  completedAt DateTime @default(now()) @db.Timestamptz(6)
+  metadata    Json?
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, userId, step])
+  @@index([tenantId])
+  @@map("onboarding_steps")
+}
+
+// =========================================================================
+// Phase 4: Service Schedules, Service Records & Vehicle Compliance
+// =========================================================================
+
+model ServiceSchedule {
+  id            String    @id @default(cuid())
+  tenantId      String
+  vehicleId     String
+  serviceType   String
+  intervalKm    Float?
+  intervalDays  Int?
+  lastServiceAt DateTime? @db.Timestamptz(6)
+  lastServiceKm Float?
+  nextServiceAt DateTime? @db.Timestamptz(6)
+  nextServiceKm Float?
+  status        String    @default("UPCOMING")
+  createdAt     DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(6)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status, nextServiceAt])
+  @@map("service_schedules")
+}
+
+model ServiceRecord {
+  id           String   @id @default(cuid())
+  tenantId     String
+  vehicleId    String
+  technicianId String?
+  serviceType  String
+  costAud      Float    @default(0)
+  partsUsed    Json?
+  notes        String?
+  invoiceUrl   String?
+  odometerKm   Float?
+  servicedAt   DateTime @default(now()) @db.Timestamptz(6)
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle    Vehicle     @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  technician Technician? @relation(fields: [technicianId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, vehicleId, servicedAt(sort: Desc)])
+  @@map("service_records")
+}
+
+model VehicleComplianceRecord {
+  id              String   @id @default(cuid())
+  tenantId        String
+  vehicleId       String
+  category        String
+  provider        String?
+  policyNumber    String?
+  certificateType String?
+  expiryDate      DateTime @db.Timestamptz(6)
+  autoRenew       Boolean  @default(true)
+  status          String   @default("VALID")
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, category, expiryDate])
+  @@map("vehicle_compliance_records")
+}
+
+// =========================================================================
+// Phase 7: Enterprise Security Sessions
+// =========================================================================
+
+model UserSession {
+  id           String    @id @default(cuid())
+  tenantId     String
+  userId       String
+  tokenId      String
+  deviceInfo   String?
+  ipAddress    String?
+  location     String?
+  lastActiveAt DateTime  @default(now()) @db.Timestamptz(6)
+  expiresAt    DateTime  @db.Timestamptz(6)
+  revokedAt    DateTime? @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, userId, revokedAt])
+  @@map("user_sessions")
+}
+
+// =========================================================================
+// Phase 8: Fuel Theft Detection Events
+// =========================================================================
+
+model FuelTheftEvent {
+  id            String   @id @default(cuid())
+  tenantId      String
+  vehicleId     String
+  detectedAt    DateTime @default(now()) @db.Timestamptz(6)
+  dropPercent   Float
+  litersDropped Float
+  latitude      Float?
+  longitude     Float?
+  evidence      Json?
+  status        String   @default("OPEN")
+  createdAt     DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status, detectedAt(sort: Desc)])
+  @@map("fuel_theft_events")
+}
+
+// =========================================================================
+// Phase 10: Fuel Cards, Toll Roads & Zapier Subscriptions
+// =========================================================================
+
+model FuelCardTransaction {
+  id                    String   @id @default(cuid())
+  tenantId              String
+  vehicleId             String?
+  provider              String
+  cardNumber            String
+  transactionAt         DateTime @db.Timestamptz(6)
+  liters                Float
+  amountAud             Float
+  station               String?
+  matchedStatus         String   @default("UNMATCHED")
+  reconciledFuelRecordId String?
+  createdAt             DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, provider, transactionAt(sort: Desc)])
+  @@map("fuel_card_transactions")
+}
+
+model TollTransaction {
+  id        String   @id @default(cuid())
+  tenantId  String
+  vehicleId String?
+  tripId    String?
+  provider  String
+  tagNumber String
+  gantry    String
+  crossedAt DateTime @db.Timestamptz(6)
+  amountAud Float
+  allocated Boolean  @default(false)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, provider, crossedAt(sort: Desc)])
+  @@map("toll_transactions")
+}
+
+model ZapierSubscription {
+  id        String   @id @default(cuid())
+  tenantId  String
+  eventType String
+  targetUrl String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, eventType, active])
+  @@map("zapier_subscriptions")
 }

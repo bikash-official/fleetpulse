@@ -3,7 +3,30 @@
 import useSWR from "swr";
 import { CalendarPlus, Cpu, Wrench } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { DataTable } from "@/components/ui/DataTable";
 import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { fuelFetchJson } from "@/lib/fuel-api";
+
+interface ScheduleRow {
+  id: string;
+  serviceType: string;
+  intervalKm: number | null;
+  nextServiceAt: string | null;
+  nextServiceKm: number | null;
+  status: string;
+  vehicle: { registrationNumber: string; odometerKm: number };
+}
+
+interface RecordRow {
+  id: string;
+  serviceType: string;
+  costAud: number;
+  odometerKm: number | null;
+  servicedAt: string;
+  notes: string | null;
+  vehicle: { registrationNumber: string };
+  technician: { name: string } | null;
+}
 
 interface PredRow {
   id: string;
@@ -23,6 +46,8 @@ const fetcher = async (p: string) => {
 
 export default function MaintenancePage() {
   const { data: preds = [], mutate } = useSWR<PredRow[]>("/api/maintenance/predictions", fetcher);
+  const { data: schedules = [] } = useSWR<ScheduleRow[]>("/api/operations/maintenance/schedules", fuelFetchJson);
+  const { data: records = [] } = useSWR<RecordRow[]>("/api/operations/maintenance/records", fuelFetchJson);
 
   const schedule = async (id: string) => {
     await fetch(`${API_BASE_URL}/api/maintenance/predictions/${id}/schedule`, { method: "POST", headers: getAuthHeaders() });
@@ -55,6 +80,31 @@ export default function MaintenancePage() {
           </div>
         ))}
       </div>
+
+      <DataTable
+        title="Upcoming Service Schedules (Phase 4)"
+        rows={schedules}
+        columns={[
+          { key: "veh", header: "Vehicle", render: (r) => <span className="font-mono font-semibold">{r.vehicle.registrationNumber}</span> },
+          { key: "type", header: "Service Type", render: (r) => r.serviceType },
+          { key: "next", header: "Next Due Date", render: (r) => r.nextServiceAt ? r.nextServiceAt.slice(0, 10) : "—" },
+          { key: "km", header: "Next Due Km", align: "right", render: (r) => r.nextServiceKm ? `${Math.round(r.nextServiceKm).toLocaleString()} km` : "—" },
+          { key: "st", header: "Status", render: (r) => <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${r.status === "OVERDUE" ? "bg-red-100 text-red-700" : r.status === "DUE_SOON" ? "bg-amber-100 text-amber-800" : "bg-emerald-50 text-emerald-700"}`}>{r.status}</span> },
+        ]}
+      />
+
+      <DataTable
+        title="Service Record History & Cost Tracking"
+        rows={records}
+        columns={[
+          { key: "d", header: "Date", render: (r) => <span className="font-mono text-[11px]">{r.servicedAt.slice(0, 10)}</span> },
+          { key: "veh", header: "Vehicle", render: (r) => <span className="font-mono font-semibold">{r.vehicle.registrationNumber}</span> },
+          { key: "type", header: "Service", render: (r) => r.serviceType },
+          { key: "tech", header: "Technician", render: (r) => r.technician?.name ?? "—" },
+          { key: "cost", header: "Cost (A$)", align: "right", render: (r) => <span className="font-bold tabular-nums">A${r.costAud.toFixed(2)}</span> },
+          { key: "notes", header: "Notes", render: (r) => r.notes ?? "—" },
+        ]}
+      />
     </AppShell>
   );
 }

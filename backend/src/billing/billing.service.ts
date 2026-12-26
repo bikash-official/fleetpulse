@@ -1,9 +1,33 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
+import { resolve } from 'node:path';
+import pdfmake from 'pdfmake';
+import Stripe from 'stripe';
 import { calculateAuGst } from '../common/au-compliance.js';
 import { resolvePaymentProvider } from '../common/payment-adapters.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+
+let invoiceFontsReady = false;
+function ensureInvoiceFonts() {
+  if (invoiceFontsReady) return;
+  const fontsDir = resolve(import.meta.dirname, '../../node_modules/pdfmake/fonts/Roboto');
+  pdfmake.addFonts({
+    Roboto: {
+      normal: resolve(fontsDir, 'Roboto-Regular.ttf'),
+      bold: resolve(fontsDir, 'Roboto-Medium.ttf'),
+      italics: resolve(fontsDir, 'Roboto-Italic.ttf'),
+      bolditalics: resolve(fontsDir, 'Roboto-MediumItalic.ttf'),
+    },
+  });
+  invoiceFontsReady = true;
+}
+
+function getStripeClient(): Stripe | null {
+  const key = process.env.STRIPE_SECRET_KEY;
+  if (!key || !key.startsWith('sk_')) return null;
+  return new Stripe(key);
+}
 
 interface PlanEntitlement {
   maxVehicles: number;
@@ -64,6 +88,41 @@ export class BillingService {
     const plan = PLAN_LIMITS[dto.planCode];
     if (!plan) throw new BadRequestException(`Unknown planCode: ${dto.planCode}`);
 
+    const stripe = getStripeClient();
+    if (stripe && (!dto.provider || dto.provider === 'stripe')) {
+      const gst = calculateAuGst(plan.monthlyPriceAud, tenant.gstRegistered ? tenant.gstRate : 0);
+      const session = await stripe.checkout.sessions.create({
+        mode: 'subscription',
+        success_url: dto.successUrl ?? 'https://fleetpulse-khaki-omega.vercel.app/invoices?paid=1',
+        cancel_url: dto.cancelUrl ?? 'https://fleetpulse-khaki-omega.vercel.app/invoices?canceled=1',
+        client_reference_id: tenantId,
+        customer: tenant.stripeCustomerId || undefined,
+        metadata: { tenantId, planCode: dto.planCode },
+        line_items: [
+          {
+            quantity: 1,
+            price_data: {
+              currency: tenant.currency.toLowerCase(),
+              unit_amount: Math.round(gst.totalAud * 100),
+              recurring: { interval: 'month' },
+              product_data: { name: `FleetPulse ${dto.planCode.replace('PLAN-', '')} (incl. AU GST 10%)` },
+            },
+          },
+        ],
+      });
+      return {
+        provider: 'stripe',
+        mode: 'live',
+        sessionId: session.id,
+        url: session.url,
+        currency: tenant.currency,
+        subtotal: gst.subtotalAud,
+        taxAmount: gst.gstAud,
+        total: gst.totalAud,
+        taxCode: 'txcd_10103001',
+      };
+    }
+
     const provider = resolvePaymentProvider(tenant.region, dto.provider);
     const session = await provider.createCheckoutSession({
       tenantId,
@@ -77,6 +136,77 @@ export class BillingService {
     });
 
     return session;
+  }
+
+  async createPortalSession(tenantId: string, returnUrl?: string) {
+    const tenant = await this.prisma.tenant.findUnique({ where: { id: tenantId } });
+    if (!tenant) throw new NotFoundException('Tenant not found.');
+    const stripe = getStripeClient();
+    if (stripe && tenant.stripeCustomerId) {
+      const session = await stripe.billingPortal.sessions.create({
+        customer: tenant.stripeCustomerId,
+        return_url: returnUrl ?? 'https://fleetpulse-khaki-omega.vercel.app/invoices',
+      });
+      return { mode: 'live', url: session.url };
+    }
+    return {
+      mode: 'mock',
+      url: returnUrl ?? '/invoices',
+      note: 'Configure STRIPE_SECRET_KEY (sk_...) and tenant.stripeCustomerId for the live Stripe Customer Portal.',
+    };
+  }
+
+  async generateInvoicePdf(tenantId: string, invoiceId: string): Promise<Buffer> {
+    const inv = await this.prisma.invoice.findFirst({
+      where: { id: invoiceId, tenantId },
+      include: { tenant: { select: { name: true, abn: true, currency: true } } },
+    });
+    if (!inv) throw new NotFoundException('Invoice not found.');
+    ensureInvoiceFonts();
+    const doc = pdfmake.createPdf({
+      pageMargins: [40, 40, 40, 40],
+      content: [
+        { text: 'FleetPulse Australia — Tax Invoice', fontSize: 18, bold: true, color: '#0B1E3B' },
+        { text: `Invoice #${inv.invoiceNumber} · Status: ${inv.status}`, fontSize: 10, color: '#475569', margin: [0, 4, 0, 12] },
+        {
+          table: {
+            widths: ['*', '*'],
+            body: [
+              [{ text: `Bill To: ${inv.tenant.name}`, bold: true }, { text: `Issued: ${inv.issuedAt.toISOString().slice(0, 10)}`, alignment: 'right' }],
+              [{ text: `ABN: ${inv.tenant.abn ?? 'Pending'}` }, { text: `Period: ${inv.periodStart.toISOString().slice(0, 10)} – ${inv.periodEnd.toISOString().slice(0, 10)}`, alignment: 'right' }],
+            ],
+          },
+          layout: 'noBorders',
+          margin: [0, 0, 0, 16],
+        },
+        {
+          table: {
+            widths: ['*', 65, 85, 80, 90],
+            body: [
+              [
+                { text: 'Description', bold: true, color: '#FFFFFF', fillColor: '#0B1E3B' },
+                { text: 'Vehicles', bold: true, color: '#FFFFFF', fillColor: '#0B1E3B', alignment: 'right' },
+                { text: 'Subtotal (A$)', bold: true, color: '#FFFFFF', fillColor: '#0B1E3B', alignment: 'right' },
+                { text: 'GST 10% (A$)', bold: true, color: '#FFFFFF', fillColor: '#0B1E3B', alignment: 'right' },
+                { text: 'Total inc GST', bold: true, color: '#FFFFFF', fillColor: '#0B1E3B', alignment: 'right' },
+              ],
+              [
+                `FleetPulse ${inv.tariffPlanName} Subscription`,
+                { text: String(inv.vehicleCount), alignment: 'right' },
+                { text: `A$${inv.subtotalAud.toFixed(2)}`, alignment: 'right' },
+                { text: `A$${inv.gstAud.toFixed(2)}`, alignment: 'right' },
+                { text: `A$${inv.totalAud.toFixed(2)}`, bold: true, alignment: 'right' },
+              ],
+            ],
+          },
+          fontSize: 9.5,
+          margin: [0, 0, 0, 16],
+        },
+        { text: 'AU Tax Code: txcd_10103001 · Payment terms: 14 days net · Dunning: 3 retries over 7 days before suspension.', fontSize: 8.5, color: '#64748b' },
+      ],
+    });
+    const buffer = await doc.getBuffer();
+    return Buffer.from(buffer);
   }
 
   async changePlan(tenantId: string, nextPlanCode: string) {

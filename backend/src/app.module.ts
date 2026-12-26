@@ -4,6 +4,12 @@ import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { createObserveModule } from '@nestjs/observe';
 import { AddressesModule } from './addresses/addresses.module.js';
 import { AdminModule } from './admin/admin.module.js';
+import { AnalyticsPlusModule } from './analytics-plus/analytics-plus.module.js';
+import { DeviceOnboardingModule } from './device-onboarding/device-onboarding.module.js';
+import { DriversV2Module } from './drivers/drivers-v2.module.js';
+import { IntegrationsModule } from './integrations/integrations.module.js';
+import { OperationsModule } from './operations/operations.module.js';
+import { SecurityModule } from './security/security.module.js';
 import { ExpensesModule } from './expenses/expenses.module.js';
 import { SimModule } from './sim/sim.module.js';
 import { TripsModule } from './trips/trips.module.js';
@@ -93,6 +99,12 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     ExpensesModule,
     TripsModule,
     AddressesModule,
+    DeviceOnboardingModule,
+    DriversV2Module,
+    OperationsModule,
+    SecurityModule,
+    AnalyticsPlusModule,
+    IntegrationsModule,
   ],
   controllers: [AppController],
   providers: [

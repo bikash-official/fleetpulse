@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { TenantId } from '../common/tenant.decorator.js';
 import { BillingService } from './billing.service.js';
 
@@ -14,6 +15,19 @@ export class BillingController {
   @Get('invoices')
   listInvoices(@TenantId() tenantId: string) {
     return this.billingService.listInvoices(tenantId);
+  }
+
+  @Get('invoices/:id/pdf')
+  async downloadInvoicePdf(@TenantId() tenantId: string, @Param('id') id: string, @Res() res: Response) {
+    const pdf = await this.billingService.generateInvoicePdf(tenantId, id);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="fleetpulse-invoice-${id}.pdf"`);
+    res.send(pdf);
+  }
+
+  @Post('portal')
+  createPortal(@TenantId() tenantId: string, @Body() body: { returnUrl?: string }) {
+    return this.billingService.createPortalSession(tenantId, body?.returnUrl);
   }
 
   @Post('checkout')
