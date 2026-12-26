@@ -5,11 +5,21 @@ import { createObserveModule } from '@nestjs/observe';
 import { AddressesModule } from './addresses/addresses.module.js';
 import { AdminModule } from './admin/admin.module.js';
 import { AnalyticsPlusModule } from './analytics-plus/analytics-plus.module.js';
+import { AssetTrackingModule } from './assets/assets.module.js';
+import { CoachingModule } from './coaching/coaching.module.js';
 import { DeviceOnboardingModule } from './device-onboarding/device-onboarding.module.js';
 import { DriversV2Module } from './drivers/drivers-v2.module.js';
+import { EldModule } from './eld/eld.module.js';
+import { EsgModule } from './esg/esg.module.js';
+import { FuelCardsModule } from './fuel-cards/fuel-cards.module.js';
 import { IntegrationsModule } from './integrations/integrations.module.js';
 import { OperationsModule } from './operations/operations.module.js';
+import { PredictiveMaintenanceModule } from './predictive-maintenance/predictive-maintenance.module.js';
+import { RoutingModule } from './routing/routing.module.js';
 import { SecurityModule } from './security/security.module.js';
+import { VideoTelematicsModule } from './video-telematics/video-telematics.module.js';
+import { WorkOrdersModule } from './work-orders/work-orders.module.js';
+import { YardManagementModule } from './yard/yard.module.js';
 import { ExpensesModule } from './expenses/expenses.module.js';
 import { SimModule } from './sim/sim.module.js';
 import { TripsModule } from './trips/trips.module.js';
@@ -105,6 +115,16 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     SecurityModule,
     AnalyticsPlusModule,
     IntegrationsModule,
+    VideoTelematicsModule,
+    WorkOrdersModule,
+    RoutingModule,
+    FuelCardsModule,
+    CoachingModule,
+    AssetTrackingModule,
+    EsgModule,
+    PredictiveMaintenanceModule,
+    EldModule,
+    YardManagementModule,
   ],
   controllers: [AppController],
   providers: [

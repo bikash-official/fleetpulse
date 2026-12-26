@@ -1,0 +1,53 @@
+"use client";
+
+import useSWR from "swr";
+import { CreditCard } from "lucide-react";
+import { AppShell } from "@/components/AppShell";
+import { DataTable } from "@/components/ui/DataTable";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { SummaryCardGrid } from "@/components/ui/SummaryCardGrid";
+import { fuelFetchJson } from "@/lib/fuel-api";
+
+interface ReconRes {
+  cardTotalAud: number;
+  cardTotalL: number;
+  manualLedgerAud: number;
+  varianceAud: number;
+  mappingsCount: number;
+  unmatchedCount: number;
+  anomaliesCount: number;
+  transactions: Array<{ id: string; provider: string; cardNumber: string; liters: number; amountAud: number; station: string | null; matchedStatus: string; transactionAt: string; vehicle: { registrationNumber: string } | null }>;
+}
+
+export default function FuelCardsPage() {
+  const { data } = useSWR<ReconRes>("/api/fuel-cards/reconciliation", fuelFetchJson);
+  const { data: providers = [] } = useSWR<Array<{ code: string; name: string; mode: string }>>("/api/fuel-cards/providers", fuelFetchJson);
+
+  return (
+    <AppShell title="Live Fuel Cards & Reconciliation" subtitle="Ampol, BP, Caltex, Viva, WEX & Fuelman mapping + variance auditing">
+      <PageHeader breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Fuel", href: "/fuel" }, { label: "Fuel Cards" }]} title="Fuel Cards & Reconciliation" badge="Phase 4" description="Compare imported fuel card statements against ledger/sensor consumption and spot unmatched cards or anomalies." />
+      <SummaryCardGrid columns={4} items={[
+        { label: "Card Statement Total", value: `A$${(data?.cardTotalAud ?? 0).toLocaleString()}`, subtext: `${data?.cardTotalL ?? 0} L`, accent: "#0B1E3B", icon: CreditCard },
+        { label: "Ledger Total", value: `A$${(data?.manualLedgerAud ?? 0).toLocaleString()}`, accent: "#1D4ED8" },
+        { label: "Card Mappings", value: data?.mappingsCount ?? 0, subtext: `${data?.unmatchedCount ?? 0} unmatched tx`, accent: "#22c55e" },
+        { label: "Anomalies", value: data?.anomaliesCount ?? 0, accent: "#ef4444" },
+      ]} />
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {providers.map((p) => (
+          <div key={p.code} className="fp-card p-3 text-xs"><div className="font-bold">{p.name}</div><div className="mt-1 text-[10px] text-slate-500 uppercase">{p.mode}</div></div>
+        ))}
+      </div>
+
+      <DataTable title="Fuel Card Transactions" rows={data?.transactions ?? []} columns={[
+        { key: "p", header: "Provider", render: (r) => r.provider },
+        { key: "c", header: "Card #", render: (r) => <span className="font-mono text-[11px]">{r.cardNumber}</span> },
+        { key: "v", header: "Vehicle", render: (r) => r.vehicle?.registrationNumber ?? "Unmatched" },
+        { key: "s", header: "Station", render: (r) => r.station ?? "—" },
+        { key: "l", header: "Litres", align: "right", render: (r) => r.liters },
+        { key: "a", header: "Amount", align: "right", render: (r) => `A$${r.amountAud.toFixed(2)}` },
+        { key: "m", header: "Status", render: (r) => r.matchedStatus },
+      ]} />
+    </AppShell>
+  );
+}

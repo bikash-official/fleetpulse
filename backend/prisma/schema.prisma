@@ -130,6 +130,22 @@ model Tenant {
   fuelCardTransactions FuelCardTransaction[]
   tollTransactions     TollTransaction[]
   zapierSubscriptions  ZapierSubscription[]
+  coachingSessions     CoachingSession[]
+  videoStorages        VideoStorage[]
+  workOrders           WorkOrder[]
+  purchaseOrders       PurchaseOrder[]
+  fuelCardMappings     FuelCardMapping[]
+  coachingPrograms     CoachingProgram[]
+  coachingAssignments  CoachingAssignment[]
+  assets               Asset[]
+  bleBeacons           BLEBeacon[]
+  emissionRecords      EmissionRecord[]
+  sustainabilityReports SustainabilityReport[]
+  eldRecords           ELDRecord[]
+  iftaRecords          IFTARecord[]
+  hosViolations        HOSViolation[]
+  yards                Yard[]
+  yardMoves            YardMove[]
 
   @@index([resellerId])
   @@map("tenants")
@@ -235,6 +251,12 @@ model Vehicle {
   fuelTheftEvents     FuelTheftEvent[]
   fuelCardTx          FuelCardTransaction[]
   tollTx              TollTransaction[]
+  workOrders          WorkOrder[]
+  assets              Asset[]
+  emissionRecords     EmissionRecord[]
+  eldRecords          ELDRecord[]
+  iftaRecords         IFTARecord[]
+  gateEvents          GateEvent[]
 
   @@unique([tenantId, registrationNumber])
   @@index([tenantId, status])
@@ -345,6 +367,11 @@ model Driver {
   shipments          Shipment[]
   plannedRoutes      PlannedRoute[]
   fuelRecords        FuelRecord[]
+  coachingSessions   CoachingSession[]
+  coachingAssignments CoachingAssignment[]
+  eldRecords         ELDRecord[]
+  hosViolations      HOSViolation[]
+  gateEvents         GateEvent[]
 
   @@unique([tenantId, licenseNumber])
   @@index([tenantId, status])
@@ -664,6 +691,7 @@ model Technician {
   leaves        TechnicianLeave[]
   installations DeviceInstallation[]
   serviceRecs   ServiceRecord[]
+  workOrders    WorkOrder[]
 
   @@unique([tenantId, code])
   @@index([tenantId, availabilityStatus])
@@ -750,13 +778,19 @@ model Part {
   category      String    @default("TELEMATICS")
   unitPriceAud  Float
   stockQuantity Int       @default(0)
-  reorderLevel  Int       @default(5)
-  location      String?
-  createdAt     DateTime  @default(now()) @db.Timestamptz(6)
-  updatedAt     DateTime  @updatedAt @db.Timestamptz(6)
-  deletedAt     DateTime? @db.Timestamptz(6)
+  reorderLevel      Int       @default(5)
+  barcode           String?
+  supplierId        String?
+  lastOrderedAt     DateTime? @db.Timestamptz(6)
+  lastOrderQuantity Int?
+  location          String?
+  createdAt         DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt         DateTime? @db.Timestamptz(6)
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  supplier       Vendor?         @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  workOrderParts WorkOrderPart[]
 
   @@unique([tenantId, sku])
   @@index([tenantId, category])
@@ -772,12 +806,16 @@ model Vendor {
   contactName String?
   email       String?
   phone       String?
-  serviceType String    @default("MAINTENANCE")
-  createdAt   DateTime  @default(now()) @db.Timestamptz(6)
-  updatedAt   DateTime  @updatedAt @db.Timestamptz(6)
-  deletedAt   DateTime? @db.Timestamptz(6)
+  serviceType  String    @default("MAINTENANCE")
+  paymentTerms String?
+  leadTimeDays Int?
+  createdAt    DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(6)
+  deletedAt    DateTime? @db.Timestamptz(6)
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  parts          Part[]
+  purchaseOrders PurchaseOrder[]
 
   @@unique([tenantId, code])
   @@index([tenantId, deletedAt])
@@ -1538,9 +1576,10 @@ model DashcamDevice {
   tenantId    String
   vehicleId   String
   serial      String
-  type        String       @default("DUAL")
-  streamUrl   String?
-  lastEventAt DateTime?    @db.Timestamptz(6)
+  type            String       @default("DUAL")
+  streamUrl       String?
+  firmwareVersion String?
+  lastEventAt     DateTime?    @db.Timestamptz(6)
   createdAt   DateTime     @default(now()) @db.Timestamptz(6)
   updatedAt   DateTime     @updatedAt @db.Timestamptz(6)
 
@@ -1562,13 +1601,17 @@ model VideoEvent {
   endAt        DateTime  @db.Timestamptz(6)
   videoUrl     String?
   thumbnailUrl String?
-  aiConfidence Float     @default(0.85)
-  reviewedBy   String?
-  reviewedAt   DateTime? @db.Timestamptz(6)
-  createdAt    DateTime  @default(now()) @db.Timestamptz(6)
+  aiConfidence     Float     @default(0.85)
+  driverId         String?
+  coachingAssigned Boolean   @default(false)
+  reviewedBy       String?
+  reviewedAt       DateTime? @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(6)
 
-  tenant  Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  dashcam DashcamDevice @relation(fields: [dashcamId], references: [id], onDelete: Cascade)
+  tenant              Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  dashcam             DashcamDevice        @relation(fields: [dashcamId], references: [id], onDelete: Cascade)
+  coachingSessions    CoachingSession[]
+  coachingAssignments CoachingAssignment[]
 
   @@index([tenantId, type, startAt(sort: Desc)])
   @@map("video_events")
@@ -2106,4 +2149,445 @@ model ZapierSubscription {
 
   @@index([tenantId, eventType, active])
   @@map("zapier_subscriptions")
+}
+
+// =========================================================================
+// Samsara-Tier Phase 1: AI Video Telematics & Coaching Sessions
+// =========================================================================
+
+model CoachingSession {
+  id                   String    @id @default(cuid())
+  tenantId             String
+  driverId             String
+  videoEventId         String?
+  managerNotes         String
+  status               String    @default("PENDING")
+  driverAcknowledgedAt DateTime? @db.Timestamptz(6)
+  disputeNote          String?
+  improvementScore     Float?
+  createdAt            DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt            DateTime  @updatedAt @db.Timestamptz(6)
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  driver     Driver      @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  videoEvent VideoEvent? @relation(fields: [videoEventId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, status])
+  @@map("coaching_sessions")
+}
+
+model VideoStorage {
+  id            String   @id @default(cuid())
+  tenantId      String
+  path          String
+  sizeBytes     Int      @default(0)
+  retentionDays Int      @default(90)
+  uploadedAt    DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, uploadedAt(sort: Desc)])
+  @@map("video_storages")
+}
+
+// =========================================================================
+// Samsara-Tier Phase 3: Work Orders & Purchase Orders
+// =========================================================================
+
+model WorkOrder {
+  id               String    @id @default(cuid())
+  tenantId         String
+  code             String
+  vehicleId        String
+  technicianId     String?
+  title            String
+  description      String?
+  priority         String    @default("MEDIUM")
+  status           String    @default("OPEN")
+  scheduledAt      DateTime? @db.Timestamptz(6)
+  startedAt        DateTime? @db.Timestamptz(6)
+  completedAt      DateTime? @db.Timestamptz(6)
+  laborHours       Float     @default(0)
+  laborRate        Float     @default(115)
+  totalCost        Float     @default(0)
+  approvalRequired Boolean   @default(false)
+  approvedBy       String?
+  approvedAt       DateTime? @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(6)
+
+  tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle    Vehicle         @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  technician Technician?     @relation(fields: [technicianId], references: [id], onDelete: SetNull)
+  parts      WorkOrderPart[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status, priority])
+  @@map("work_orders")
+}
+
+model WorkOrderPart {
+  id          String @id @default(cuid())
+  workOrderId String
+  partId      String
+  quantity    Int    @default(1)
+  unitCost    Float  @default(0)
+  totalCost   Float  @default(0)
+
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  part      Part      @relation(fields: [partId], references: [id], onDelete: Restrict)
+
+  @@index([workOrderId])
+  @@map("work_order_parts")
+}
+
+model PurchaseOrder {
+  id         String    @id @default(cuid())
+  tenantId   String
+  code       String
+  supplierId String
+  partsJson  Json
+  totalCost  Float     @default(0)
+  status     String    @default("DRAFT")
+  orderedAt  DateTime? @db.Timestamptz(6)
+  receivedAt DateTime? @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt  DateTime  @updatedAt @db.Timestamptz(6)
+
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  supplier Vendor @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status])
+  @@map("purchase_orders")
+}
+
+// =========================================================================
+// Samsara-Tier Phase 4: Fuel Card Mapping
+// =========================================================================
+
+model FuelCardMapping {
+  id                 String   @id @default(cuid())
+  tenantId           String
+  provider           String
+  cardNumber         String
+  vehicleId          String?
+  registrationNumber String
+  active             Boolean  @default(true)
+  createdAt          DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, cardNumber])
+  @@map("fuel_card_mappings")
+}
+
+// =========================================================================
+// Samsara-Tier Phase 5: Driver Coaching Programs & Workflows
+// =========================================================================
+
+model CoachingProgram {
+  id           String   @id @default(cuid())
+  tenantId     String
+  name         String
+  description  String
+  triggersJson Json
+  durationDays Int      @default(14)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant      Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  assignments CoachingAssignment[]
+
+  @@index([tenantId, active])
+  @@map("coaching_programs")
+}
+
+model CoachingAssignment {
+  id              String    @id @default(cuid())
+  tenantId        String
+  driverId        String
+  programId       String
+  videoEventId    String?
+  assignedBy      String?
+  assignedAt      DateTime  @default(now()) @db.Timestamptz(6)
+  dueDate         DateTime  @db.Timestamptz(6)
+  status          String    @default("ASSIGNED")
+  driverNotes     String?
+  managerFeedback String?
+  createdAt       DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(6)
+
+  tenant     Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  driver     Driver             @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  program    CoachingProgram    @relation(fields: [programId], references: [id], onDelete: Cascade)
+  videoEvent VideoEvent?        @relation(fields: [videoEventId], references: [id], onDelete: SetNull)
+  feedbacks  CoachingFeedback[]
+
+  @@index([tenantId, status, dueDate])
+  @@map("coaching_assignments")
+}
+
+model CoachingFeedback {
+  id           String   @id @default(cuid())
+  assignmentId String
+  type         String   @default("CONSTRUCTIVE")
+  message      String
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+
+  assignment CoachingAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+
+  @@index([assignmentId])
+  @@map("coaching_feedbacks")
+}
+
+// =========================================================================
+// Samsara-Tier Phase 6: Equipment / Asset Tracking & BLE Beacons
+// =========================================================================
+
+model Asset {
+  id                  String    @id @default(cuid())
+  tenantId            String
+  name                String
+  type                String    @default("TRAILER")
+  serialNumber        String
+  bleBeaconId         String?
+  gpsDeviceId         String?
+  status              String    @default("AVAILABLE")
+  lastLocation        String?
+  lastLatitude        Float?
+  lastLongitude       Float?
+  lastSeenAt          DateTime? @db.Timestamptz(6)
+  assignedToVehicleId String?
+  createdAt           DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(6)
+
+  tenant            Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  assignedToVehicle Vehicle?        @relation(fields: [assignedToVehicleId], references: [id], onDelete: SetNull)
+  movements         AssetMovement[]
+  beacons           BLEBeacon[]
+  gateEvents        GateEvent[]
+  yardMoves         YardMove[]
+
+  @@unique([tenantId, serialNumber])
+  @@index([tenantId, type, status])
+  @@map("assets")
+}
+
+model AssetMovement {
+  id           String   @id @default(cuid())
+  assetId      String
+  fromLocation String
+  toLocation   String
+  movedAt      DateTime @default(now()) @db.Timestamptz(6)
+  movedBy      String?
+
+  asset Asset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@index([assetId, movedAt(sort: Desc)])
+  @@map("asset_movements")
+}
+
+model BLEBeacon {
+  id           String    @id @default(cuid())
+  tenantId     String
+  assetId      String?
+  uuid         String
+  major        Int       @default(1)
+  minor        Int       @default(1)
+  batteryLevel Int       @default(95)
+  lastSeenAt   DateTime? @db.Timestamptz(6)
+  rssi         Int       @default(-65)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  asset  Asset? @relation(fields: [assetId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, uuid])
+  @@map("ble_beacons")
+}
+
+// =========================================================================
+// Samsara-Tier Phase 7: Carbon / ESG Reporting
+// =========================================================================
+
+model EmissionRecord {
+  id                String   @id @default(cuid())
+  tenantId          String
+  vehicleId         String?
+  date              DateTime @db.Timestamptz(6)
+  co2Kg             Float
+  scope             String   @default("SCOPE_1")
+  source            String   @default("FUEL")
+  calculationMethod String   @default("FUEL_BASED")
+  createdAt         DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, date(sort: Desc)])
+  @@map("emission_records")
+}
+
+model SustainabilityReport {
+  id              String   @id @default(cuid())
+  tenantId        String
+  periodStart     DateTime @db.Timestamptz(6)
+  periodEnd       DateTime @db.Timestamptz(6)
+  totalCo2Kg      Float
+  co2PerKm        Float
+  co2PerVehicle   Float
+  reductionTarget Float    @default(10)
+  actualReduction Float    @default(0)
+  status          String   @default("DRAFT")
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, periodStart(sort: Desc)])
+  @@map("sustainability_reports")
+}
+
+// =========================================================================
+// Samsara-Tier Phase 9: US FMCSA ELD & IFTA Compliance
+// =========================================================================
+
+model ELDRecord {
+  id            String    @id @default(cuid())
+  tenantId      String
+  driverId      String
+  vehicleId     String?
+  date          DateTime  @db.Timestamptz(6)
+  dutyStatus    String    @default("OFF_DUTY")
+  startAt       DateTime  @db.Timestamptz(6)
+  endAt         DateTime? @db.Timestamptz(6)
+  odometerStart Float?
+  odometerEnd   Float?
+  locationStart String?
+  locationEnd   String?
+  editReason    String?
+  editedBy      String?
+  editedAt      DateTime? @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @db.Timestamptz(6)
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  driver  Driver   @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, driverId, date(sort: Desc)])
+  @@map("eld_records")
+}
+
+model IFTARecord {
+  id           String   @id @default(cuid())
+  tenantId     String
+  vehicleId    String?
+  quarter      String
+  jurisdiction String
+  distanceKm   Float
+  fuelLiters   Float
+  fuelType     String   @default("DIESEL")
+  taxRate      Float
+  taxAmount    Float
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, quarter, jurisdiction])
+  @@map("ifta_records")
+}
+
+model HOSViolation {
+  id         String    @id @default(cuid())
+  tenantId   String
+  driverId   String
+  type       String
+  occurredAt DateTime  @db.Timestamptz(6)
+  resolvedAt DateTime? @db.Timestamptz(6)
+  resolution String?
+  createdAt  DateTime  @default(now()) @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, driverId, occurredAt(sort: Desc)])
+  @@map("hos_violations")
+}
+
+// =========================================================================
+// Samsara-Tier Phase 10: Site Visibility & Yard Management
+// =========================================================================
+
+model Yard {
+  id               String   @id @default(cuid())
+  tenantId         String
+  name             String
+  address          String
+  geofenceId       String?
+  capacity         Int      @default(25)
+  currentOccupancy Int      @default(0)
+  createdAt        DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant     Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  spots      ParkingSpot[]
+  gateEvents GateEvent[]
+
+  @@index([tenantId])
+  @@map("yards")
+}
+
+model ParkingSpot {
+  id                String    @id @default(cuid())
+  yardId            String
+  name              String
+  type              String    @default("TRUCK")
+  occupied          Boolean   @default(false)
+  occupiedByAssetId String?
+  occupiedSince     DateTime? @db.Timestamptz(6)
+  chargingStatus    String?
+  etaFullMin        Int?
+
+  yard Yard @relation(fields: [yardId], references: [id], onDelete: Cascade)
+
+  @@index([yardId, type, occupied])
+  @@map("parking_spots")
+}
+
+model GateEvent {
+  id         String   @id @default(cuid())
+  yardId     String
+  assetId    String?
+  vehicleId  String?
+  driverId   String?
+  type       String   @default("ENTRY")
+  timestamp  DateTime @default(now()) @db.Timestamptz(6)
+  gateNumber String   @default("Gate 1")
+  photoUrl   String?
+
+  yard    Yard     @relation(fields: [yardId], references: [id], onDelete: Cascade)
+  asset   Asset?   @relation(fields: [assetId], references: [id], onDelete: SetNull)
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  driver  Driver?  @relation(fields: [driverId], references: [id], onDelete: SetNull)
+
+  @@index([yardId, timestamp(sort: Desc)])
+  @@map("gate_events")
+}
+
+model YardMove {
+  id         String   @id @default(cuid())
+  tenantId   String
+  assetId    String
+  fromSpotId String
+  toSpotId   String
+  movedAt    DateTime @default(now()) @db.Timestamptz(6)
+  movedBy    String?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  asset  Asset  @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, movedAt(sort: Desc)])
+  @@map("yard_moves")
 }
