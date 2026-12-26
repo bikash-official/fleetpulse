@@ -12,6 +12,7 @@ import { DriversV2Module } from './drivers/drivers-v2.module.js';
 import { EldModule } from './eld/eld.module.js';
 import { EsgModule } from './esg/esg.module.js';
 import { FuelCardsModule } from './fuel-cards/fuel-cards.module.js';
+import { GatewayModule } from './gateway/gateway.module.js';
 import { IntegrationsModule } from './integrations/integrations.module.js';
 import { OperationsModule } from './operations/operations.module.js';
 import { PredictiveMaintenanceModule } from './predictive-maintenance/predictive-maintenance.module.js';
@@ -125,6 +126,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     PredictiveMaintenanceModule,
     EldModule,
     YardManagementModule,
+    GatewayModule,
   ],
   controllers: [AppController],
   providers: [

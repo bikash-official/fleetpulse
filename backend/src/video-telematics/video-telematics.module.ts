@@ -18,6 +18,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Response } from 'express';
+import { getJwtSecret } from '../auth/jwt-auth.middleware.js';
 import { CurrentUser, TenantId, type AuthenticatedUser } from '../common/tenant.decorator.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
@@ -213,7 +214,7 @@ export class VideoTelematicsController {
     const event = await this.prisma.videoEvent.findFirst({ where: { id, tenantId } });
     if (!event) throw new NotFoundException('Video event not found.');
     const expires = Math.floor(Date.now() / 1000) + 900;
-    const secret = process.env.JWT_SECRET ?? 'dev-signing-key';
+    const secret = getJwtSecret();
     const sig = createHmac('sha256', secret).update(`${event.id}:${expires}`).digest('hex').slice(0, 24);
     const streamUrl = event.videoUrl ?? 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
     return { eventId: event.id, signedUrl: `${streamUrl}${streamUrl.includes('?') ? '&' : '?'}exp=${expires}&sig=${sig}`, expiresAt: new Date(expires * 1000).toISOString() };

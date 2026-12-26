@@ -95,6 +95,7 @@ export const NAVIGATION_MODULES: NavModule[] = [
       { label: "Installations Kanban", href: "/installations", icon: Wrench, description: "Field installer workflow & sign-off" },
       { label: "SIM & Carriers", href: "/sim", icon: Activity, description: "Consent gates & approx locate" },
       { label: "Device Health", href: "/device-health", icon: Cpu, description: "Online, offline & faulty trackers" },
+      { label: "GPS Gateway", href: "/gateway", icon: Terminal, description: "TCP/HTTP ingestion, CRC & status" },
       { label: "Shipments & ePOD", href: "/shipments", icon: FileCheck2, description: "Deliveries & customer portal" },
     ],
   },
