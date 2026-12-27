@@ -7,8 +7,10 @@ import {
   classifyVehicleCategory,
   createMarkerImageData,
   maskImei,
+  normalizeCourse,
   resolveHeading,
 } from "@/lib/map-markers";
+import type { PlaybackOverlayState } from "@/components/TrackingPlaybackBar";
 
 const SYDNEY_CENTER: [number, number] = [151.2093, -33.8688];
 
@@ -118,8 +120,21 @@ function buildPopupElement(vehicle: TrackingVehicle): HTMLDivElement {
 
   const imei = document.createElement("div");
   imei.className = "font-mono text-[10px] text-slate-500";
-  imei.textContent = `IMEI ${maskImei(vehicle.imei)}${vehicle.isImmobilized ? " · IMMOBILIZED" : ""}`;
+  const ts = vehicle.lastPositionAt ? new Date(vehicle.lastPositionAt).getTime() : NaN;
+  const freshness =
+    vehicle.status === "NO_DATA" || Number.isNaN(ts)
+      ? "NO GPS"
+      : Date.now() - ts > 15 * 60_000
+        ? "STALE / LAST KNOWN"
+        : "LIVE";
+  imei.textContent = `IMEI ${maskImei(vehicle.imei)} · ${freshness}${vehicle.isImmobilized ? " · IMMOBILIZED" : ""}`;
   body.appendChild(imei);
+  if (vehicle.assignedDriverName) {
+    const drv = document.createElement("div");
+    drv.className = "text-[10px] text-slate-600";
+    drv.textContent = `Driver: ${vehicle.assignedDriverName}`;
+    body.appendChild(drv);
+  }
   root.appendChild(body);
   return root;
 }
@@ -133,6 +148,7 @@ function buildSelectedMarkerElement(vehicle: TrackingVehicle): HTMLDivElement {
     vehicle.lastPositionAt,
   );
   const el = document.createElement("div");
+  el.setAttribute("role", "img");
   el.setAttribute("aria-label", `Selected vehicle ${vehicle.registrationNumber}`);
   el.style.width = "30px";
   el.style.height = "30px";
@@ -209,6 +225,9 @@ interface LiveMapProps {
   showGeofences?: boolean;
   mapLayer?: LiveMapLayer;
   selectedVehicleId: string | null;
+  checkedIds?: Set<string>;
+  tripRoute?: Array<[number, number]>;
+  playbackOverlay?: PlaybackOverlayState | null;
   isDrawerOpen?: boolean;
   onSelectVehicle: (vehicleId: string) => void;
   fitTrigger: number;
@@ -220,6 +239,9 @@ export function LiveMap({
   showGeofences = false,
   mapLayer = "voyager",
   selectedVehicleId,
+  checkedIds,
+  tripRoute = [],
+  playbackOverlay = null,
   isDrawerOpen = false,
   onSelectVehicle,
   fitTrigger,
@@ -228,6 +250,8 @@ export function LiveMap({
   const mapRef = useRef<maplibregl.Map | null>(null);
   const hoverPopupRef = useRef<maplibregl.Popup | null>(null);
   const selectedMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const playbackCursorRef = useRef<maplibregl.Marker | null>(null);
+  const playbackStaticRef = useRef<maplibregl.Marker[]>([]);
   const lastFlownIdRef = useRef<string | null>(null);
   const readyRef = useRef(false);
   const vehiclesRef = useRef<TrackingVehicle[]>(vehicles);
@@ -330,6 +354,31 @@ export function LiveMap({
           source: "geofences",
           layout: { visibility: showFences ? "visible" : "none" },
           paint: { "line-color": ["get", "color"], "line-width": 2 },
+        });
+      }
+
+      if (!map.getSource("multi-selected")) {
+        map.addSource("multi-selected", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+        map.addLayer({
+          id: "multi-selected-ring",
+          type: "circle",
+          source: "multi-selected",
+          paint: {
+            "circle-radius": 13,
+            "circle-color": "rgba(14, 165, 233, 0.14)",
+            "circle-stroke-width": 2.5,
+            "circle-stroke-color": "#0EA5E9",
+          },
+        });
+      }
+
+      if (!map.getSource("trip-route")) {
+        map.addSource("trip-route", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+        map.addLayer({
+          id: "trip-route-line",
+          type: "line",
+          source: "trip-route",
+          paint: { "line-color": "#1D4ED8", "line-width": 4, "line-opacity": 0.85 },
         });
       }
 
@@ -463,12 +512,23 @@ export function LiveMap({
     });
     mapRef.current = map;
 
+    const resizeObs =
+      typeof ResizeObserver !== "undefined" && containerRef.current
+        ? new ResizeObserver(() => map.resize())
+        : null;
+    if (resizeObs && containerRef.current) resizeObs.observe(containerRef.current);
+
     return () => {
+      resizeObs?.disconnect();
       readyRef.current = false;
       hoverPopupRef.current?.remove();
       hoverPopupRef.current = null;
       selectedMarkerRef.current?.remove();
       selectedMarkerRef.current = null;
+      playbackStaticRef.current.forEach((m) => m.remove());
+      playbackStaticRef.current = [];
+      playbackCursorRef.current?.remove();
+      playbackCursorRef.current = null;
       map.remove();
       mapRef.current = null;
     };
@@ -504,6 +564,148 @@ export function LiveMap({
       map.setLayoutProperty("geofences-line", "visibility", showGeofences ? "visible" : "none");
     }
   }, [geofences, showGeofences]);
+
+  // Highlight checked multi-selected vehicles with cyan rings
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    const src = map.getSource("multi-selected") as maplibregl.GeoJSONSource | undefined;
+    if (!src) return;
+    const feats: GeoJSON.Feature[] =
+      checkedIds && checkedIds.size > 0
+        ? vehicles
+            .filter((v) => checkedIds.has(v.id) && Number.isFinite(v.latitude) && Number.isFinite(v.longitude))
+            .map((v) => ({
+              type: "Feature",
+              properties: { id: v.id },
+              geometry: { type: "Point", coordinates: [v.longitude, v.latitude] },
+            }))
+        : [];
+    src.setData({ type: "FeatureCollection", features: feats });
+  }, [checkedIds, vehicles]);
+
+  // Draw selected trip route or active historical playback segments
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    const src = map.getSource("trip-route") as maplibregl.GeoJSONSource | undefined;
+    if (!src) return;
+    const feats: GeoJSON.Feature[] = [];
+    if (playbackOverlay?.active && playbackOverlay.showRoute) {
+      for (const seg of playbackOverlay.segments) {
+        if (seg.length >= 2) {
+          feats.push({
+            type: "Feature",
+            properties: {},
+            geometry: { type: "LineString", coordinates: seg },
+          });
+        }
+      }
+    } else if (tripRoute.length >= 2) {
+      feats.push({
+        type: "Feature",
+        properties: {},
+        geometry: { type: "LineString", coordinates: tripRoute },
+      });
+    }
+    src.setData({ type: "FeatureCollection", features: feats });
+    if (feats.length > 0 && playbackOverlay?.active) {
+      const bounds = new maplibregl.LngLatBounds();
+      for (const seg of playbackOverlay.segments) {
+        for (const pt of seg) bounds.extend(pt);
+      }
+      if (!bounds.isEmpty()) {
+        map.fitBounds(bounds, { padding: { top: 70, bottom: 130, left: 48, right: 48 }, maxZoom: 14, duration: 500 });
+      }
+    }
+  }, [playbackOverlay?.active, playbackOverlay?.showRoute, playbackOverlay?.segments, tripRoute]);
+
+  // Draw playback static markers (start, end, stops, idles, violations)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    playbackStaticRef.current.forEach((m) => m.remove());
+    playbackStaticRef.current = [];
+    if (!playbackOverlay?.active) return;
+
+    const addDot = (lon: number, lat: number, bg: string, size: number, title: string) => {
+      const el = document.createElement("div");
+      el.title = title;
+      el.style.width = `${size}px`;
+      el.style.height = `${size}px`;
+      el.style.borderRadius = "9999px";
+      el.style.backgroundColor = bg;
+      el.style.border = "2px solid #FFFFFF";
+      el.style.boxShadow = "0 1px 4px rgba(0,0,0,0.35)";
+      playbackStaticRef.current.push(new maplibregl.Marker({ element: el }).setLngLat([lon, lat]).addTo(map));
+    };
+
+    if (playbackOverlay.startPoint) addDot(playbackOverlay.startPoint.lon, playbackOverlay.startPoint.lat, "#22c55e", 14, "Trip Start");
+    if (playbackOverlay.endPoint) addDot(playbackOverlay.endPoint.lon, playbackOverlay.endPoint.lat, "#0B1E3B", 14, "Trip End");
+    if (playbackOverlay.showStops) {
+      for (const s of playbackOverlay.stops) addDot(s.lon, s.lat, "#ef4444", 10, `Stop ${s.durationMin}m`);
+    }
+    if (playbackOverlay.showIdles) {
+      for (const i of playbackOverlay.idles) addDot(i.lon, i.lat, "#f59e0b", 10, `Idle ${i.durationMin}m`);
+    }
+    if (playbackOverlay.showViolations) {
+      for (const v of playbackOverlay.violations) addDot(v.lon, v.lat, "#b91c1c", 11, `Overspeed ${v.speedKmh} km/h`);
+    }
+  }, [playbackOverlay?.active, playbackOverlay?.startPoint, playbackOverlay?.endPoint, playbackOverlay?.stops, playbackOverlay?.idles, playbackOverlay?.violations, playbackOverlay?.showStops, playbackOverlay?.showIdles, playbackOverlay?.showViolations]);
+
+  // Moving historical playback cursor marker synchronized with bottom bar
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const pt = playbackOverlay?.active ? playbackOverlay.currentPoint : null;
+    if (!pt) {
+      playbackCursorRef.current?.remove();
+      playbackCursorRef.current = null;
+      return;
+    }
+    const course = normalizeCourse(pt.course);
+    const el = document.createElement("div");
+    el.style.width = "28px";
+    el.style.height = "28px";
+    el.style.display = "flex";
+    el.style.alignItems = "center";
+    el.style.justifyContent = "center";
+    el.style.borderRadius = "9999px";
+    el.style.backgroundColor = "#FFFFFF";
+    el.style.border = "2.5px solid #0B1E3B";
+    el.style.boxShadow = "0 0 0 6px rgba(14,165,233,0.35)";
+
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "16");
+    svg.setAttribute("height", "16");
+    if (course !== null) {
+      svg.style.transform = `rotate(${course}deg)`;
+      const path = document.createElementNS(svgNS, "path");
+      path.setAttribute("d", "M12 2L20 20L12 16L4 20Z");
+      path.setAttribute("fill", "#0EA5E9");
+      path.setAttribute("stroke", "#0B1E3B");
+      path.setAttribute("stroke-width", "1.2");
+      path.setAttribute("stroke-linejoin", "round");
+      svg.appendChild(path);
+    } else {
+      const circle = document.createElementNS(svgNS, "circle");
+      circle.setAttribute("cx", "12");
+      circle.setAttribute("cy", "12");
+      circle.setAttribute("r", "6");
+      circle.setAttribute("fill", "#0EA5E9");
+      circle.setAttribute("stroke", "#0B1E3B");
+      circle.setAttribute("stroke-width", "1.2");
+      svg.appendChild(circle);
+    }
+    el.appendChild(svg);
+
+    playbackCursorRef.current?.remove();
+    playbackCursorRef.current = new maplibregl.Marker({ element: el })
+      .setLngLat([pt.lon, pt.lat])
+      .addTo(map);
+  }, [playbackOverlay?.active, playbackOverlay?.currentPoint]);
 
   // Update selected vehicle highlight marker without hijacking camera on every telemetry tick
   useEffect(() => {
@@ -587,7 +789,7 @@ export function LiveMap({
           </span>
         ))}
         <span className="hidden h-3.5 w-px bg-slate-200 sm:inline-block" />
-        <span className="hidden text-[10.5px] text-slate-500 sm:inline">Arrow = live heading · Ring = EV</span>
+        <span className="hidden text-[10.5px] text-slate-500 sm:inline">Arrow = live heading · Ring = EV · Cyan = selected</span>
       </div>
     </div>
   );
