@@ -9,7 +9,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 
 const FAQS = [
   { q: "How do I onboard a new Teltonika FMB920 tracker?", a: "Open Device Onboarding (/onboarding), select Teltonika FMB920, enter the 15-digit IMEI, bind your 1NCE/Telstra IoT SIM, download the QR Installation Card PDF, and schedule an installer on the Kanban board." },
-  { q: "Which TCP/UDP ports do hardware GPS devices use?", a: "Teltonika uses TCP 5027, Concox GT06/JM-LL01 uses TCP 5023, Queclink GV75 uses 5004, CalAmp LMU-3030 uses 5013, Ruptela uses 5046, and smartphone/HTTP location uses 5055." },
+  { q: "Which TCP/UDP ports do hardware GPS devices use?", a: "Teltonika uses TCP 5027, Concox/Jimi GT06/JM-LL01 uses TCP 5023, JT/T 808 uses TCP 5015, Queclink GL200/GV75 uses 5004, CalAmp LMU-3030 uses UDP 5082 (H02 uses 5013), Ruptela uses TCP 5046, and smartphone/HTTP location uses 5055." },
   { q: "How does Australian GST (10%) billing work?", a: "Every plan invoice (Starter A$49, Growth A$149, Business A$499, Enterprise A$1499) calculates 10% GST using tax code txcd_10103001 and provides downloadable PDF tax invoices from /invoices." },
   { q: "How do I enable Two-Factor Authentication (2FA)?", a: "Open Security & Privacy (/security), click Start 2FA Setup, scan the QR code with Google Authenticator or Authy, save your 8 backup codes, and verify the 6-digit code." },
   { q: "Why does Fuel Economy show N/A on some vehicles?", a: "Fuel economy (km/L, L/100km) is never fabricated. When a vehicle lacks odometer delta or trip distance records, FleetPulse displays N/A honestly." },

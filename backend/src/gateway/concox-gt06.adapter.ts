@@ -22,7 +22,8 @@ function buildGt06Ack(protocolNumber: number, serial: number): Buffer {
  * 0x12 / 0x22 GPS Location, and 0x13 Heartbeat status packets.
  */
 export class ConcoxGt06Adapter implements ProtocolAdapter {
-  readonly name = 'concox';
+  readonly name = 'gt06';
+  readonly aliases = ['concox'] as const;
   readonly transport = 'TCP' as const;
   readonly defaultPort = 5023;
   readonly supportedModels = ['GT06', 'JM-LL01', 'CRX1', 'JV200'] as const;
@@ -165,7 +166,7 @@ export class ConcoxGt06Adapter implements ProtocolAdapter {
       };
     }
 
-    return { packets: [], bytesConsumed: totalLen, error: `Unhandled Concox protocol 0x${protocolNumber.toString(16)}` };
+    return { packets: [], bytesConsumed: totalLen, error: `Unhandled GT06 protocol 0x${protocolNumber.toString(16)}` };
   }
 }
 

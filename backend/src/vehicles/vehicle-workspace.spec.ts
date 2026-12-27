@@ -13,8 +13,19 @@ describe('Vehicle Workspace Backend Suite', () => {
     expect(tel.displayUrl).toContain(': 5027 (TCP)');
 
     const cnx = svc.computeEndpoint('concox');
+    expect(cnx.protocol).toBe('gt06');
     expect(cnx.tcpPort).toBe(5023);
     expect(cnx.nativeDevPort).toBe(6023);
+
+    const que = svc.computeEndpoint('queclink');
+    expect(que.protocol).toBe('gl200');
+    expect(que.tcpPort).toBe(5004);
+
+    const cal = svc.computeEndpoint('calamp');
+    expect(cal.protocol).toBe('calamp');
+    expect(cal.udpPort).toBe(5082);
+    expect(cal.transport).toBe('UDP');
+    expect(cal.displayUrl).toContain('(UDP)');
 
     const custom = svc.computeEndpoint('teltonika', 6099);
     expect(custom.tcpPort).toBe(6099);

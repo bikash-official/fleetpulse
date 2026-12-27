@@ -59,3 +59,28 @@ Extended on branch `feat/enterprise-operations-and-backoffice` (**0 new migratio
 | `CUSTOMER_SIMPLE` mode collapse | **`WORKING`** | Sidebar collapses to `5` items AND right rail collapses to exact `5` widgets (`Summary`, `Location`, `Alerts`, `Fuel`, `Today Activity`) |
 | Playwright E2E, responsiveness & `axe-core` | **`WORKING`** | `16/16` checks passed, `0` `pageErrors`, `0` `consoleErrors`, `0` `httpErrors`, `0` overflow (`1440`/`768`/`390`), `0` `axe-core` `wcag2a`/`wcag2aa` violations, `0` 3rd-party brands |
 | Physical GPS hardware / AU cellular / external SMS OTP | **`UNVERIFIED / MOCKED`** | `EXTERNAL_SMS_REQUIRED` in production; no live device/SIM tested |
+
+---
+
+## Multi-Device Integration GO/NO-GO (Phase 5 — 2026-12-27)
+
+Added on branch `feat/enterprise-operations-and-backoffice` (additive migration `20270102_protocol_registry`, zero `DROP` statements, `15/15` migrations applied, `957` benchmark exact `144/22/611/173/7`):
+
+| Layer | Capability | Status | Evidence / Notes |
+|---|---|---|---|
+| **Database** | Protocol Registry schema (`ProtocolFamily`, `IngestionEndpoint`, extended `GpsDeviceModel`) | **`GO`** | `15` migrations, `15` families, `26` endpoints, `14` honest models (0 fabricated 311 rows); idempotent double-seed passed |
+| **Database** | Exact `957` benchmark (`144/22/611/173/7`) | **`GO`** | Verified live via `GET /api/tracking/status-bar` (`81.19%`, `22` immob, `4` faulty, `176` alerts, `9/9/9`) |
+| **Bridge** | Traccar `6.18.1` H2 persistent volume + `protocols.enable` (`5027`/`5023` excluded) | **`GO`** | `POST /api/session` `200`, `GET /api/devices` `200`, `GET /api/telemetry/health` `CONNECTED` (`newServer: false`); 13 TCP6 + 7 UDP6 verified |
+| **Ingestion** | P0 `PositionPollerService` routed through `GatewayService.persistNormalizedPacket()` | **`GO`** | `source: 'TRACCAR_BRIDGE'`, atomic `telemetry_outbox.dedupeKey` (`deviceId:ts:lat:lon`), `P2002` safe, ESM circular-metadata TDZ fixed |
+| **Protocols** | Native `teltonika` (`6027`), `gt06` (`6023`), `jt808` (`6015`), `osmand` (`3011`) | **`GO`** *(software)* | All 3 TCP listeners verified `listening: true`; `jt808.spec.ts` `7/7` incl. TCP loopback |
+| **Ports** | CalAmp `5082` (UDP-only) vs H02 `5013` (TCP+UDP), `gt06`/`gl200` canonical names | **`GO`** | Verified vs `traccar.org` & live `/proc/net/{tcp6,udp6}`; `concox`/`queclink`/`huabao` aliases resolve `200` |
+| **APIs & UI** | `/api/protocols`, `/api/device-models`, `/pair-device`, `/device-compatibility`, NL01/NL02 PDF & SVG | **`GO`** | Live smoke `200`, NL01 `18`-row / NL02 `12`-row distinct wiring SVGs, Playwright E2E `100%`, `axe-core` `0` violations on both pages |
+| **Security** | `gitleaks` scan (`origin/main..HEAD` + source dirs) | **`GO`** *(1 pre-existing doc FP)* | `0` leaks in `backend/src`, `backend/prisma`, `deploy`, `frontend/app`, `frontend/components`, and `16` commits; pre-existing placeholder at `docs/developer-portal.md:29` (`fp_live_...`) |
+| **Security** | Local Traccar admin password strength | **`NO-GO (prod)`** | Weak local dev default in `backend/.env` — rotate before any non-local exposure |
+| **Hardware** | Naturelink `NL01`/`NL02` physical & protocol confirmation | **`NO-GO (field)`** | `UNVERIFIED_ON_BENCH` + `PENDING_PROTOCOL_CONFIRMATION`; JT/T 808 assumed pending official PDF / raw hex capture |
+| **Hardware** | Physical bench test (`FTM927-Q5AB0`, `FMC130-ME3/MCIB0`, `JM-LL01`, `NL01`/`NL02`) & AU Band 28 / RCM / IPv6 SS | **`NO-GO (field)`** | Zero physical hardware tests fabricated |
+| **Production** | Production `traccar.xml` (`jt808` exclusion decision + PostgreSQL + Secrets Manager) | **`PENDING`** | Dev keeps Traccar `5015` & native `6015` separate until physical JT808 bench verification |
+
+### Multi-Device Verdict
+- **Software / Pre-Pilot Platform Readiness:** **`GO`**
+- **Commercial Field Rollout / Naturelink Deployment:** **`NO-GO`** (blocked pending weak dev credential rotation, official Naturelink Protocol PDF / hex capture, physical bench tests, and AU cellular/RCM confirmation).

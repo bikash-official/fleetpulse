@@ -1,21 +1,58 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import useSWR from "swr";
-import { Check, Copy, Radio, Wifi } from "lucide-react";
+import { AlertTriangle, Check, Copy, Radio, Wifi } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+
+interface ProtocolEndpoint {
+  id: string;
+  environment: "PROD" | "DEV";
+  host: string;
+  port: number;
+  transport: "TCP" | "UDP" | "HTTP" | "HTTPS";
+}
+
+interface ProtocolFamilyDto {
+  id: string;
+  code: string;
+  displayName: string;
+  aliases: string[];
+  engine: "NATIVE" | "TRACCAR_BRIDGE" | "PENDING";
+  defaultTransport: "TCP" | "UDP" | "HTTP" | "HTTPS";
+  defaultPort: number;
+  status: string;
+  endpoints: ProtocolEndpoint[];
+}
+
+interface DeviceModelDto {
+  id: string;
+  brand: string;
+  model: string;
+  protocol: string;
+  defaultPort: number;
+  auBand28: boolean;
+  lifecycleStatus: string;
+  verificationNote: string | null;
+}
 
 interface PairResult {
   deviceId: string;
   imeiMasked: string;
   vehicleId: string;
   registrationNumber: string;
-  serverAddress: { host: string; tcpPort: number; displayUrl: string; protocol: string };
+  serverAddress: { host: string; tcpPort: number; transport?: string; displayUrl: string; protocol: string };
   qrDataUrl: string;
   message: string;
+}
+
+async function fetchJson<T>(path: string): Promise<T> {
+  const r = await fetch(`${API_BASE_URL}${path}`, { headers: getAuthHeaders(), cache: "no-store" });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json() as Promise<T>;
 }
 
 export default function PairDevicePage() {
@@ -23,7 +60,7 @@ export default function PairDevicePage() {
   const [imei, setImei] = useState("");
   const [protocol, setProtocol] = useState("teltonika");
   const [port, setPort] = useState(5027);
-  const [model, setModel] = useState("FMC130-ME3");
+  const [model, setModel] = useState("FMC130");
   const [simIccid, setSimIccid] = useState("");
   const [vehicleId, setVehicleId] = useState("");
   const [result, setResult] = useState<PairResult | null>(null);
@@ -32,6 +69,8 @@ export default function PairDevicePage() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const { data: protocols = [] } = useSWR<ProtocolFamilyDto[]>("/api/protocols", fetchJson);
+  const { data: deviceModels = [] } = useSWR<DeviceModelDto[]>("/api/device-models", fetchJson);
   const { data: grid } = useSWR<{ rows: Array<{ id: string; PlateNumber: string; VehicleName: string }> }>(
     "/api/vehicles/grid?size=100",
     async (p: string) => {
@@ -40,6 +79,46 @@ export default function PairDevicePage() {
     },
   );
 
+  const selectedFamily = useMemo(
+    () => protocols.find((pf) => pf.code === protocol) ?? null,
+    [protocols, protocol],
+  );
+  const prodEndpoint = useMemo(
+    () =>
+      selectedFamily?.endpoints.find((e) => e.environment === "PROD" && e.transport === selectedFamily.defaultTransport) ??
+      selectedFamily?.endpoints.find((e) => e.environment === "PROD") ??
+      null,
+    [selectedFamily],
+  );
+  const devEndpoint = useMemo(
+    () => selectedFamily?.endpoints.find((e) => e.environment === "DEV") ?? null,
+    [selectedFamily],
+  );
+  const matchingModels = useMemo(
+    () => deviceModels.filter((m) => m.protocol === protocol),
+    [deviceModels, protocol],
+  );
+  const selectedModelMeta = useMemo(
+    () => matchingModels.find((m) => m.model.toLowerCase() === model.toLowerCase()) ?? null,
+    [matchingModels, model],
+  );
+
+  const nativeFamilies = useMemo(() => protocols.filter((p) => p.engine === "NATIVE"), [protocols]);
+  const bridgeFamilies = useMemo(() => protocols.filter((p) => p.engine !== "NATIVE"), [protocols]);
+
+  const handleProtocolChange = (nextCode: string) => {
+    setProtocol(nextCode);
+    const fam = protocols.find((pf) => pf.code === nextCode);
+    if (fam) {
+      const ep =
+        fam.endpoints.find((e) => e.environment === "PROD" && e.transport === fam.defaultTransport) ??
+        fam.endpoints.find((e) => e.environment === "PROD");
+      setPort(ep?.port ?? fam.defaultPort);
+    }
+    const firstModel = deviceModels.find((m) => m.protocol === nextCode);
+    if (firstModel) setModel(firstModel.model);
+  };
+
   // Live first-packet radar polling after pairing completes
   useEffect(() => {
     if (!result?.deviceId) return;
@@ -47,7 +126,7 @@ export default function PairDevicePage() {
       try {
         const headers = getAuthHeaders();
         headers.set("Content-Type", "application/json");
-        const r = await fetch(`${API_BASE_URL}/api/onboarding/verify`, {
+        const r = await fetch(`${API_BASE_URL}/api/onboarding/verify-device`, {
           method: "POST",
           headers,
           body: JSON.stringify({ deviceId: result.deviceId }),
@@ -87,7 +166,7 @@ export default function PairDevicePage() {
   };
 
   return (
-    <AppShell title="Pair GPS Device" subtitle="5-step atomic pairing wizard binding IMEI, protocol/port, SIM ICCID & vehicle">
+    <AppShell title="Pair GPS Device" subtitle="5-step atomic pairing wizard backed by the live FleetPulse Protocol Registry">
       <PageHeader breadcrumbs={[{ label: "Vehicles", href: "/vehicles" }, { label: "Pair Device" }]} title="Pair Device Wizard" />
 
       <div className="flex flex-wrap gap-2 text-xs">
@@ -97,7 +176,7 @@ export default function PairDevicePage() {
             type="button"
             disabled={idx + 1 > step && !result}
             onClick={() => idx + 1 <= step && setStep(idx + 1)}
-            className={`rounded-full px-3.5 py-1.5 font-semibold ${step === idx + 1 ? "bg-[#0B1E3B] text-white" : idx + 1 < step ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-400"}`}
+            className={`rounded-full px-3.5 py-1.5 font-semibold ${step === idx + 1 ? "bg-[#0B1E3B] text-white" : idx + 1 < step ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-500"}`}
           >
             {lbl}
           </button>
@@ -112,30 +191,78 @@ export default function PairDevicePage() {
             <label className="block font-bold">Scan or Enter 15-Digit IMEI <span className="text-red-600">*</span>
               <input value={imei} onChange={(e) => setImei(e.target.value.replace(/\D/g, "").slice(0, 15))} placeholder="352093080001234" className="mt-1.5 w-full rounded-lg border px-3 py-2.5 font-mono text-sm dark:border-[#1E3354] dark:bg-[#10213A]" />
             </label>
-            <p className="text-slate-500">Digits entered: {imei.length} / 15</p>
+            <p className="text-slate-600 dark:text-slate-300">Digits entered: {imei.length} / 15</p>
             <button type="button" disabled={imei.length !== 15} onClick={() => setStep(2)} className="rounded-lg bg-[#0B1E3B] px-5 py-2 font-semibold text-white disabled:opacity-40 cursor-pointer">Next →</button>
           </div>
         )}
 
         {step === 2 && (
           <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block font-bold">Protocol
-                <select value={protocol} onChange={(e) => { const p = e.target.value; setProtocol(p); setPort(p === "concox" ? 5023 : p === "osmand" ? 5055 : p === "queclink" ? 5004 : p === "ruptela" ? 5046 : 5027); }} className="mt-1 w-full rounded-lg border px-3 py-2 dark:border-[#1E3354] dark:bg-[#10213A]">
-                  <option value="teltonika">Teltonika Codec 8/8E (Native)</option>
-                  <option value="concox">Concox GT06 (Native)</option>
-                  <option value="osmand">HTTP Location Protocol</option>
-                  <option value="queclink">Queclink (Bridge)</option>
-                  <option value="ruptela">Ruptela (Bridge)</option>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="block font-bold">Protocol Family ({protocols.length || "loading"} live)
+                <select
+                  value={protocol}
+                  onChange={(e) => handleProtocolChange(e.target.value)}
+                  className="mt-1 w-full rounded-lg border px-3 py-2 dark:border-[#1E3354] dark:bg-[#10213A]"
+                >
+                  {nativeFamilies.length > 0 && (
+                    <optgroup label="Native Gateway">
+                      {nativeFamilies.map((pf) => (
+                        <option key={pf.code} value={pf.code}>
+                          {pf.displayName} ({pf.defaultTransport} :{pf.defaultPort})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {bridgeFamilies.length > 0 && (
+                    <optgroup label="Bridge Protocols">
+                      {bridgeFamilies.map((pf) => (
+                        <option key={pf.code} value={pf.code}>
+                          {pf.displayName} ({pf.defaultTransport} :{pf.defaultPort})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {protocols.length === 0 && (
+                    <option value="teltonika">Teltonika Codec 8 / 8E (TCP :5027)</option>
+                  )}
                 </select>
               </label>
-              <label className="block font-bold">TCP Port
+              <label className="block font-bold">{selectedFamily?.defaultTransport ?? "TCP"} Port
                 <input type="number" value={port} onChange={(e) => setPort(Number(e.target.value))} className="mt-1 w-full rounded-lg border px-3 py-2 font-mono dark:border-[#1E3354] dark:bg-[#10213A]" />
               </label>
             </div>
+
+            {prodEndpoint && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-[11px] text-slate-800 dark:border-[#1E3354] dark:bg-[#0A172B] dark:text-slate-200">
+                <div><strong>PROD Endpoint:</strong> {prodEndpoint.host}:{prodEndpoint.port} ({prodEndpoint.transport})</div>
+                {devEndpoint && (
+                  <div className="text-slate-600 dark:text-slate-400"><strong>DEV Listener:</strong> {devEndpoint.host}:{devEndpoint.port} ({devEndpoint.transport})</div>
+                )}
+              </div>
+            )}
+
             <label className="block font-bold">Hardware Model
-              <input value={model} onChange={(e) => setModel(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 dark:border-[#1E3354] dark:bg-[#10213A]" />
+              {matchingModels.length > 0 ? (
+                <select value={matchingModels.some((m) => m.model === model) ? model : "__custom__"} onChange={(e) => e.target.value !== "__custom__" && setModel(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 dark:border-[#1E3354] dark:bg-[#10213A]">
+                  {matchingModels.map((m) => (
+                    <option key={m.id} value={m.model}>
+                      {m.brand} {m.model} {m.auBand28 ? "· Band 28" : ""} ({m.lifecycleStatus})
+                    </option>
+                  ))}
+                  <option value="__custom__">Custom / Other Model...</option>
+                </select>
+              ) : null}
+              <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="Model code" className="mt-1.5 w-full rounded-lg border px-3 py-2 dark:border-[#1E3354] dark:bg-[#10213A]" />
             </label>
+
+            {selectedModelMeta && (selectedModelMeta.lifecycleStatus === "END_OF_LIFE" || selectedModelMeta.lifecycleStatus === "UNVERIFIED_ON_BENCH" || selectedModelMeta.lifecycleStatus === "SUPPLY_UNCONFIRMED") && (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-[11px] text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span><strong>{selectedModelMeta.lifecycleStatus}:</strong> {selectedModelMeta.verificationNote ?? "Verify cellular bands and firmware before commissioning."}</span>
+              </div>
+            )}
+
             <div className="flex gap-2">
               <button type="button" onClick={() => setStep(1)} className="rounded-lg border px-4 py-2 font-semibold cursor-pointer">← Back</button>
               <button type="button" onClick={() => setStep(3)} className="rounded-lg bg-[#0B1E3B] px-5 py-2 font-semibold text-white cursor-pointer">Next →</button>

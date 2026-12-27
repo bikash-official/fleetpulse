@@ -346,7 +346,7 @@ export class SettingsController {
       registrationNumber: string;
       name: string;
       imei: string;
-      protocol: 'teltonika' | 'concox' | 'queclink' | 'fp-http' | 'osmand';
+      protocol: 'teltonika' | 'gt06' | 'gl200' | 'jt808' | 'concox' | 'queclink' | 'fp-http' | 'osmand';
       companyName?: string;
       branchName?: string;
       make?: string;

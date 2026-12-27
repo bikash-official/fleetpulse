@@ -1,26 +1,33 @@
 # Supported GPS Devices — FleetPulse Compatibility Matrix
 
-> **Phase 8 Honesty Update:** Do NOT assume all `FMC130` SKUs support Band 28 — `FMC130-ME1` lacks Band 28. `FMB920` is 2G-only and unusable in Australia. See [AUSTRALIA_PRODUCTION_READINESS_2026.md](./AUSTRALIA_PRODUCTION_READINESS_2026.md) for exact modem variants (`FMC130-ME3`, `FMC130-MCIB0`), Telstra's July 2026 IPv6 Single-Stack mandate, and the 6-stage verification model.
+> **Phase 1 Protocol Registry Update (2026-12-27):** Protocol names follow canonical Traccar `6.18.1` identifiers (`gt06` instead of `concox`, `gl200` instead of `queclink`; legacy names remain accepted as aliases). **CalAmp LM Direct is verified UDP-only on port `5082`** (port `5013` is `h02`, NOT `calamp`).
+>
+> **Honesty Rule:** Do NOT fabricate 311 rows. FleetPulse seeds **15 canonical protocol families**, the **12 existing verified models**, and **2 Naturelink models (`UNVERIFIED_ON_BENCH`)**. Do NOT assume all `FMC130` SKUs support Band 28 (`FMC130-ME1` lacks Band 28). `FMB920` is 2G-only and unusable in Australia.
 
-| Manufacturer | Model / Variant | Protocol | Transport | Port | Cellular / Band 28 (AU Note) | Verification Stages |
+| Manufacturer | Model / Variant | Protocol (Alias) | Transport | Port | Cellular / Band 28 (AU Note) | Lifecycle Status |
 |---|---|---|---|---|---|---|
-| Teltonika | `FMC130-ME1` (SLM320-E1) | `teltonika` | TCP / UDP | `5027` | **NO Band 28** — NOT suitable for AU | `SPECIFICATION_VERIFIED`, `SERVER_PROTOCOL_VERIFIED` |
-| Teltonika | `FMC130-ME3` (SLM320-E2) | `teltonika` | TCP / UDP | `5027` | **4G Cat-1 Band 28 ✅** (no native 464XLAT) | `SPECIFICATION_VERIFIED`, `SERVER_PROTOCOL_VERIFIED` |
-| Teltonika | `FMC130-MCIB0` (SLM320-LA) | `teltonika` | TCP / UDP | `5027` | **4G Cat-1 Band 28 ✅** (no native 464XLAT) | `SPECIFICATION_VERIFIED`, `SERVER_PROTOCOL_VERIFIED` |
-| Teltonika | `FMB140` | `teltonika` | TCP / UDP | `5027` | Verify 4G Band 28 SKU | `SPECIFICATION_VERIFIED` |
-| Teltonika | `FMB920` | `teltonika` | TCP / UDP | `5027` | **2G ONLY — NOT usable in AU** (use `FMC920`/`FMM920`) | `SPECIFICATION_VERIFIED` |
-| Jimi IoT / Concox | `JM-LL01` (Global) | `concox` | TCP | `5023` | **Cat-M1 / NB2 Band 28 ✅** (sleeping asset; verify SKU/FW) | `SPECIFICATION_VERIFIED` |
-| Concox | `GT06` | `concox` | TCP | `5023` | Verify Band 28 + protocol docs (many 2G clones) | `SPECIFICATION_VERIFIED` |
-| Queclink | `GV75` | `queclink` | TCP / UDP | `5004` | 4G Cat-1 (via Traccar 6.18.1 bridge) | `SPECIFICATION_VERIFIED` |
-| CalAmp | `LMU-3030` | `calamp` | UDP / TCP | `5013` | 4G Cat-M1 OBD-II (via Traccar bridge) | `SPECIFICATION_VERIFIED` |
-| Ruptela | `FM-Eco4` | `ruptela` | TCP / UDP | `5046` | 4G Cat-1 (via Traccar bridge) | `SPECIFICATION_VERIFIED` |
+| Teltonika | `FTM927-Q5AB0` | `teltonika` | TCP / UDP | `5027` | **Cat-M1 / NB2 Band 28** (RCM; confirm stock) | `SUPPLY_UNCONFIRMED` |
+| Teltonika | `FMC130-ME3` / `MCIB0` | `teltonika` | TCP / UDP | `5027` | **4G Cat-1 Band 28** (no native 464XLAT; **ME1 lacks B28**) | `SERVER_PROTOCOL_VERIFIED` |
+| Teltonika | `FMM920` (BG95-M3) | `teltonika` | TCP / UDP | `5027` | **Cat-M1 / NB-IoT Band 28** | `UNVERIFIED_ON_BENCH` |
+| Teltonika | `FMC920` | `teltonika` | TCP / UDP | `5027` | 4G Cat-1 (SKU-dependent Band 28) | `SPECIFICATION_ONLY` |
+| Teltonika | `FTC961` | `teltonika` | TCP / UDP | `5027` | **4G Cat-1 10–90V IP69K Band 28** | `SUPPLY_UNCONFIRMED` |
+| Teltonika | `FMB140` | `teltonika` | TCP / UDP | `5027` | Verify 4G Band 28 SKU (2G SKUs exist) | `SPECIFICATION_ONLY` |
+| Teltonika | `FMB920` | `teltonika` | TCP / UDP | `5027` | **2G ONLY — NOT usable in AU** | `END_OF_LIFE` |
+| Concox / Jimi IoT | `JM-LL01` (Global) | `gt06` (`concox`) | TCP | `5023` | **Cat-M1 / NB2 Band 28** (`SLEEPING_ASSET` profile) | `UNVERIFIED_ON_BENCH` |
+| Concox | `GT06` | `gt06` (`concox`) | TCP | `5023` | Verify Band 28 + protocol docs (many 2G clones) | `SPECIFICATION_ONLY` |
+| Queclink | `GV75` | `gl200` (`queclink`) | TCP / UDP | `5004` | 4G Cat-1 (via Traccar `6.18.1` bridge) | `SPECIFICATION_ONLY` |
+| CalAmp | `LMU-3030` | `calamp` | **UDP** | **`5082`** | 4G Cat-M1 (via Traccar `6.18.1` bridge; NOT H02 `5013`) | `SPECIFICATION_ONLY` |
+| Ruptela | `FM-Eco4` | `ruptela` | TCP | `5046` | 4G Cat-1 (via Traccar `6.18.1` bridge) | `SPECIFICATION_ONLY` |
+| Naturelink | `NL01` | `jt808`* | TCP | `5015` | Confirm SKU/RCM (*manual defers to separate Protocol doc; pending hex capture) | `UNVERIFIED_ON_BENCH` |
+| Naturelink | `NL02` | `jt808`* | TCP | `5015` | EU/LA/Global list Band 28 (RCM/IPv6 SS unverified; no camera; *pending hex capture) | `UNVERIFIED_ON_BENCH` |
 
-**Long-Tail Protocols:** FleetPulse preserves the isolated **Traccar 6.18.1** container (`Apache 2.0`) supporting 200+ protocol decoders across ports `5000–5150` (TCP/UDP) and `5055` (OsmAnd HTTP).
+### Additional Seeded Protocol Families (`TRACCAR_BRIDGE`, `269` Protocol Classes in Traccar `6.18.1`)
+`h02` (`5013` TCP/UDP), `gps103` (`5001` TCP/UDP, aliases `coban`/`tk103`), `meitrack` (`5020` TCP/UDP), `suntech` (`5011` TCP), `galileo` (`5034` TCP, alias `galileosky`), `t800x` (`5094` TCP/UDP, alias `topflytech`), `eelink` (`5064` TCP/UDP), `watch` (`5093` TCP, alias `tk911`).
 
 ## Recommended AU IoT Carriers & APNs
 | Carrier | Default APN | Notes |
 |---|---|---|
-| Telstra IoT | `telstra.m2m` | Widest regional/outback AU coverage (Band 28) |
-| Optus IoT | `yesinternet` | Strong metro & highway redundancy |
+| Telstra IoT | `telstra.m2m` | Widest regional/outback AU coverage (Band 28; IPv6 SS from Jul 2026) |
+| Optus IoT | `yesinternet` | Strong metro & highway corridor redundancy |
 | Vodafone IoT | `live.vodafone.com` | Cost-effective metro Sydney/Melbourne fleets |
 | 1NCE | `iot.1nce.net` | Global flat-rate 500MB/10yr roaming pilot SIM |

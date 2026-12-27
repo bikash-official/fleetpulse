@@ -2006,20 +2006,102 @@ model TicketComment {
 // Phase 1: Device Onboarding Catalog, SIM Cards, Installations, Progress
 // =========================================================================
 
+enum ProtocolEngine {
+  NATIVE
+  TRACCAR_BRIDGE
+  PENDING
+}
+
+enum DeviceLifecycleStatus {
+  SPECIFICATION_ONLY
+  SERVER_PROTOCOL_VERIFIED
+  UNVERIFIED_ON_BENCH
+  PILOT_CERTIFIED
+  SUPPLY_UNCONFIRMED
+  END_OF_LIFE
+}
+
+enum ProtocolTransport {
+  TCP
+  UDP
+  HTTP
+  HTTPS
+}
+
+enum EndpointEnvironment {
+  PROD
+  DEV
+}
+
+model ProtocolFamily {
+  id               String            @id @default(cuid())
+  code             String            @unique
+  displayName      String
+  aliases          String[]          @default([])
+  engine           ProtocolEngine    @default(TRACCAR_BRIDGE)
+  adapterKey       String?
+  defaultTransport ProtocolTransport @default(TCP)
+  defaultPort      Int
+  capabilities     Json
+  framingNotes     String?
+  status           String            @default("ACTIVE")
+  createdAt        DateTime          @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime          @updatedAt @db.Timestamptz(6)
+
+  endpoints IngestionEndpoint[]
+  models    GpsDeviceModel[]
+
+  @@map("protocol_families")
+}
+
+model IngestionEndpoint {
+  id               String              @id @default(cuid())
+  protocolFamilyId String
+  environment      EndpointEnvironment @default(PROD)
+  host             String
+  port             Int
+  transport        ProtocolTransport   @default(TCP)
+  tlsEnabled       Boolean             @default(false)
+  isActive         Boolean             @default(true)
+  publicDisplay    Boolean             @default(true)
+  notes            String?
+  createdAt        DateTime            @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime            @updatedAt @db.Timestamptz(6)
+
+  protocolFamily ProtocolFamily @relation(fields: [protocolFamilyId], references: [id], onDelete: Cascade)
+
+  @@unique([protocolFamilyId, environment, transport, port], map: "ingestion_endpoints_family_env_transport_port_key")
+  @@index([environment, isActive])
+  @@map("ingestion_endpoints")
+}
+
 model GpsDeviceModel {
-  id            String   @id @default(cuid())
-  brand         String
-  model         String   @unique
-  protocol      String
-  defaultPort   Int
-  features      Json
-  wiringDiagram Json?
-  imageUrl      String?
-  createdAt     DateTime @default(now()) @db.Timestamptz(6)
-  updatedAt     DateTime @updatedAt @db.Timestamptz(6)
+  id               String                @id @default(cuid())
+  brand            String
+  model            String                @unique
+  protocol         String
+  defaultPort      Int
+  features         Json
+  wiringDiagram    Json?
+  imageUrl         String?
+  protocolFamilyId String?
+  sku              String?
+  cellular         String?
+  bands            String?
+  auBand28         Boolean               @default(false)
+  auCompatible     Boolean?
+  lifecycleStatus  DeviceLifecycleStatus @default(SPECIFICATION_ONLY)
+  verificationNote String?
+  smsTemplates     Json?
+  limitations      Json?
+  source           String                @default("FLEETPULSE_VERIFIED")
+  createdAt        DateTime              @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime              @updatedAt @db.Timestamptz(6)
 
-  devices GpsDevice[]
+  protocolFamily ProtocolFamily? @relation(fields: [protocolFamilyId], references: [id], onDelete: SetNull)
+  devices        GpsDevice[]
 
+  @@index([protocolFamilyId])
   @@map("gps_device_models")
 }
 

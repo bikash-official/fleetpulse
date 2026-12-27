@@ -599,8 +599,9 @@ export function SettingsWorkspace({ initialTab = "general" }: { initialTab?: Set
                         <input required placeholder="15-digit IMEI" value={deviceForm.imei} onChange={(e) => setDeviceForm({ ...deviceForm, imei: e.target.value })} className={inputCls} />
                         <select value={deviceForm.protocol} onChange={(e) => setDeviceForm({ ...deviceForm, protocol: e.target.value })} className={inputCls}>
                           <option value="teltonika">Teltonika FMB920 (5027)</option>
-                          <option value="concox">Concox JM-LL01 (5023)</option>
-                          <option value="queclink">Queclink GV (5004)</option>
+                          <option value="gt06">GT06 / Concox JM-LL01 (5023)</option>
+                          <option value="gl200">Queclink GL200 / GV (5004)</option>
+                          <option value="jt808">JT/T 808 Terminal (5015)</option>
                           <option value="fp-http">FleetPulse Location Protocol HTTP (5055)</option>
                         </select>
                         <input placeholder="APN (iot.1nce.net)" value={deviceForm.apn} onChange={(e) => setDeviceForm({ ...deviceForm, apn: e.target.value })} className={inputCls} />

@@ -32,7 +32,7 @@ interface ActiveSimulation {
   id: string;
   tenantId: string;
   imei: string;
-  protocol: 'teltonika' | 'concox' | 'osmand';
+  protocol: 'teltonika' | 'gt06' | 'concox' | 'osmand';
   host: string;
   port: number;
   intervalSec: number;
@@ -162,7 +162,7 @@ export class GpsSimulatorService implements OnModuleDestroy {
     sim.cursor += 1;
     try {
       if (sim.protocol === 'teltonika') await this.sendTeltonika(sim, pt);
-      else if (sim.protocol === 'concox') await this.sendConcox(sim, pt);
+      else if (sim.protocol === 'gt06' || sim.protocol === 'concox') await this.sendConcox(sim, pt);
       else await this.sendOsmAnd(sim, pt, alarm);
       sim.sentCount += 1;
       sim.lastSentAt = new Date().toISOString();
@@ -183,12 +183,13 @@ export class GpsSimulatorService implements OnModuleDestroy {
     if (!/^\d{14,16}$/.test(imei)) {
       throw new BadRequestException('Valid 14–16 digit IMEI is required.');
     }
-    const protocol = (dto.protocol ?? 'osmand').toLowerCase() as 'teltonika' | 'concox' | 'osmand';
-    if (!['teltonika', 'concox', 'osmand'].includes(protocol)) {
-      throw new BadRequestException('protocol must be teltonika, concox, or osmand.');
+    const rawProto = (dto.protocol ?? 'osmand').toLowerCase();
+    const protocol = (rawProto === 'concox' ? 'gt06' : rawProto) as 'teltonika' | 'gt06' | 'osmand';
+    if (!['teltonika', 'gt06', 'osmand'].includes(protocol)) {
+      throw new BadRequestException('protocol must be teltonika, gt06 (alias concox), or osmand.');
     }
     const intervalSec = [10, 30, 60].includes(Number(dto.intervalSec)) ? Number(dto.intervalSec) : 10;
-    const defaultPort = protocol === 'teltonika' ? 5027 : protocol === 'concox' ? 5023 : 5055;
+    const defaultPort = protocol === 'teltonika' ? 5027 : protocol === 'gt06' ? 5023 : 5055;
     const host = dto.host?.trim() || '127.0.0.1';
     const port = Number(dto.port ?? defaultPort);
 

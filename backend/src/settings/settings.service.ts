@@ -968,7 +968,7 @@ export class SettingsService {
       registrationNumber: string;
       name: string;
       imei: string;
-      protocol: 'teltonika' | 'concox' | 'queclink' | 'fp-http' | 'osmand';
+      protocol: 'teltonika' | 'gt06' | 'gl200' | 'jt808' | 'concox' | 'queclink' | 'fp-http' | 'osmand';
       companyName?: string;
       branchName?: string;
       make?: string;
@@ -985,43 +985,50 @@ export class SettingsService {
       throw new BadRequestException('Registration number and vehicle name are required.');
     }
 
+    const publicHost = process.env.PUBLIC_TELEMETRY_HOST?.trim() || 'gps.fleetpulse.com.au';
     const protocolSpecs: Record<string, { port: number; hardware: string; smsCommands: string[] }> = {
       teltonika: {
         port: 5027,
-        hardware: 'Teltonika FMB920',
+        hardware: 'Teltonika FMC130',
         smsCommands: [
-          `  setparam 2001:${dto.apn || 'iot.1nce.net'};2004:{{PUBLIC_IP}};2005:5027;2006:0`,
+          `  setparam 2001:${dto.apn || 'iot.1nce.net'};2004:${publicHost};2005:5027;2006:0`,
           '  setparam 10050:30;10051:10;10150:120',
           '  cpureset',
           '  getinfo',
         ],
       },
-      concox: {
+      gt06: {
         port: 5023,
         hardware: 'Concox / Jimi JM-LL01',
         smsCommands: [
           `APN,${dto.apn || 'iot.1nce.net'}#`,
-          'SERVER,0,{{PUBLIC_IP}},5023,0#',
+          `SERVER,0,${publicHost},5023,0#`,
           'TIMER,10,300#',
           'STATUS#',
         ],
       },
-      queclink: {
+      gl200: {
         port: 5004,
         hardware: 'Queclink GV Series',
         smsCommands: [
           `AT+GTBSI=gv300,${dto.apn || 'iot.1nce.net'},,,,0001$`,
-          'AT+GTSRI=gv300,3,,1,{{PUBLIC_IP}},5004,0,,,0,0,0,0002$',
+          `AT+GTSRI=gv300,3,,1,${publicHost},5004,0,,,0,0,0,0002$`,
           'AT+GTRTO=gv300,1,,,,,,0003$',
         ],
       },
-      fpHttp: {
+      jt808: {
+        port: 5015,
+        hardware: 'JT/T 808 Terminal',
+        smsCommands: [`Point device to ${publicHost}:5015 (TCP)`],
+      },
+      osmand: {
         port: 5055,
         hardware: 'Mobile / FleetPulse Location Client',
-        smsCommands: ['Server URL: http://{{PUBLIC_IP}}:5055', `Device Identifier: ${imei}`, 'Frequency: 30s'],
+        smsCommands: [`Server URL: http://${publicHost}:5055`, `Device Identifier: ${imei}`, 'Frequency: 30s'],
       },
     };
-    const protoKey = (dto.protocol || 'teltonika').toLowerCase();
+    const rawProto = (dto.protocol || 'teltonika').toLowerCase();
+    const protoKey = rawProto === 'concox' ? 'gt06' : rawProto === 'queclink' ? 'gl200' : rawProto === 'fp-http' ? 'osmand' : rawProto;
     const spec = protocolSpecs[protoKey] ?? protocolSpecs.teltonika;
 
     const vehicle = await this.prisma.vehicle.upsert({
@@ -1084,7 +1091,7 @@ export class SettingsService {
         hardware: spec.hardware,
         imei,
         registrationNumber: rego,
-        serverHost: '{{PUBLIC_IP}}',
+        serverHost: publicHost,
         protocol: protoKey.toUpperCase(),
         port: spec.port,
         transport: protoKey === 'fp-http' || protoKey === 'osmand' ? 'HTTP' : 'TCP',

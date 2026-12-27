@@ -96,6 +96,13 @@ export class VehiclesController {
     return (this.serverAddress ?? this.fallbackServerAddress).computeEndpoint(protocol, port);
   }
 
+  private async resolveEndpointFor(protocol?: string | null, port?: number | null) {
+    const svc = this.serverAddress ?? this.fallbackServerAddress;
+    return typeof svc.resolveEndpoint === 'function'
+      ? svc.resolveEndpoint(protocol, port)
+      : svc.computeEndpoint(protocol, port);
+  }
+
   @Get()
   async list(
     @TenantId() tenantId: string,
@@ -406,7 +413,7 @@ export class VehiclesController {
       this.prisma.sensorCatalog.findMany({ orderBy: [{ category: 'asc' }, { name: 'asc' }] }),
     ]);
 
-    const endpoint = this.endpointFor(
+    const endpoint = await this.resolveEndpointFor(
       vehicle.gpsDevice?.protocol ?? 'teltonika',
       vehicle.gpsDevice?.deviceModel?.defaultPort ?? null,
     );
@@ -837,7 +844,7 @@ export class VehiclesController {
       include: { gpsDevice: { include: { deviceModel: true } } },
     });
     if (!vehicle) throw new NotFoundException('Vehicle not found.');
-    const endpoint = this.endpointFor(
+    const endpoint = await this.resolveEndpointFor(
       vehicle.gpsDevice?.protocol ?? 'teltonika',
       vehicle.gpsDevice?.deviceModel?.defaultPort ?? null,
     );
@@ -898,7 +905,7 @@ export class VehiclesController {
     });
     if (!vehicle) throw new NotFoundException('Vehicle not found.');
 
-    const endpoint = this.endpointFor(body?.protocol ?? 'teltonika', body?.port ?? null);
+    const endpoint = await this.resolveEndpointFor(body?.protocol ?? 'teltonika', body?.port ?? null);
     const conflictDev = await this.prisma.gpsDevice.findUnique({
       where: { tenantId_imei: { tenantId, imei: cleanImei } },
     });
