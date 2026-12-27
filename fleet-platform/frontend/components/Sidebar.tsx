@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl";
 import { useState, useSyncExternalStore } from "react";
 import { Activity, ChevronDown, ChevronRight, ShieldCheck } from "lucide-react";
 import {
+  BACKOFFICE_NAVIGATION_MODULES,
   getStoredUserRoleServerSnapshot,
   getStoredUserRoleSnapshot,
   getVisibleNavigationModules,
@@ -24,7 +25,9 @@ export function Sidebar() {
   );
   const [expanded, setExpanded] = useState<Record<string, boolean>>({ fuel: true });
 
-  const modules = getVisibleNavigationModules(role);
+  const inBackOffice = pathname === "/admin" || pathname.startsWith("/admin/");
+  const canSeeBackOffice = !role || ["SUPER_ADMIN", "OWNER", "ADMIN"].includes(role.toUpperCase());
+  const modules = inBackOffice ? BACKOFFICE_NAVIGATION_MODULES : getVisibleNavigationModules(role);
 
   const isRouteActive = (href: string, exactOnly = false) => {
     if (href === "/dashboard" && pathname === "/") return true;
@@ -131,7 +134,7 @@ export function Sidebar() {
   return (
     <aside className="hidden lg:flex h-screen w-[272px] shrink-0 flex-col border-e border-[#16335F] bg-[#0B1E3B] text-slate-100 select-none">
       <Link
-        href="/dashboard"
+        href={inBackOffice ? "/admin" : "/dashboard"}
         className="flex items-center gap-3 border-b border-[#16335F] px-5 py-4 hover:bg-[#0E2548] transition-colors"
       >
         <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#2563EB] to-[#0EA5E9] text-white shadow-[0_4px_14px_rgba(14,165,233,0.35)]">
@@ -142,10 +145,31 @@ export function Sidebar() {
             {tBrand("name")}
           </span>
           <span className="text-[10.5px] font-medium text-sky-300/80">
-            {tBrand("subtitle")}
+            {inBackOffice ? "Global SaaS Back Office" : tBrand("subtitle")}
           </span>
         </div>
       </Link>
+
+      {canSeeBackOffice && (
+        <div className="grid grid-cols-2 gap-1 border-b border-[#16335F] bg-[#081529] p-2 text-[10.5px] font-semibold">
+          <Link
+            href="/dashboard"
+            className={`rounded-md py-1.5 text-center transition-colors ${
+              !inBackOffice ? "bg-[#1D4ED8] text-white shadow-sm" : "text-slate-400 hover:text-white"
+            }`}
+          >
+            Fleet Ops
+          </Link>
+          <Link
+            href="/admin"
+            className={`rounded-md py-1.5 text-center transition-colors ${
+              inBackOffice ? "bg-[#1D4ED8] text-white shadow-sm" : "text-slate-400 hover:text-white"
+            }`}
+          >
+            Back Office
+          </Link>
+        </div>
+      )}
 
       <nav
         aria-label="FleetPulse navigation"

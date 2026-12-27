@@ -298,7 +298,39 @@ export class SettingsService {
   async listGeofences(tenantId: string) {
     return this.prisma.geofence.findMany({
       where: { tenantId, deletedAt: null },
+      include: { _count: { select: { events: true } } },
       orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async listGeofenceEvents(tenantId: string, geofenceId?: string, limit = 100) {
+    return this.prisma.geofenceEvent.findMany({
+      where: { tenantId, ...(geofenceId ? { geofenceId } : {}) },
+      include: {
+        geofence: { select: { id: true, name: true, color: true, type: true } },
+        vehicle: { select: { id: true, registrationNumber: true, name: true } },
+      },
+      orderBy: { occurredAt: 'desc' },
+      take: Math.min(250, Math.max(1, Number.isFinite(limit) ? limit : 100)),
+    });
+  }
+
+  async updateGeofence(
+    tenantId: string,
+    id: string,
+    dto: { name?: string; description?: string; color?: string; isActive?: boolean; address?: string },
+  ) {
+    const existing = await this.prisma.geofence.findFirst({ where: { id, tenantId, deletedAt: null } });
+    if (!existing) throw new NotFoundException('Geofence not found.');
+    return this.prisma.geofence.update({
+      where: { id: existing.id },
+      data: {
+        ...(typeof dto.name === 'string' && dto.name.trim() ? { name: dto.name.trim() } : {}),
+        ...(dto.description !== undefined ? { description: dto.description?.trim() || null } : {}),
+        ...(typeof dto.color === 'string' && dto.color.trim() ? { color: dto.color.trim() } : {}),
+        ...(typeof dto.isActive === 'boolean' ? { isActive: dto.isActive } : {}),
+        ...(dto.address !== undefined ? { address: dto.address?.trim() || null } : {}),
+      },
     });
   }
 

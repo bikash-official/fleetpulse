@@ -296,6 +296,109 @@ export class DeviceCompatibilityService {
       });
   }
 
+  getMappings() {
+    return [
+      {
+        manufacturer: 'Teltonika',
+        models: ['FTM927-Q5AB0', 'FMC130-ME3', 'FMC130-MCIB0', 'FMM920', 'FMC920', 'FMB140', 'FTC961'],
+        protocol: 'teltonika',
+        decoder: 'NATIVE',
+        adapterFile: 'backend/src/gateway/teltonika-codec8.adapter.ts',
+        transport: 'TCP/UDP',
+        defaultPort: 5027,
+        nativeInternalPort: 6027,
+        capabilities: ['GPS', 'IGNITION', 'BATTERY', 'EXT_POWER', 'BLE', 'CODEC_8E', 'IMMOBILIZER', 'CAN_OPTIONAL'],
+        verificationStatus: 'SERVER_PROTOCOL_VERIFIED',
+        hardwareStatus: 'PHYSICAL_BENCH_UNVERIFIED',
+        notes: 'FMC130-ME1 lacks AU Band 28. FMB920 is 2G-only (excluded in AU). FTM927-Q5AB0 is SUPPLY_UNCONFIRMED.',
+      },
+      {
+        manufacturer: 'Concox / Jimi IoT',
+        models: ['JM-LL01', 'GT06'],
+        protocol: 'gt06',
+        decoder: 'NATIVE',
+        adapterFile: 'backend/src/gateway/concox-gt06.adapter.ts',
+        transport: 'TCP',
+        defaultPort: 5023,
+        nativeInternalPort: 6023,
+        capabilities: ['GPS', 'IGNITION', 'BATTERY', 'ALARM', 'SLEEPING_ASSET_PROFILE'],
+        verificationStatus: 'SERVER_PROTOCOL_VERIFIED',
+        hardwareStatus: 'PHYSICAL_BENCH_UNVERIFIED',
+        notes: 'Use SLEEPING_ASSET profile for battery JM-LL01 trackers. Plaintext TCP requires VPN/private APN.',
+      },
+      {
+        manufacturer: 'OsmAnd / Smartphone',
+        models: ['FleetPulse Mobile / OsmAnd HTTP'],
+        protocol: 'osmand',
+        decoder: 'NATIVE',
+        adapterFile: 'backend/src/gateway/osmand-http.adapter.ts',
+        transport: 'HTTP/HTTPS',
+        defaultPort: 5055,
+        nativeInternalPort: 3011,
+        capabilities: ['GPS', 'SPEED', 'ALTITUDE', 'BATTERY', 'TOKEN_AUTH'],
+        verificationStatus: 'SERVER_PROTOCOL_VERIFIED',
+        hardwareStatus: 'SIMULATED_ONLY',
+        notes: 'POST /api/gateway/ingest/osmand requires GATEWAY_OSMAND_TOKEN in production.',
+      },
+      {
+        manufacturer: 'Queclink',
+        models: ['GV75'],
+        protocol: 'gl200',
+        decoder: 'TRACCAR_BRIDGE',
+        adapterFile: null,
+        transport: 'TCP/UDP',
+        defaultPort: 5004,
+        nativeInternalPort: null,
+        capabilities: ['GPS', 'IGNITION', 'IO'],
+        verificationStatus: 'SPECIFICATION_VERIFIED',
+        hardwareStatus: 'TRACCAR_BRIDGE_UNVERIFIED',
+        notes: 'Local Traccar bridge /api/devices currently returns HTTP 401 — credentials must be aligned before enabling.',
+      },
+      {
+        manufacturer: 'CalAmp',
+        models: ['LMU-3030'],
+        protocol: 'calamp',
+        decoder: 'TRACCAR_BRIDGE',
+        adapterFile: null,
+        transport: 'UDP/TCP',
+        defaultPort: 5082,
+        nativeInternalPort: null,
+        capabilities: ['GPS', 'IGNITION', 'OBD_OPTIONAL'],
+        verificationStatus: 'SPECIFICATION_VERIFIED',
+        hardwareStatus: 'TRACCAR_BRIDGE_UNVERIFIED',
+        notes: 'Verify exact Traccar bridge port before deployment (do not confuse with H02 port 5013).',
+      },
+      {
+        manufacturer: 'Ruptela',
+        models: ['FM-Eco4'],
+        protocol: 'ruptela',
+        decoder: 'TRACCAR_BRIDGE',
+        adapterFile: null,
+        transport: 'TCP/UDP',
+        defaultPort: 5046,
+        nativeInternalPort: null,
+        capabilities: ['GPS', 'IGNITION', 'FUEL_OPTIONAL', 'CAN_OPTIONAL'],
+        verificationStatus: 'SPECIFICATION_VERIFIED',
+        hardwareStatus: 'TRACCAR_BRIDGE_UNVERIFIED',
+        notes: 'Verify 4G Band 28 variant and Traccar bridge authentication.',
+      },
+      {
+        manufacturer: 'Naturelink',
+        models: ['NL01', 'NL02'],
+        protocol: 'naturelink-proprietary',
+        decoder: 'UNINTEGRATED',
+        adapterFile: null,
+        transport: 'TCP/UDP/MQTT',
+        defaultPort: 3899,
+        nativeInternalPort: null,
+        capabilities: ['GPS', 'ACC_DIN2', 'RELAY_DOUT1', 'FUEL_ANALOG_RS232', '1WIRE_TEMP', 'RFID_IBUTTON', 'BLE5', 'CAMERA_NL01_ONLY', 'CANBUS_NL01_ONLY'],
+        verificationStatus: 'PENDING_PROTOCOL_SPEC',
+        hardwareStatus: 'UNVERIFIED',
+        notes: 'User manuals audited (v1.01, Mar 2025). Official Communication Protocol PDF or raw TCP hex capture required before writing naturelink.adapter.ts.',
+      },
+    ];
+  }
+
   async getConfiguration(modelSlug: string) {
     const all = await this.listSupported({});
     const found = all.find(
@@ -330,6 +433,11 @@ export class DeviceCompatibilityController {
     @Query('search') search?: string,
   ) {
     return this.service.listSupported({ manufacturer, protocol, feature, search });
+  }
+
+  @Get('mappings')
+  mappings() {
+    return this.service.getMappings();
   }
 
   @Get(':model/configuration')

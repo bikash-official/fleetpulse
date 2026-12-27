@@ -30,6 +30,8 @@ import { YardManagementModule } from './yard/yard.module.js';
 import { ExpensesModule } from './expenses/expenses.module.js';
 import { SimModule } from './sim/sim.module.js';
 import { TripsModule } from './trips/trips.module.js';
+import { TroubleshootingModule } from './troubleshooting/troubleshooting.module.js';
+import { TyreManagementModule } from './tyres/tyres.module.js';
 import { VehiclesModule } from './vehicles/vehicles.module.js';
 import { AlertsModule } from './alerts/alerts.module.js';
 import { AppController } from './app.controller.js';
@@ -138,6 +140,8 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     DeviceStatusModule,
     GpsSimulatorModule,
     DeviceCompatibilityModule,
+    TroubleshootingModule,
+    TyreManagementModule,
   ],
   controllers: [AppController],
   providers: [

@@ -75,10 +75,11 @@ export const NAVIGATION_MODULES: NavModule[] = [
     badge: "Live",
     children: [
       { label: "Live Map", href: "/tracking", icon: MapIcon, description: "Real-time clustered fleet map" },
+      { label: "Trip Playback", href: "/playback", icon: Activity, description: "Historical route replay & stops" },
       { label: "Trips", href: "/trips", icon: Activity, description: "Planned, completed & inferred trips" },
       { label: "Route Optimizer", href: "/routes", icon: MapPin, description: "Planned corridors & stop order" },
       { label: "Address Book", href: "/addresses", icon: MapPin, description: "Depots, ports & customer sites" },
-      { label: "Geofences", href: "/settings/geofences", icon: ShieldCheck, description: "Circle & polygon hubs" },
+      { label: "Geofences", href: "/geofences", icon: ShieldCheck, description: "Circle & polygon hubs & events" },
     ],
   },
   {
@@ -96,6 +97,8 @@ export const NAVIGATION_MODULES: NavModule[] = [
       { label: "Installations Kanban", href: "/installations", icon: Wrench, description: "Field installer workflow & sign-off" },
       { label: "SIM & Carriers", href: "/sim", icon: Activity, description: "Consent gates & approx locate" },
       { label: "Device Health", href: "/device-health", icon: Cpu, description: "Online, offline & faulty trackers" },
+      { label: "Device Type Mapping", href: "/devices/mapping", icon: Cpu, description: "Manufacturer → Protocol → Decoder" },
+      { label: "Troubleshooting", href: "/troubleshooting", icon: Wrench, description: "5-step diagnostics & CSV analyzer" },
       { label: "Compatibility Catalog", href: "/device-compatibility", icon: Cpu, description: "Supported trackers & SMS configs" },
       { label: "GPS Gateway", href: "/gateway", icon: Terminal, description: "TCP/HTTP ingestion, CRC & status" },
       { label: "GPS Simulator (Dev)", href: "/simulator", icon: Terminal, description: "Synthetic dev/QA packet emitter" },
@@ -166,6 +169,7 @@ export const NAVIGATION_MODULES: NavModule[] = [
       { label: "Work Orders", href: "/work-orders", icon: Wrench, description: "Workshop Kanban & approvals" },
       { label: "Parts & POs", href: "/parts-inventory", icon: Wrench, description: "Stock levels & reorder alerts" },
       { label: "Assets & BLE", href: "/assets", icon: Cpu, description: "Trailers, tools & beacons" },
+      { label: "Tyre Management", href: "/tyres", icon: Gauge, description: "Inventory, TPMS pressure & heat" },
       { label: "Yard Management", href: "/yard-management", icon: MapPin, description: "Depots, spots & EV bays" },
       { label: "Technicians", href: "/technicians", icon: Users, description: "Installers, tasks & leave" },
       { label: "Parts Inventory", href: "/parts", icon: Wrench, description: "SKUs, pricing & stock levels" },
@@ -234,6 +238,31 @@ export const NAVIGATION_MODULES: NavModule[] = [
       { label: "Resellers", href: "/admin/resellers", icon: Users, description: "Partner hierarchy & isolation" },
     ],
   },
+];
+
+export const BACKOFFICE_NAVIGATION_MODULES: NavModule[] = [
+  { id: "bo-dashboard", label: "Dashboard", href: "/admin", icon: LayoutDashboard, group: "command" },
+  { id: "bo-vehicles", label: "Vehicles", href: "/admin/vehicles", icon: Cpu, group: "operations" },
+  {
+    id: "bo-devices",
+    label: "Devices",
+    href: "/admin/devices",
+    icon: Terminal,
+    group: "operations",
+    children: [
+      { label: "All Devices", href: "/admin/devices", icon: Cpu, description: "Cross-tenant GPS inventory" },
+      { label: "Device Type Mapping", href: "/devices/mapping", icon: Terminal, description: "Protocol & decoder map" },
+      { label: "Compatibility Catalog", href: "/device-compatibility", icon: FileText, description: "Source device specs" },
+      { label: "GPS Gateway", href: "/gateway", icon: Activity, description: "TCP/HTTP ingestion & outbox" },
+    ],
+  },
+  { id: "bo-troubleshoot", label: "Troubleshoot", href: "/troubleshooting", icon: Wrench, group: "operations" },
+  { id: "bo-subscriptions", label: "Subscriptions", href: "/admin/subscriptions", icon: CreditCard, group: "analytics" },
+  { id: "bo-support", label: "Support", href: "/admin/tickets", icon: LifeBuoy, group: "analytics" },
+  { id: "bo-customers", label: "Manage Customers", href: "/admin/customers", icon: Users, group: "platform" },
+  { id: "bo-users", label: "Manage Users", href: "/admin/users", icon: ShieldCheck, group: "platform" },
+  { id: "bo-partners", label: "Partners", href: "/admin/resellers", icon: TrendingUp, group: "platform" },
+  { id: "bo-logs", label: "Logs", href: "/admin/logs", icon: FileText, group: "platform" },
 ];
 
 export const FUEL_SUBMODULES =

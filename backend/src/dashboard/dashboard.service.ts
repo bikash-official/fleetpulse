@@ -30,9 +30,20 @@ export interface TrackingVehicleDto {
   name: string;
   companyName: string;
   branchName: string;
+  vehicleGroup: string | null;
   make: string | null;
   model: string | null;
+  year: number | null;
+  vin: string | null;
+  fuelType: string;
+  isEv: boolean;
+  tankCapacityL: number | null;
+  odometerKm: number;
   imei: string;
+  deviceModel: string | null;
+  protocol: string | null;
+  isOnline: boolean;
+  simMasked: string | null;
   status: VehicleStatus;
   isImmobilized: boolean;
   isFaulty: boolean;
@@ -190,11 +201,32 @@ export class DashboardService {
                     imei: { contains: trimmed, mode: 'insensitive' },
                   },
                 },
+                {
+                  gpsDevice: {
+                    model: { contains: trimmed, mode: 'insensitive' },
+                  },
+                },
+                { vin: { contains: trimmed, mode: 'insensitive' } },
+                { vehicleGroup: { contains: trimmed, mode: 'insensitive' } },
+                {
+                  simResources: {
+                    some: {
+                      iccid: { contains: trimmed, mode: 'insensitive' },
+                    },
+                  },
+                },
               ],
             }
           : {}),
       },
-      include: { gpsDevice: true },
+      include: {
+        gpsDevice: {
+          include: {
+            simCards: { select: { iccid: true, phoneNumber: true }, take: 1 },
+          },
+        },
+        simResources: { select: { iccid: true }, take: 1 },
+      },
       orderBy: [
         { companyName: 'asc' },
         { branchName: 'asc' },
@@ -202,15 +234,35 @@ export class DashboardService {
       ],
     });
 
+    const maskTail = (val?: string | null): string | null => {
+      if (!val) return null;
+      return val.length > 6 ? `••••${val.slice(-4)}` : '••••';
+    };
+
     return vehicles.map((v) => ({
       id: v.id,
       registrationNumber: v.registrationNumber,
       name: v.name,
       companyName: v.companyName,
       branchName: v.branchName,
+      vehicleGroup: v.vehicleGroup ?? null,
       make: v.make,
       model: v.model,
+      year: v.year ?? null,
+      vin: v.vin ?? null,
+      fuelType: v.fuelType,
+      isEv: v.isEv,
+      tankCapacityL: v.tankCapacityL ?? null,
+      odometerKm: v.odometerKm,
       imei: v.gpsDevice?.imei ?? 'UNASSIGNED',
+      deviceModel: v.gpsDevice?.model ?? null,
+      protocol: v.gpsDevice?.protocol ?? null,
+      isOnline: Boolean(v.gpsDevice?.isOnline),
+      simMasked: maskTail(
+        v.gpsDevice?.simCards?.[0]?.phoneNumber ??
+          v.gpsDevice?.simCards?.[0]?.iccid ??
+          v.simResources?.[0]?.iccid,
+      ),
       status: v.status,
       isImmobilized: v.isImmobilized,
       isFaulty: v.isFaulty || Boolean(v.gpsDevice?.isFaulty),

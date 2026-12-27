@@ -154,9 +154,27 @@ export class SettingsController {
     return this.settingsService.listGeofences(tenantId);
   }
 
+  @Get('geofences/events')
+  listGeofenceEvents(
+    @TenantId() tenantId: string,
+    @Query('geofenceId') geofenceId?: string,
+    @Query('limit') limitRaw?: string,
+  ) {
+    return this.settingsService.listGeofenceEvents(tenantId, geofenceId, Number(limitRaw ?? 100));
+  }
+
   @Post('geofences')
   createGeofence(@TenantId() tenantId: string, @Body() dto: CreateGeofenceDto) {
     return this.settingsService.createGeofence(tenantId, dto);
+  }
+
+  @Patch('geofences/:id')
+  updateGeofence(
+    @TenantId() tenantId: string,
+    @Param('id') id: string,
+    @Body() dto: { name?: string; description?: string; color?: string; isActive?: boolean; address?: string },
+  ) {
+    return this.settingsService.updateGeofence(tenantId, id, dto);
   }
 
   @Delete('geofences/:id')

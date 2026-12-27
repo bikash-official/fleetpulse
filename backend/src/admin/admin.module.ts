@@ -8,8 +8,11 @@ import {
   Param,
   Patch,
   Post,
+  Query,
 } from '@nestjs/common';
+import { Roles } from '../auth/jwt-auth.guard.js';
 import { CurrentUser, type AuthenticatedUser } from '../common/tenant.decorator.js';
+import { parsePagination } from '../common/validation.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 const PLAN_MRR: Record<string, number> = {
@@ -19,6 +22,12 @@ const PLAN_MRR: Record<string, number> = {
   'PLAN-ENTERPRISE': 1499,
 };
 
+function maskTail(val?: string | null): string | null {
+  if (!val) return null;
+  return val.length > 6 ? `••••${val.slice(-4)}` : '••••';
+}
+
+@Roles('SUPER_ADMIN', 'ADMIN', 'OWNER')
 @Controller('api/admin')
 export class AdminController {
   constructor(private readonly prisma: PrismaService) {}
@@ -32,22 +41,39 @@ export class AdminController {
   @Get('overview')
   async getOverview(@CurrentUser() user?: AuthenticatedUser) {
     this.assertAdmin(user);
-    const [tenants, deviceStats, auditLogs] = await Promise.all([
-      this.prisma.tenant.findMany({
-        orderBy: { createdAt: 'desc' },
-        include: {
-          _count: { select: { vehicles: true, gpsDevices: true, users: true } },
-        },
-      }),
-      this.prisma.gpsDevice.groupBy({
-        by: ['isOnline', 'isFaulty'],
-        _count: { _all: true },
-      }),
-      this.prisma.auditLog.findMany({
-        orderBy: { at: 'desc' },
-        take: 40,
-      }),
-    ]);
+    const [tenants, deviceStats, auditLogs, vehicleStats, ticketStats, outstandingInvoices, customerCount] =
+      await Promise.all([
+        this.prisma.tenant.findMany({
+          orderBy: { createdAt: 'desc' },
+          include: {
+            _count: { select: { vehicles: true, gpsDevices: true, users: true } },
+          },
+        }),
+        this.prisma.gpsDevice.groupBy({
+          by: ['isOnline', 'isFaulty'],
+          _count: { _all: true },
+        }),
+        this.prisma.auditLog.findMany({
+          orderBy: { at: 'desc' },
+          take: 40,
+        }),
+        this.prisma.vehicle.groupBy({
+          by: ['status'],
+          where: { deletedAt: null },
+          _count: { _all: true },
+        }),
+        this.prisma.ticket.groupBy({
+          by: ['status'],
+          where: { deletedAt: null },
+          _count: { _all: true },
+        }),
+        this.prisma.invoice.aggregate({
+          where: { status: { in: ['OPEN', 'PENDING', 'OVERDUE', 'UNPAID'] } },
+          _count: { _all: true },
+          _sum: { totalAud: true },
+        }),
+        this.prisma.customer.count(),
+      ]);
 
     let online = 0;
     let offline = 0;
@@ -57,6 +83,12 @@ export class AdminController {
       else if (s.isOnline) online += s._count._all;
       else offline += s._count._all;
     }
+
+    const vByStatus: Record<string, number> = { RUNNING: 0, IDLE: 0, STOPPED: 0, INACTIVE: 0, NO_DATA: 0 };
+    for (const vs of vehicleStats) vByStatus[vs.status] = vs._count._all;
+
+    const tByStatus: Record<string, number> = {};
+    for (const ts of ticketStats) tByStatus[ts.status] = ts._count._all;
 
     const mappedTenants = tenants.map((t) => ({
       id: t.id,
@@ -79,11 +111,320 @@ export class AdminController {
     return {
       totalTenants: mappedTenants.length,
       activeTenants: mappedTenants.filter((t) => t.isActive).length,
+      totalCustomers: customerCount,
+      totalVehicles: Object.values(vByStatus).reduce((a, b) => a + b, 0),
+      vehiclesByStatus: vByStatus,
       totalMrrAud,
+      outstandingInvoices: {
+        count: outstandingInvoices._count._all,
+        amountAud: Number((outstandingInvoices._sum.totalAud ?? 0).toFixed(2)),
+      },
+      ticketsByStatus: tByStatus,
       deviceHealth: { total: online + offline + faulty, online, offline, faulty },
       tenants: mappedTenants,
       auditLogs,
     };
+  }
+
+  @Get('vehicles')
+  async listVehicles(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Query('search') search?: string,
+    @Query('status') status?: string,
+    @Query('tenantId') tenantFilter?: string,
+    @Query('page') pageRaw?: string,
+    @Query('pageSize') pageSizeRaw?: string,
+  ) {
+    this.assertAdmin(user);
+    const { page, pageSize, skip } = parsePagination(pageRaw, pageSizeRaw, 25, 200);
+    const q = search?.trim();
+    const where = {
+      deletedAt: null,
+      ...(tenantFilter ? { tenantId: tenantFilter } : {}),
+      ...(status ? { status: status.toUpperCase() as 'RUNNING' | 'IDLE' | 'STOPPED' | 'INACTIVE' | 'NO_DATA' } : {}),
+      ...(q
+        ? {
+            OR: [
+              { registrationNumber: { contains: q, mode: 'insensitive' as const } },
+              { name: { contains: q, mode: 'insensitive' as const } },
+              { companyName: { contains: q, mode: 'insensitive' as const } },
+            ],
+          }
+        : {}),
+    };
+    const [total, vehicles] = await Promise.all([
+      this.prisma.vehicle.count({ where }),
+      this.prisma.vehicle.findMany({
+        where,
+        include: {
+          tenant: { select: { id: true, name: true } },
+          gpsDevice: { select: { imei: true, protocol: true, isOnline: true, isFaulty: true } },
+        },
+        orderBy: { updatedAt: 'desc' },
+        skip,
+        take: pageSize,
+      }),
+    ]);
+    return {
+      page,
+      pageSize,
+      total,
+      vehicles: vehicles.map((v) => ({
+        id: v.id,
+        registrationNumber: v.registrationNumber,
+        name: v.name,
+        companyName: v.companyName,
+        branchName: v.branchName,
+        vehicleGroup: v.vehicleGroup,
+        status: v.status,
+        lastSpeedKmh: v.lastSpeedKmh,
+        lastPositionAt: v.lastPositionAt?.toISOString() ?? null,
+        tenant: v.tenant,
+        device: v.gpsDevice
+          ? {
+              imeiMasked: maskTail(v.gpsDevice.imei),
+              protocol: v.gpsDevice.protocol,
+              isOnline: v.gpsDevice.isOnline,
+              isFaulty: v.gpsDevice.isFaulty,
+            }
+          : null,
+      })),
+    };
+  }
+
+  @Get('devices')
+  async listDevices(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Query('search') search?: string,
+    @Query('state') state?: string,
+    @Query('page') pageRaw?: string,
+    @Query('pageSize') pageSizeRaw?: string,
+  ) {
+    this.assertAdmin(user);
+    const { page, pageSize, skip } = parsePagination(pageRaw, pageSizeRaw, 25, 200);
+    const q = search?.trim();
+    const where = {
+      ...(state === 'ONLINE' ? { isOnline: true, isFaulty: false } : {}),
+      ...(state === 'OFFLINE' ? { isOnline: false, isFaulty: false } : {}),
+      ...(state === 'FAULTY' ? { isFaulty: true } : {}),
+      ...(q
+        ? {
+            OR: [
+              { imei: { contains: q, mode: 'insensitive' as const } },
+              { model: { contains: q, mode: 'insensitive' as const } },
+              { protocol: { contains: q, mode: 'insensitive' as const } },
+            ],
+          }
+        : {}),
+    };
+    const [total, devices] = await Promise.all([
+      this.prisma.gpsDevice.count({ where }),
+      this.prisma.gpsDevice.findMany({
+        where,
+        include: {
+          tenant: { select: { id: true, name: true } },
+          vehicle: { select: { id: true, registrationNumber: true } },
+        },
+        orderBy: { updatedAt: 'desc' },
+        skip,
+        take: pageSize,
+      }),
+    ]);
+    return {
+      page,
+      pageSize,
+      total,
+      devices: devices.map((d) => ({
+        id: d.id,
+        imeiMasked: maskTail(d.imei),
+        model: d.model ?? '—',
+        protocol: d.protocol,
+        isOnline: d.isOnline,
+        isFaulty: d.isFaulty,
+        lastCommunicationAt: d.lastCommunicationAt?.toISOString() ?? null,
+        tenant: d.tenant,
+        vehicle: d.vehicle,
+      })),
+    };
+  }
+
+  @Get('subscriptions')
+  async listSubscriptions(@CurrentUser() user: AuthenticatedUser | undefined) {
+    this.assertAdmin(user);
+    const [plans, tenants, invoices] = await Promise.all([
+      this.prisma.tariffPlan.findMany({ orderBy: { monthlyPriceAud: 'asc' } }),
+      this.prisma.tenant.findMany({
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, name: true, planCode: true, billingStatus: true, isActive: true, currency: true, _count: { select: { vehicles: true } } },
+      }),
+      this.prisma.invoice.findMany({
+        orderBy: { issuedAt: 'desc' },
+        take: 100,
+        include: { tenant: { select: { id: true, name: true } } },
+      }),
+    ]);
+    return {
+      plans,
+      subscriptions: tenants.map((t) => ({
+        ...t,
+        vehicles: t._count.vehicles,
+        mrrAud: t.isActive ? (PLAN_MRR[t.planCode] ?? 0) : 0,
+      })),
+      invoices,
+    };
+  }
+
+  @Get('tickets')
+  async listTickets(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+  ) {
+    this.assertAdmin(user);
+    const q = search?.trim();
+    const tickets = await this.prisma.ticket.findMany({
+      where: {
+        deletedAt: null,
+        ...(status && status !== 'ALL' ? { status: status.toUpperCase() } : {}),
+        ...(q
+          ? {
+              OR: [
+                { code: { contains: q, mode: 'insensitive' as const } },
+                { subject: { contains: q, mode: 'insensitive' as const } },
+              ],
+            }
+          : {}),
+      },
+      include: { tenant: { select: { id: true, name: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 150,
+    });
+    return { total: tickets.length, tickets };
+  }
+
+  @Get('customers')
+  async listCustomers(@CurrentUser() user: AuthenticatedUser | undefined) {
+    this.assertAdmin(user);
+    const [tenants, customers, unlockers] = await Promise.all([
+      this.prisma.tenant.findMany({
+        orderBy: { name: 'asc' },
+        include: { _count: { select: { vehicles: true, users: true, customers: true } } },
+      }),
+      this.prisma.customer.findMany({
+        include: { tenant: { select: { id: true, name: true } }, _count: { select: { shipments: true } } },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+      }),
+      this.prisma.eLogUnlockRequest.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+        include: { tenant: { select: { id: true, name: true } } },
+      }),
+    ]);
+    return { tenants, customers, unlockers };
+  }
+
+  @Get('users')
+  async listUsers(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Query('group') group?: string,
+  ) {
+    this.assertAdmin(user);
+    const users = await this.prisma.user.findMany({
+      select: {
+        id: true,
+        tenantId: true,
+        name: true,
+        email: true,
+        role: true,
+        isActive: true,
+        createdAt: true,
+        tenant: { select: { name: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+    const installers = await this.prisma.technician.findMany({
+      include: { tenant: { select: { name: true } } },
+      orderBy: { name: 'asc' },
+      take: 100,
+    });
+    const backOffice = users.filter((u) => ['SUPER_ADMIN', 'ADMIN', 'OWNER'].includes(u.role.toUpperCase()));
+    const customerUsers = users.filter((u) => !['SUPER_ADMIN', 'ADMIN', 'OWNER'].includes(u.role.toUpperCase()));
+    return {
+      group: group ?? 'all',
+      backOffice,
+      customerUsers,
+      installers,
+      roleCatalog: [
+        'SUPER_ADMIN',
+        'BACK_OFFICE_ADMIN',
+        'OWNER',
+        'ADMIN',
+        'MANAGER',
+        'BRANCH_MANAGER',
+        'DISPATCHER',
+        'OPERATOR',
+        'DRIVER',
+        'INSTALLER',
+        'SUPPORT_AGENT',
+        'READ_ONLY',
+      ],
+    };
+  }
+
+  @Get('logs')
+  async listLogs(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Query('type') type = 'audit',
+    @Query('limit') limitRaw?: string,
+  ) {
+    this.assertAdmin(user);
+    const take = Math.min(200, Math.max(10, Number(limitRaw ?? 80) || 80));
+    const kind = type.toLowerCase();
+
+    if (kind === 'login') {
+      const items = await this.prisma.userAccessLog.findMany({ orderBy: { at: 'desc' }, take });
+      return { type: 'login', total: items.length, items };
+    }
+    if (kind === 'device') {
+      const items = await this.prisma.deviceErrorLog.findMany({
+        include: { gpsDevice: { select: { imei: true, model: true } } },
+        orderBy: { at: 'desc' },
+        take,
+      });
+      return {
+        type: 'device',
+        total: items.length,
+        items: items.map((e) => ({ ...e, imeiMasked: maskTail(e.gpsDevice?.imei) })),
+      };
+    }
+    if (kind === 'mobilizer') {
+      const items = await this.prisma.commandLog.findMany({
+        include: { vehicle: { select: { registrationNumber: true } } },
+        orderBy: { sentAt: 'desc' },
+        take,
+      });
+      return { type: 'mobilizer', total: items.length, items };
+    }
+    if (kind === 'otp') {
+      const items = await this.prisma.auditLog.findMany({
+        where: { OR: [{ action: { contains: 'OTP' } }, { action: { contains: 'MFA' } }, { action: { contains: '2FA' } }] },
+        orderBy: { at: 'desc' },
+        take,
+      });
+      return { type: 'otp', total: items.length, items };
+    }
+    if (kind === 'system') {
+      const items = await this.prisma.telemetryOutbox.findMany({
+        orderBy: { createdAt: 'desc' },
+        take,
+      });
+      return { type: 'system', total: items.length, items };
+    }
+
+    const items = await this.prisma.auditLog.findMany({ orderBy: { at: 'desc' }, take });
+    return { type: 'audit', total: items.length, items };
   }
 
   @Patch('tenants/:id/status')

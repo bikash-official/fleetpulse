@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import useSWR from "swr";
+import { Play } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -19,6 +21,7 @@ interface TripRow {
   avgSpeed: number;
   idleMin: number;
   classification: string;
+  vehicleId: string;
   vehicle: { registrationNumber: string };
   driver: { name: string } | null;
 }
@@ -73,6 +76,7 @@ export default function TripsPage() {
           { key: "spd", header: "Avg km/h", align: "right", render: (t) => t.avgSpeed.toFixed(1) },
           { key: "idle", header: "Idle (min)", align: "right", render: (t) => t.idleMin },
           { key: "cls", header: "Class", render: (t) => <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold">{t.classification}</span> },
+          { key: "play", header: "Replay", align: "right", render: (t) => <Link href={`/playback?vehicleId=${encodeURIComponent(t.vehicleId)}`} className="inline-flex items-center gap-1 rounded bg-[#0B1E3B] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#16335F]"><Play className="h-3 w-3" /> Play</Link> },
         ]}
       />
     </AppShell>
