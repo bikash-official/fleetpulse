@@ -8,6 +8,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type {
   LocationPacketPayload,
@@ -18,6 +19,16 @@ import type {
 } from './telemetry.types.js';
 
 const KNOTS_TO_KMH = 1.852;
+const OTP_TTL_MS = 5 * 60_000;
+
+interface StoredOtpChallenge {
+  tenantId: string;
+  vehicleId: string;
+  commandType: string;
+  codeHash: string;
+  expiresAt: number;
+  used: boolean;
+}
 
 @Injectable()
 export class TelemetryEngineService {
@@ -26,6 +37,7 @@ export class TelemetryEngineService {
   private readonly ingestUrl: string;
   private readonly authHeader: string | null;
   private readonly configured: boolean;
+  private readonly otpChallenges = new Map<string, StoredOtpChallenge>();
 
   constructor(private readonly prisma: PrismaService) {
     this.baseUrl = (
@@ -546,9 +558,92 @@ export class TelemetryEngineService {
     }
   }
 
+  private hashOtp(code: string): string {
+    return createHash('sha256').update(code.trim()).digest('hex');
+  }
+
+  private async resolveAuditUserId(tenantId: string, userId?: string | null): Promise<string | null> {
+    if (!userId) return null;
+    const found = await this.prisma.user.findFirst({ where: { id: userId, tenantId }, select: { id: true } });
+    return found?.id ?? null;
+  }
+
+  /**
+   * Issues a short-lived, single-use 6-digit OTP challenge bound to tenant, vehicle, and command.
+   * Never pretends an SMS was delivered externally when SMS providers are unconfigured/mocked.
+   */
+  async issueCommandOtp(
+    tenantId: string,
+    vehicleId: string,
+    commandType: string,
+    requestedBy?: { userId?: string; email?: string },
+  ) {
+    const vehicle = await this.prisma.vehicle.findFirst({
+      where: { id: vehicleId, tenantId, deletedAt: null },
+      include: { gpsDevice: true },
+    });
+    if (!vehicle) {
+      throw new NotFoundException('Vehicle not found within the active tenant workspace.');
+    }
+    const cleanCmd = String(commandType ?? '').trim();
+    if (!cleanCmd) throw new BadRequestException('commandType is required.');
+
+    // Prune expired challenges
+    const now = Date.now();
+    for (const [k, v] of this.otpChallenges.entries()) {
+      if (v.expiresAt <= now || v.used) this.otpChallenges.delete(k);
+    }
+
+    const challengeId = `otp_${randomBytes(12).toString('hex')}`;
+    const code = String(randomInt(100000, 999999));
+    this.otpChallenges.set(challengeId, {
+      tenantId,
+      vehicleId: vehicle.id,
+      commandType: cleanCmd,
+      codeHash: this.hashOtp(code),
+      expiresAt: now + OTP_TTL_MS,
+      used: false,
+    });
+
+    const auditUserId = await this.resolveAuditUserId(tenantId, requestedBy?.userId);
+    await this.prisma.auditLog.create({
+      data: {
+        tenantId,
+        userId: auditUserId,
+        userEmail: requestedBy?.email ?? 'operator',
+        action: 'COMMAND_OTP_ISSUED',
+        entity: 'Vehicle',
+        entityId: vehicle.id,
+        meta: {
+          challengeId,
+          commandType: cleanCmd,
+          deviceOnline: Boolean(vehicle.gpsDevice?.isOnline),
+          speedKmh: vehicle.lastSpeedKmh,
+        },
+      },
+    });
+
+    const isProd = process.env.NODE_ENV === 'production';
+    return {
+      challengeId,
+      vehicleId: vehicle.id,
+      registrationNumber: vehicle.registrationNumber,
+      commandType: cleanCmd,
+      expiresInSec: Math.round(OTP_TTL_MS / 1000),
+      deviceOnline: Boolean(vehicle.gpsDevice?.isOnline),
+      speedKmh: vehicle.lastSpeedKmh,
+      movingWarning: cleanCmd === 'engineStop' && vehicle.lastSpeedKmh >= 5,
+      deliveryMode: isProd ? 'EXTERNAL_SMS_REQUIRED' : 'LOCAL_CHALLENGE_DEV',
+      ...(isProd ? {} : { devPreviewCode: code }),
+      note: isProd
+        ? 'External SMS OTP delivery is not active yet. Configure an authorized SMS provider before live production relay commands.'
+        : 'Local verification code generated for non-production testing (SMS provider is mocked).',
+    };
+  }
+
   /**
    * Sends a remote telemetry command (e.g., engineStop, engineResume, positionSingle)
-   * strictly scoped to a vehicle owned by tenantId.
+   * strictly scoped to a vehicle owned by tenantId, with safety & OTP checks.
    */
   async sendCommand(
     tenantId: string,
@@ -556,9 +651,15 @@ export class TelemetryEngineService {
     commandType: string,
     notes?: string,
     requestedBy?: string,
+    options?: {
+      challengeId?: string;
+      otpCode?: string;
+      confirmMovingOverride?: boolean;
+      userId?: string;
+    },
   ) {
     const vehicle = await this.prisma.vehicle.findFirst({
-      where: { id: vehicleId, tenantId },
+      where: { id: vehicleId, tenantId, deletedAt: null },
       include: { gpsDevice: true },
     });
 
@@ -568,8 +669,50 @@ export class TelemetryEngineService {
       );
     }
 
+    // Operational safety gate: block immobilization on moving vehicles unless explicitly overridden with reason
+    if (
+      commandType === 'engineStop' &&
+      vehicle.lastSpeedKmh >= 5 &&
+      !options?.confirmMovingOverride
+    ) {
+      throw new BadRequestException(
+        `Safety block: ${vehicle.registrationNumber} last reported ${vehicle.lastSpeedKmh.toFixed(1)} km/h. Confirm emergency override with reason before submitting immobilization.`,
+      );
+    }
+
+    // Single-use OTP verification when challenge supplied or REQUIRE_COMMAND_OTP=true
+    const requireOtp =
+      process.env.REQUIRE_COMMAND_OTP === 'true' &&
+      (commandType === 'engineStop' || commandType === 'engineResume');
+    let otpVerified = false;
+    if (requireOtp || options?.challengeId) {
+      if (!options?.challengeId || !options?.otpCode) {
+        throw new BadRequestException('Valid OTP challengeId and 6-digit otpCode are required.');
+      }
+      const ch = this.otpChallenges.get(options.challengeId);
+      if (
+        !ch ||
+        ch.used ||
+        ch.expiresAt <= Date.now() ||
+        ch.tenantId !== tenantId ||
+        ch.vehicleId !== vehicle.id ||
+        ch.commandType !== commandType
+      ) {
+        throw new BadRequestException('OTP challenge is invalid, expired, or already used.');
+      }
+      const expected = Buffer.from(ch.codeHash, 'hex');
+      const actual = Buffer.from(this.hashOtp(options.otpCode), 'hex');
+      if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
+        throw new BadRequestException('Incorrect 6-digit OTP verification code.');
+      }
+      ch.used = true;
+      this.otpChallenges.delete(options.challengeId);
+      otpVerified = true;
+    }
+
+    const deviceOnline = Boolean(vehicle.gpsDevice?.isOnline);
     let engineDispatched = false;
-    if (vehicle.gpsDevice?.traccarDeviceId != null) {
+    if (vehicle.gpsDevice?.traccarDeviceId != null && deviceOnline) {
       try {
         await this.requestEngine('/api/commands/send', {
           method: 'POST',
@@ -589,6 +732,7 @@ export class TelemetryEngineService {
 
     // Never mutate vehicle.isImmobilized optimistically before verified hardware ACK.
     const status = engineDispatched ? 'DISPATCHED_PENDING_ACK' : 'QUEUED_LOCAL';
+    const lifecycleStage = engineDispatched ? 'DELIVERED_TO_ENGINE' : 'ACCEPTED_LOCAL_QUEUE';
     const teltonikaPayload =
       commandType === 'engineStop'
         ? 'setdigout 1 (D002)'
@@ -610,10 +754,32 @@ export class TelemetryEngineService {
         vehicleId: vehicle.id,
         gpsDeviceId: vehicle.gpsDevice?.id ?? null,
         commandType,
-        notes: [notes, teltonikaPayload].filter(Boolean).join(' | ') || null,
+        notes: [notes, otpVerified ? 'OTP_VERIFIED' : null, !deviceOnline ? 'DEVICE_OFFLINE_AT_SUBMIT' : null, teltonikaPayload].filter(Boolean).join(' | ') || null,
         status,
         engineDispatched,
         sentBy: requestedBy ?? 'dev-operator@fleetpulse.local',
+      },
+    });
+
+    const auditUserId = await this.resolveAuditUserId(tenantId, options?.userId);
+    await this.prisma.auditLog.create({
+      data: {
+        tenantId,
+        userId: auditUserId,
+        userEmail: requestedBy ?? 'dev-operator@fleetpulse.local',
+        action: 'SECURITY_COMMAND_SUBMITTED',
+        entity: 'Vehicle',
+        entityId: vehicle.id,
+        meta: {
+          commandType,
+          status,
+          lifecycleStage,
+          engineDispatched,
+          deviceOnline,
+          otpVerified,
+          executedConfirmed: false,
+          movingOverride: Boolean(options?.confirmMovingOverride),
+        },
       },
     });
 
@@ -624,8 +790,12 @@ export class TelemetryEngineService {
       imei: this.maskTail(vehicle.gpsDevice?.imei),
       commandType,
       teltonikaPayload,
+      deviceOnline,
+      otpVerified,
       engineDispatched,
       status,
+      lifecycleStage,
+      executedConfirmed: false,
       sentAt: new Date().toISOString(),
     };
   }

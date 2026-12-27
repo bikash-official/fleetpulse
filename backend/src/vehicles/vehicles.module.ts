@@ -985,22 +985,95 @@ export class VehiclesController {
     const vehicle = await this.prisma.vehicle.findFirst({
       where: { id, tenantId, deletedAt: null },
       include: {
-        gpsDevice: true,
+        gpsDevice: {
+          include: {
+            heartbeat: {
+              select: {
+                status: true,
+                expectedIntervalSec: true,
+                lastHeartbeatAt: true,
+                missedHeartbeats: true,
+              },
+            },
+            simCards: {
+              where: { deletedAt: null },
+              select: {
+                id: true,
+                iccid: true,
+                phoneNumber: true,
+                carrier: true,
+                apn: true,
+                status: true,
+                dataUsedMb: true,
+                dataLimitMb: true,
+              },
+              take: 1,
+            },
+            errorLogs: {
+              orderBy: { at: 'desc' },
+              take: 5,
+              select: { id: true, errorCode: true, description: true, at: true },
+            },
+          },
+        },
         simResources: { include: { carrier: true } },
-        drivers: true,
+        drivers: { where: { deletedAt: null } },
         driverAssignments: { include: { driver: true }, orderBy: { assignedAt: 'desc' }, take: 10 },
-        fuelRecords: { where: { deletedAt: null, voidedAt: null }, orderBy: { at: 'desc' }, take: 10 },
-        alerts: { where: { deletedAt: null }, orderBy: { occurredAt: 'desc' }, take: 10 },
+        fuelRecords: { where: { deletedAt: null, voidedAt: null }, orderBy: { at: 'desc' }, take: 15 },
+        alerts: { where: { deletedAt: null }, orderBy: { occurredAt: 'desc' }, take: 15 },
         technicianTasks: { where: { deletedAt: null }, orderBy: { scheduledFor: 'desc' }, take: 10 },
-        trips: { where: { deletedAt: null }, orderBy: { startAt: 'desc' }, take: 10 },
+        trips: { where: { deletedAt: null }, orderBy: { startAt: 'desc' }, take: 15 },
+        positions: { orderBy: { fixTime: 'desc' }, take: 20 },
+        commandLogs: { orderBy: { sentAt: 'desc' }, take: 20 },
+        sensorBindings: {
+          include: { sensorCatalog: true },
+          orderBy: [{ sensorCatalog: { category: 'asc' } }, { sensorCatalog: { name: 'asc' } }],
+        },
+        temperatureReadings: { orderBy: { at: 'desc' }, take: 10 },
+        obdReadings: { orderBy: { at: 'desc' }, take: 5 },
       },
     });
     if (!vehicle) throw new NotFoundException('Vehicle not found.');
     const [documents, auditLogs] = await Promise.all([
-      this.prisma.document.findMany({ where: { tenantId, ownerType: 'VEHICLE', ownerId: vehicle.id, deletedAt: null } }),
+      this.prisma.document.findMany({
+        where: {
+          tenantId,
+          deletedAt: null,
+          OR: [{ vehicleId: vehicle.id }, { ownerType: 'VEHICLE', ownerId: vehicle.id }],
+        },
+        orderBy: { expiryDate: 'asc' },
+      }),
       this.prisma.auditLog.findMany({ where: { tenantId, entity: 'Vehicle', entityId: vehicle.id }, orderBy: { at: 'desc' }, take: 20 }),
     ]);
-    return { vehicle, documents, auditLogs };
+
+    const maskedVehicle = {
+      ...vehicle,
+      gpsDevice: vehicle.gpsDevice
+        ? {
+            ...vehicle.gpsDevice,
+            imei: maskTail(vehicle.gpsDevice.imei) ?? 'UNASSIGNED',
+            imeiMasked: maskTail(vehicle.gpsDevice.imei),
+            satelliteImei: maskTail(vehicle.gpsDevice.satelliteImei),
+            secondarySimNumber: maskTail(vehicle.gpsDevice.secondarySimNumber),
+            simCards: vehicle.gpsDevice.simCards.map((s) => ({
+              ...s,
+              iccid: maskTail(s.iccid),
+              phoneNumber: maskTail(s.phoneNumber),
+            })),
+          }
+        : null,
+      simResources: vehicle.simResources.map((r) => ({
+        ...r,
+        iccid: maskTail(r.iccid),
+      })),
+    };
+
+    const docsWithStatus = documents.map((d) => ({
+      ...d,
+      computedStatus: computeDocStatus(d.expiryDate),
+    }));
+
+    return { vehicle: maskedVehicle, documents: docsWithStatus, auditLogs };
   }
 
   @Post()

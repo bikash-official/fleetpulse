@@ -193,16 +193,31 @@ export class TripsController {
     @Query('vehicleId') vehicleId?: string,
     @Query('driverId') driverId?: string,
     @Query('classification') classification?: string,
+    @Query('from') fromRaw?: string,
+    @Query('to') toRaw?: string,
     @Query('page') pageRaw?: string,
     @Query('pageSize') pageSizeRaw?: string,
   ) {
     const { page, pageSize, skip } = parsePagination(pageRaw, pageSizeRaw, 25, 200);
+    const fromDate = fromRaw ? new Date(fromRaw) : null;
+    const toDate = toRaw ? new Date(toRaw) : null;
+    if ((fromDate && Number.isNaN(fromDate.getTime())) || (toDate && Number.isNaN(toDate.getTime()))) {
+      throw new BadRequestException('Invalid trip date filter.');
+    }
     const where = {
       tenantId,
       deletedAt: null,
       ...(vehicleId ? { vehicleId } : {}),
       ...(driverId ? { driverId } : {}),
       ...(classification ? { classification: classification.toUpperCase() } : {}),
+      ...(fromDate || toDate
+        ? {
+            startAt: {
+              ...(fromDate ? { gte: fromDate } : {}),
+              ...(toDate ? { lte: toDate } : {}),
+            },
+          }
+        : {}),
     };
     const [total, trips, agg] = await Promise.all([
       this.prisma.trip.count({ where }),
