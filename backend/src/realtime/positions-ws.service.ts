@@ -14,6 +14,8 @@ export interface LivePositionBroadcast {
   speedKmh: number;
   heading: number;
   status: string;
+  previousStatus?: string;
+  ignition?: boolean;
   timestamp: string;
 }
 

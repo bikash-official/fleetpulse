@@ -34,8 +34,10 @@ import {
 } from '../common/validation.js';
 import { DeviceOnboardingModule } from '../device-onboarding/device-onboarding.module.js';
 import { AU_CARRIERS, DeviceOnboardingService } from '../device-onboarding/device-onboarding.service.js';
+import { DashboardModule } from '../dashboard/dashboard.module.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ServerAddressService } from './server-address.service.js';
+import { TrackingWorkspaceController } from './tracking-workspace.controller.js';
 import { ViewModeController, ViewModeService } from './view-mode.service.js';
 import {
   SensorCatalogController,
@@ -1195,9 +1197,10 @@ export class VehiclesController {
 }
 
 @Module({
-  imports: [DeviceOnboardingModule],
+  imports: [DeviceOnboardingModule, DashboardModule],
   controllers: [
     VehiclesController,
+    TrackingWorkspaceController,
     SensorCatalogController,
     VehicleSensorsController,
     VehicleGroupsController,
