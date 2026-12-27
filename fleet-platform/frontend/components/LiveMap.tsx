@@ -68,7 +68,8 @@ export interface GeofenceOverlayItem {
  * Builds a privacy-safe hover/preview popup using strictly masked IMEI
  * and honest heading/speed readouts (F-13).
  */
-function buildPopupElement(vehicle: TrackingVehicle): HTMLDivElement {
+function buildPopupElement(vehicle: TrackingVehicle, fields?: string[]): HTMLDivElement {
+  const show = (k: string) => !fields || fields.length === 0 || fields.includes(k);
   const meta = STATUS_META[vehicle.status] ?? STATUS_META.INACTIVE;
   const heading = resolveHeading(
     vehicle.heading,
@@ -77,7 +78,7 @@ function buildPopupElement(vehicle: TrackingVehicle): HTMLDivElement {
     vehicle.lastPositionAt,
   );
   const root = document.createElement("div");
-  root.className = "min-w-[240px] overflow-hidden rounded-lg bg-white text-slate-900 font-sans";
+  root.className = "min-w-[230px] overflow-hidden rounded-lg bg-white text-slate-900 font-sans";
 
   const banner = document.createElement("div");
   banner.className = "flex items-center justify-between bg-[#0B1E3B] px-3 py-2 text-white";
@@ -90,36 +91,50 @@ function buildPopupElement(vehicle: TrackingVehicle): HTMLDivElement {
   model.textContent = [vehicle.make, vehicle.model].filter(Boolean).join(" ") || vehicle.name;
   regWrap.appendChild(reg);
   regWrap.appendChild(model);
-
-  const badge = document.createElement("span");
-  badge.className = "rounded-full px-2 py-0.5 text-[10px] font-bold text-white";
-  badge.style.backgroundColor = meta.color;
-  badge.textContent = meta.label;
   banner.appendChild(regWrap);
-  banner.appendChild(badge);
+
+  if (show("status")) {
+    const badge = document.createElement("span");
+    badge.className = "rounded-full px-2 py-0.5 text-[10px] font-bold text-white";
+    badge.style.backgroundColor = meta.color;
+    badge.textContent = meta.label;
+    banner.appendChild(badge);
+  }
   root.appendChild(banner);
 
-  const strip = document.createElement("div");
-  strip.className = "flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-2";
-  const branch = document.createElement("span");
-  branch.className = "truncate pr-2 text-[11px] font-medium text-slate-600";
-  branch.textContent = vehicle.branchName;
-  const speedBig = document.createElement("span");
-  speedBig.className = "shrink-0 text-sm font-bold text-[#0B1E3B] tabular-nums";
-  speedBig.textContent = `${vehicle.speedKmh.toFixed(0)} km/h${heading !== null ? ` · ${Math.round(heading)}°` : ""}`;
-  strip.appendChild(branch);
-  strip.appendChild(speedBig);
-  root.appendChild(strip);
-
   const body = document.createElement("div");
-  body.className = "space-y-1 px-3 py-2 text-[11px]";
-  const addr = document.createElement("div");
-  addr.className = "text-slate-600";
-  addr.textContent = `${vehicle.companyName} · ${vehicle.latitude.toFixed(4)}, ${vehicle.longitude.toFixed(4)}`;
-  body.appendChild(addr);
+  body.className = "space-y-1 px-3 py-2 text-[10.5px]";
+  const addLine = (txt: string, cls = "text-slate-700") => {
+    const row = document.createElement("div");
+    row.className = cls;
+    row.textContent = txt;
+    body.appendChild(row);
+  };
 
-  const imei = document.createElement("div");
-  imei.className = "font-mono text-[10px] text-slate-500";
+  if (show("speed")) {
+    addLine(`Speed: ${vehicle.speedKmh.toFixed(0)} km/h${heading !== null ? ` · ${Math.round(heading)}°` : ""}`, "font-bold text-[#0B1E3B] tabular-nums");
+  }
+  if (show("locationAddress")) {
+    addLine(`${vehicle.branchName} · ${vehicle.latitude.toFixed(4)}, ${vehicle.longitude.toFixed(4)}`);
+  }
+  if (show("driverInfo") || show("driver")) {
+    addLine(`Driver: ${vehicle.assignedDriverName ?? "Unassigned"}`);
+  }
+  if (show("odometer")) {
+    addLine(`Odometer: ${(vehicle.odometerKm ?? 0).toLocaleString()} km`);
+  }
+  if (show("fuel")) {
+    addLine(`Fuel Type: ${vehicle.fuelType ?? "N/A"}`);
+  }
+  if (show("gpsDeviceInfo") || show("gpsDeviceParams")) {
+    addLine(`IMEI ${maskImei(vehicle.imei)} · ${vehicle.isOnline ? "Online" : "Offline"}`, "font-mono text-[9.5px] text-slate-500");
+  }
+  if (show("securityState") && vehicle.isImmobilized) {
+    addLine("IMMOBILIZED", "font-bold text-red-700");
+  }
+  if (show("alert") && vehicle.alertsCount > 0) {
+    addLine(`Alerts: ${vehicle.alertsCount}`, "font-semibold text-amber-700");
+  }
   const ts = vehicle.lastPositionAt ? new Date(vehicle.lastPositionAt).getTime() : NaN;
   const freshness =
     vehicle.status === "NO_DATA" || Number.isNaN(ts)
@@ -127,14 +142,7 @@ function buildPopupElement(vehicle: TrackingVehicle): HTMLDivElement {
       : Date.now() - ts > 15 * 60_000
         ? "STALE / LAST KNOWN"
         : "LIVE";
-  imei.textContent = `IMEI ${maskImei(vehicle.imei)} · ${freshness}${vehicle.isImmobilized ? " · IMMOBILIZED" : ""}`;
-  body.appendChild(imei);
-  if (vehicle.assignedDriverName) {
-    const drv = document.createElement("div");
-    drv.className = "text-[10px] text-slate-600";
-    drv.textContent = `Driver: ${vehicle.assignedDriverName}`;
-    body.appendChild(drv);
-  }
+  addLine(freshness, "font-mono text-[9.5px] text-slate-500");
   root.appendChild(body);
   return root;
 }
@@ -199,6 +207,25 @@ function buildSelectedMarkerElement(vehicle: TrackingVehicle): HTMLDivElement {
   }
 
   el.appendChild(svg);
+
+  // Compact speed/name badge matching reference marker readout
+  const chip = document.createElement("span");
+  chip.textContent = `${vehicle.registrationNumber} · ${vehicle.speedKmh.toFixed(0)} km/h`;
+  chip.style.position = "absolute";
+  chip.style.bottom = "34px";
+  chip.style.left = "50%";
+  chip.style.transform = "translateX(-50%)";
+  chip.style.whiteSpace = "nowrap";
+  chip.style.padding = "2px 6px";
+  chip.style.borderRadius = "6px";
+  chip.style.fontSize = "10px";
+  chip.style.fontWeight = "700";
+  chip.style.color = "#FFFFFF";
+  chip.style.backgroundColor =
+    vehicle.status === "STOPPED" || vehicle.speedKmh > 100 ? "#b91c1c" : "#0B1E3B";
+  chip.style.boxShadow = "0 2px 6px rgba(0,0,0,0.28)";
+  el.style.position = "relative";
+  el.appendChild(chip);
   return el;
 }
 
@@ -228,6 +255,9 @@ interface LiveMapProps {
   checkedIds?: Set<string>;
   tripRoute?: Array<[number, number]>;
   playbackOverlay?: PlaybackOverlayState | null;
+  tooltipWidgets?: string[];
+  followCamera?: boolean;
+  onManualPan?: () => void;
   isDrawerOpen?: boolean;
   onSelectVehicle: (vehicleId: string) => void;
   fitTrigger: number;
@@ -242,6 +272,9 @@ export function LiveMap({
   checkedIds,
   tripRoute = [],
   playbackOverlay = null,
+  tooltipWidgets,
+  followCamera = false,
+  onManualPan,
   isDrawerOpen = false,
   onSelectVehicle,
   fitTrigger,
@@ -255,9 +288,19 @@ export function LiveMap({
   const lastFlownIdRef = useRef<string | null>(null);
   const readyRef = useRef(false);
   const vehiclesRef = useRef<TrackingVehicle[]>(vehicles);
+  const tooltipFieldsRef = useRef<string[] | undefined>(tooltipWidgets);
+  const onManualPanRef = useRef(onManualPan);
   const isDrawerOpenRef = useRef(isDrawerOpen);
   const onSelectRef = useRef(onSelectVehicle);
   const [isOffline, setIsOffline] = useState(false);
+
+  useEffect(() => {
+    tooltipFieldsRef.current = tooltipWidgets;
+  }, [tooltipWidgets]);
+
+  useEffect(() => {
+    onManualPanRef.current = onManualPan;
+  }, [onManualPan]);
 
   useEffect(() => {
     vehiclesRef.current = vehicles;
@@ -472,7 +515,7 @@ export function LiveMap({
             closeOnClick: true,
           })
             .setLngLat([target.longitude, target.latitude])
-            .setDOMContent(buildPopupElement(target))
+            .setDOMContent(buildPopupElement(target, tooltipFieldsRef.current))
             .addTo(map);
         });
 
@@ -509,6 +552,9 @@ export function LiveMap({
     map.on("load", () => {
       readyRef.current = true;
       installLayers.current(map, vehicles, geofences, showGeofences);
+    });
+    map.on("dragstart", () => {
+      onManualPanRef.current?.();
     });
     mapRef.current = map;
 
@@ -736,18 +782,18 @@ export function LiveMap({
       .addTo(map);
     selectedMarkerRef.current = marker;
 
-    // Only fly camera when selection changes, accounting for the right-side drawer width (F-12)
-    if (lastFlownIdRef.current !== selectedVehicleId) {
+    // Re-center on selection change OR continuously when Follow Camera is ON
+    if (lastFlownIdRef.current !== selectedVehicleId || followCamera) {
       lastFlownIdRef.current = selectedVehicleId;
       const rightPad = isDrawerOpen && window.innerWidth >= 1024 ? 420 : 32;
       map.flyTo({
         center: [target.longitude, target.latitude],
         zoom: Math.max(map.getZoom(), 13.5),
         padding: { top: 64, bottom: 32, left: 24, right: rightPad },
-        duration: 650,
+        duration: 600,
       });
     }
-  }, [selectedVehicleId, vehicles, isDrawerOpen]);
+  }, [selectedVehicleId, vehicles, isDrawerOpen, followCamera]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -776,8 +822,8 @@ export function LiveMap({
         </div>
       )}
       <div
-        className={`pointer-events-auto absolute top-4 left-4 z-10 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-slate-200 bg-white/92 px-3.5 py-2 text-xs shadow-sm backdrop-blur-md ${
-          isDrawerOpen ? "max-w-[calc(100%-2rem)] lg:max-w-[calc(100%-27rem)]" : "max-w-[calc(100%-5rem)]"
+        className={`pointer-events-auto absolute bottom-10 left-3 z-10 flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-xl border border-slate-200 bg-white/92 px-3 py-1.5 text-[11px] shadow-sm backdrop-blur-md ${
+          isDrawerOpen ? "max-w-[calc(100%-2rem)] lg:max-w-[calc(100%-27rem)]" : "max-w-[calc(100%-4.5rem)]"
         }`}
       >
         <span className="font-bold text-[#0B1E3B]">Sydney Live</span>

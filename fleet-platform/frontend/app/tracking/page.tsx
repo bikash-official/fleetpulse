@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { booleanPointInPolygon, point, polygon } from "@turf/turf";
 import useSWR from "swr";
 import {
+  ChevronDown,
   Crosshair,
   Download,
   Layers,
@@ -16,17 +18,26 @@ import {
   RefreshCw,
   Search,
   Share2,
+  UserCheck,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { GeofenceModal } from "@/components/GeofenceModal";
 import { LiveMap, type GeofenceOverlayItem, type LiveMapLayer } from "@/components/LiveMap";
+import { ShareVehicleModal } from "@/components/ShareVehicleModal";
 import {
   TrackingPlaybackBar,
   type PlaybackOverlayState,
   type PlaybackPreset,
 } from "@/components/TrackingPlaybackBar";
+import {
+  DEFAULT_TREE_COLS,
+  TrackingPreferencesModal,
+  type TreeColumnPrefs,
+} from "@/components/TrackingPreferencesModal";
 import { TrackingTree, type TrackingSortBy } from "@/components/TrackingTree";
-import { VehicleDetailsDrawer } from "@/components/VehicleDetailsDrawer";
+import { DEFAULT_RAIL_ORDER, VehicleWidgetRail } from "@/components/VehicleWidgetRail";
 import {
   API_BASE_URL,
   DEFAULT_TENANT_ID,
@@ -39,6 +50,11 @@ import {
   type VehicleStatus,
 } from "@/lib/api";
 import { maskImei } from "@/lib/map-markers";
+import {
+  getViewModeServerSnapshot,
+  getViewModeSnapshot,
+  subscribeViewMode,
+} from "@/lib/navigation";
 
 const jsonFetcher = async (path: string) => {
   const res = await fetch(`${API_BASE_URL}${path}`, { headers: getAuthHeaders(), cache: "no-store" });
@@ -65,13 +81,40 @@ const STATUS_CARD_META: Array<{
   { key: "IDLE", label: "Idle", dot: "bg-[#f59e0b]", activeRing: "ring-amber-500 border-amber-500 bg-amber-50/70 dark:bg-amber-950/30", accentText: "text-[#92400e] dark:text-amber-400" },
   { key: "STOPPED", label: "Stopped", dot: "bg-[#ef4444]", activeRing: "ring-red-500 border-red-500 bg-red-50/70 dark:bg-red-950/30", accentText: "text-[#b91c1c] dark:text-red-400" },
   { key: "INACTIVE", label: "Inactive", dot: "bg-[#64748b]", activeRing: "ring-slate-500 border-slate-500 bg-slate-100 dark:bg-slate-800/50", accentText: "text-[#475569] dark:text-slate-300" },
-  { key: "NO_DATA", label: "No Data", dot: "bg-[#94a3b8]", activeRing: "ring-slate-400 border-slate-400 bg-slate-100 dark:bg-slate-800/50", accentText: "text-[#64748b] dark:text-slate-400" },
-  { key: "ALL", label: "Total Vehicles", dot: "bg-[#0B1E3B]", activeRing: "ring-[#1D4ED8] border-[#1D4ED8] bg-blue-50/70 dark:bg-blue-950/40", accentText: "text-[#0B1E3B] dark:text-sky-200" },
+  { key: "NO_DATA", label: "NoData", dot: "bg-[#94a3b8]", activeRing: "ring-slate-400 border-slate-400 bg-slate-100 dark:bg-slate-800/50", accentText: "text-[#64748b] dark:text-slate-400" },
+  { key: "ALL", label: "Total", dot: "bg-[#0B1E3B]", activeRing: "ring-[#1D4ED8] border-[#1D4ED8] bg-blue-50/70 dark:bg-blue-950/40", accentText: "text-[#0B1E3B] dark:text-sky-200" },
 ];
+
+const PLAYBACK_PRESET_ITEMS: Array<{ key: PlaybackPreset; label: string }> = [
+  { key: "today", label: "Today" },
+  { key: "24h", label: "Last 24 Hour" },
+  { key: "yesterday", label: "Yesterday" },
+  { key: "week", label: "This Week" },
+  { key: "lastWeek", label: "Last Week" },
+  { key: "month", label: "This Month" },
+  { key: "lastMonth", label: "Last Month" },
+  { key: "custom", label: "Custom" },
+];
+
+interface TrackingPrefsPayload {
+  railWidgets: string[];
+  hiddenRailWidgets: string[];
+  tooltipWidgets: string[];
+  treeColumns: TreeColumnPrefs;
+  maxTooltipWidgets: number;
+}
 
 export default function TrackingPage() {
   const mapHostRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const storedViewMode = useSyncExternalStore(
+    subscribeViewMode,
+    getViewModeSnapshot,
+    getViewModeServerSnapshot,
+  );
+  const effectiveViewMode: "FULL" | "CUSTOMER_SIMPLE" =
+    storedViewMode === "CUSTOMER_SIMPLE" ? "CUSTOMER_SIMPLE" : "FULL";
+
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<VehicleStatus | "ALL">("ALL");
@@ -88,10 +131,28 @@ export default function TrackingPage() {
   const [fitTrigger, setFitTrigger] = useState(0);
   const [mapLayer, setMapLayer] = useState<LiveMapLayer>("voyager");
   const [showGeofences, setShowGeofences] = useState(true);
+  const [audioMuted, setAudioMuted] = useState(true);
+  const [followCamera, setFollowCamera] = useState(false);
   const [geofenceModalOpen, setGeofenceModalOpen] = useState(false);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [prefsModalOpen, setPrefsModalOpen] = useState(false);
+  const [prefsTab, setPrefsTab] = useState<"tooltip" | "columns">("tooltip");
+  const [playbackMenuOpen, setPlaybackMenuOpen] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
   const [ticking, setTicking] = useState(false);
   const [nowMs, setNowMs] = useState(0);
+
+  // Panel sizing & collapse state
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [leftWidth, setLeftWidth] = useState(340);
+  const [rightWidth, setRightWidth] = useState(340);
+
+  // Integrated top-center playback & bottom bar state
+  const [playbackOpen, setPlaybackOpen] = useState(false);
+  const [playbackSessionKey, setPlaybackSessionKey] = useState(0);
+  const [playbackVehicleId, setPlaybackVehicleId] = useState("");
+  const [playbackPreset, setPlaybackPreset] = useState<PlaybackPreset>("week");
+  const [playbackOverlay, setPlaybackOverlay] = useState<PlaybackOverlayState | null>(null);
 
   useEffect(() => {
     void Promise.resolve().then(() => setNowMs(Date.now()));
@@ -99,22 +160,6 @@ export default function TrackingPage() {
     return () => window.clearInterval(id);
   }, []);
 
-  // Panel sizing & collapse state
-  const [leftOpen, setLeftOpen] = useState(true);
-  const [leftWidth, setLeftWidth] = useState(330);
-  const [rightWidth, setRightWidth] = useState(390);
-
-  // Integrated bottom historical playback & trip route state
-  const [playbackOpen, setPlaybackOpen] = useState(false);
-  const [playbackSessionKey, setPlaybackSessionKey] = useState(0);
-  const [playbackVehicleId, setPlaybackVehicleId] = useState("");
-  const [playbackPreset, setPlaybackPreset] = useState<PlaybackPreset>("week");
-  const [playbackFrom, setPlaybackFrom] = useState("");
-  const [playbackTo, setPlaybackTo] = useState("");
-  const [playbackOverlay, setPlaybackOverlay] = useState<PlaybackOverlayState | null>(null);
-  const [tripRoute, setTripRoute] = useState<Array<[number, number]>>([]);
-
-  // Debounce search input (200ms) for 1000+ vehicle smoothness
   useEffect(() => {
     const t = window.setTimeout(() => setSearchQuery(searchInput), 200);
     return () => window.clearTimeout(t);
@@ -124,10 +169,17 @@ export default function TrackingPage() {
     try {
       const sp = new URLSearchParams(window.location.search);
       const q = sp.get("search");
+      const cfg = sp.get("config");
       if (q) {
         void Promise.resolve().then(() => {
           setSearchInput(q);
           setSearchQuery(q);
+        });
+      }
+      if (cfg === "tooltip" || cfg === "columns") {
+        void Promise.resolve().then(() => {
+          setPrefsTab(cfg);
+          setPrefsModalOpen(true);
         });
       }
     } catch {
@@ -144,6 +196,20 @@ export default function TrackingPage() {
   const { data: geofences = [], mutate: mutateGeofences } = useSWR<GeofenceOverlayItem[]>(
     "/api/settings/geofences",
     jsonFetcher,
+  );
+
+  const { data: prefs, mutate: mutatePrefs } = useSWR<TrackingPrefsPayload>(
+    "/api/tracking/preferences",
+    jsonFetcher,
+    { revalidateOnFocus: false },
+  );
+
+  const { data: trailData } = useSWR<{ coordinates?: Array<[number, number]> }>(
+    selectedVehicleId && !selectedVehicleId.startsWith("fallback-") && !playbackOpen
+      ? `/api/tracking/vehicles/${selectedVehicleId}/trail?limit=40`
+      : null,
+    jsonFetcher,
+    { revalidateOnFocus: false },
   );
 
   // Tenant-scoped WebSocket subscription with clean teardown
@@ -214,7 +280,6 @@ export default function TrackingPage() {
     [liveVehicles],
   );
 
-  // Filter option catalogs derived from real authorized records
   const filterOptions = useMemo(() => {
     const companies = new Set<string>();
     const branches = new Set<string>();
@@ -326,7 +391,6 @@ export default function TrackingPage() {
     nowMs,
   ]);
 
-  // 4-level hierarchy: Company -> Branch -> Vehicle Group -> Vehicle
   const hierarchy = useMemo(() => {
     const cMap = new Map<string, Map<string, Map<string, TrackingVehicle[]>>>();
     for (const v of filtered) {
@@ -361,7 +425,6 @@ export default function TrackingPage() {
 
   const handleSelectVehicle = useCallback((id: string) => {
     setSelectedVehicleId(id);
-    setTripRoute([]);
   }, []);
 
   const handleToggleChecked = useCallback((id: string) => {
@@ -384,27 +447,36 @@ export default function TrackingPage() {
     });
   }, []);
 
-  const handleOpenPlayback = useCallback(
-    (vehicleId: string, preset: PlaybackPreset = "week", from = "", to = "") => {
-      setPlaybackVehicleId(vehicleId);
-      setPlaybackPreset(preset);
-      setPlaybackFrom(from);
-      setPlaybackTo(to);
-      setPlaybackSessionKey((k) => k + 1);
-      setPlaybackOpen(true);
-    },
-    [],
-  );
+  const handleOpenPlayback = useCallback((vehicleId: string, preset: PlaybackPreset = "week") => {
+    setPlaybackVehicleId(vehicleId);
+    setPlaybackPreset(preset);
+    setPlaybackSessionKey((k) => k + 1);
+    setPlaybackOpen(true);
+    setPlaybackMenuOpen(false);
+  }, []);
 
   const handleOverlayChange = useCallback((state: PlaybackOverlayState) => {
     setPlaybackOverlay(state);
   }, []);
 
+  const savePrefs = async (patch: Partial<TrackingPrefsPayload>) => {
+    const headers = getAuthHeaders();
+    headers.set("Content-Type", "application/json");
+    const res = await fetch(`${API_BASE_URL}/api/tracking/preferences`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify(patch),
+    });
+    if (res.ok) {
+      await mutatePrefs();
+    }
+  };
+
   const startResizeLeft = (e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
     const startW = leftWidth;
-    const onMove = (ev: MouseEvent) => setLeftWidth(Math.max(260, Math.min(480, startW + (ev.clientX - startX))));
+    const onMove = (ev: MouseEvent) => setLeftWidth(Math.max(280, Math.min(440, startW + (ev.clientX - startX))));
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
@@ -417,7 +489,7 @@ export default function TrackingPage() {
     e.preventDefault();
     const startX = e.clientX;
     const startW = rightWidth;
-    const onMove = (ev: MouseEvent) => setRightWidth(Math.max(320, Math.min(540, startW - (ev.clientX - startX))));
+    const onMove = (ev: MouseEvent) => setRightWidth(Math.max(300, Math.min(500, startW - (ev.clientX - startX))));
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
@@ -494,22 +566,11 @@ export default function TrackingPage() {
 
   return (
     <AppShell
-      title="Unified Tracking Command Centre"
-      subtitle={`${vehicles.length} vehicles · ${wsConnected ? "WebSocket Live" : "SWR 10s polling"}${liveVehicles ? "" : " · Fallback preview"}`}
+      title="Live Fleet Tracking"
+      subtitle={`${vehicles.length} vehicles · ${wsConnected ? "WebSocket Live" : "SWR 10s polling"}${effectiveViewMode === "CUSTOMER_SIMPLE" ? " · Simple Mode" : ""}`}
       fullBleed
       actions={
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => handleOpenPlayback(selectedVehicleId || vehicles[0]?.id || "", "week")}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer ${
-              playbackOpen
-                ? "border-[#1D4ED8] bg-[#1D4ED8] text-white"
-                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#1E3354] dark:bg-[#10213A] dark:text-slate-100"
-            }`}
-          >
-            <Play className="h-3.5 w-3.5" /> Playback
-          </button>
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={handleSimulate}
@@ -522,8 +583,8 @@ export default function TrackingPage() {
         </div>
       }
     >
-      {/* Top Fleet Status Bar (Clickable Cards with Counts & %) */}
-      <div className="grid shrink-0 grid-cols-3 gap-1.5 border-b border-slate-200 bg-white px-3 py-2 sm:grid-cols-6 dark:border-[#1E3354] dark:bg-[#0B182C]">
+      {/* Top Fleet Status Bar */}
+      <div className="grid shrink-0 grid-cols-3 gap-1.5 border-b border-slate-200 bg-white px-3 py-1.5 sm:grid-cols-6 dark:border-[#1E3354] dark:bg-[#0B182C]">
         {STATUS_CARD_META.map((card) => {
           const count = statusCounts[card.key];
           const pct = statusCounts.ALL > 0 && card.key !== "ALL" ? `${((count / statusCounts.ALL) * 100).toFixed(1)}%` : "100%";
@@ -534,7 +595,7 @@ export default function TrackingPage() {
               type="button"
               onClick={() => setStatusFilter(card.key)}
               aria-pressed={active}
-              className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-all cursor-pointer ${
+              className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-left transition-all cursor-pointer ${
                 active
                   ? `ring-1 ${card.activeRing}`
                   : "border-slate-200 bg-slate-50/60 hover:bg-slate-100 dark:border-[#1E3354] dark:bg-[#10213A]/60"
@@ -549,13 +610,13 @@ export default function TrackingPage() {
                   {count.toLocaleString()}
                 </div>
               </div>
-              <span className="hidden text-[10px] font-mono font-medium text-slate-500 xl:inline">{pct}</span>
+              <span className="hidden font-mono text-[10px] font-medium text-slate-500 xl:inline">{pct}</span>
             </button>
           );
         })}
       </div>
 
-      {/* Unified Multi-Filter Toolbar (scrollable single row on mobile, wrapping neatly on desktop) */}
+      {/* Multi-Filter Toolbar */}
       <div className="flex shrink-0 flex-nowrap items-center gap-1.5 overflow-x-auto border-b border-slate-200 bg-slate-50/90 px-3 py-1.5 text-[11px] lg:flex-wrap lg:overflow-x-visible dark:border-[#1E3354] dark:bg-[#0F1E35]">
         {!leftOpen && (
           <button
@@ -569,7 +630,7 @@ export default function TrackingPage() {
           </button>
         )}
 
-        <div className="relative min-w-[200px] flex-1 max-w-[300px]">
+        <div className="relative min-w-[240px] flex-1 max-w-[360px]">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
           <input
             ref={searchInputRef}
@@ -577,27 +638,27 @@ export default function TrackingPage() {
             aria-label="Search fleet vehicles"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Plate, IMEI, VIN, model, SIM, serial, driver..."
+            placeholder="Search by IMEI, VIN, Registration, Object Model, SIM Number, etc."
             className="w-full rounded-md border border-slate-200 bg-white py-1 pl-8 pr-2 text-[11px] text-slate-900 dark:border-[#1E3354] dark:bg-[#10213A] dark:text-slate-100"
           />
         </div>
 
-        <select aria-label="Filter by company" value={companyFilter} onChange={(e) => setCompanyFilter(e.target.value)} className="max-w-[140px] rounded-md border border-slate-200 bg-white px-2 py-1 dark:border-[#1E3354] dark:bg-[#10213A]">
+        <select aria-label="Filter by company" value={companyFilter} onChange={(e) => setCompanyFilter(e.target.value)} className="shrink-0 max-w-[135px] rounded-md border border-slate-200 bg-white px-2 py-1 dark:border-[#1E3354] dark:bg-[#10213A]">
           <option value="">All Companies</option>
           {filterOptions.companies.map((c) => <option key={c} value={c}>{c}</option>)}
         </select>
 
-        <select aria-label="Filter by branch" value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} className="max-w-[140px] rounded-md border border-slate-200 bg-white px-2 py-1 dark:border-[#1E3354] dark:bg-[#10213A]">
+        <select aria-label="Filter by branch" value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} className="shrink-0 max-w-[135px] rounded-md border border-slate-200 bg-white px-2 py-1 dark:border-[#1E3354] dark:bg-[#10213A]">
           <option value="">All Branches</option>
           {filterOptions.branches.map((b) => <option key={b} value={b}>{b}</option>)}
         </select>
 
-        <select aria-label="Filter by vehicle group" value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)} className="max-w-[130px] rounded-md border border-slate-200 bg-white px-2 py-1 dark:border-[#1E3354] dark:bg-[#10213A]">
+        <select aria-label="Filter by vehicle group" value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)} className="shrink-0 max-w-[125px] rounded-md border border-slate-200 bg-white px-2 py-1 dark:border-[#1E3354] dark:bg-[#10213A]">
           <option value="">All Groups</option>
           {filterOptions.groups.map((g) => <option key={g} value={g}>{g}</option>)}
         </select>
 
-        <select aria-label="Filter by connectivity" value={connectivityFilter} onChange={(e) => setConnectivityFilter(e.target.value as ConnectivityFilter)} className="rounded-md border border-slate-200 bg-white px-2 py-1 dark:border-[#1E3354] dark:bg-[#10213A]">
+        <select aria-label="Filter by connectivity" value={connectivityFilter} onChange={(e) => setConnectivityFilter(e.target.value as ConnectivityFilter)} className="shrink-0 rounded-md border border-slate-200 bg-white px-2 py-1 dark:border-[#1E3354] dark:bg-[#10213A]">
           <option value="ALL">All Devices</option>
           <option value="ONLINE">Online</option>
           <option value="OFFLINE">Offline</option>
@@ -605,51 +666,44 @@ export default function TrackingPage() {
           <option value="STALE">Stale (&gt;15m)</option>
         </select>
 
-        <select aria-label="Filter by driver" value={driverFilter} onChange={(e) => setDriverFilter(e.target.value)} className="max-w-[130px] rounded-md border border-slate-200 bg-white px-2 py-1 dark:border-[#1E3354] dark:bg-[#10213A]">
+        <select aria-label="Filter by driver" value={driverFilter} onChange={(e) => setDriverFilter(e.target.value)} className="shrink-0 max-w-[125px] rounded-md border border-slate-200 bg-white px-2 py-1 dark:border-[#1E3354] dark:bg-[#10213A]">
           <option value="">All Drivers</option>
           {filterOptions.drivers.map((d) => <option key={d} value={d}>{d}</option>)}
         </select>
 
-        <select aria-label="Filter by geofence" value={geofenceFilterId} onChange={(e) => setGeofenceFilterId(e.target.value)} className="max-w-[130px] rounded-md border border-slate-200 bg-white px-2 py-1 dark:border-[#1E3354] dark:bg-[#10213A]">
+        <select aria-label="Filter by geofence" value={geofenceFilterId} onChange={(e) => setGeofenceFilterId(e.target.value)} className="shrink-0 max-w-[125px] rounded-md border border-slate-200 bg-white px-2 py-1 dark:border-[#1E3354] dark:bg-[#10213A]">
           <option value="">All Geofences</option>
           {geofences.map((gf) => <option key={gf.id} value={gf.id}>{gf.name}</option>)}
         </select>
 
         {hasActiveFilter && (
-          <button type="button" onClick={resetAllFilters} className="rounded px-2 py-1 font-semibold text-[#1D4ED8] hover:underline cursor-pointer">
+          <button type="button" onClick={resetAllFilters} className="shrink-0 rounded px-2 py-1 font-semibold text-[#1D4ED8] hover:underline cursor-pointer">
             Reset
           </button>
         )}
 
-        <div className="ml-auto flex items-center gap-1">
-          <button
-            type="button"
-            title="Refresh telemetry"
-            aria-label="Refresh telemetry"
-            onClick={() => void mutate()}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 font-medium text-slate-700 hover:bg-slate-100 dark:border-[#1E3354] dark:bg-[#10213A] dark:text-slate-200 cursor-pointer"
-          >
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <button type="button" title="Refresh" aria-label="Refresh telemetry" onClick={() => void mutate()} className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-slate-100 cursor-pointer dark:border-[#1E3354] dark:bg-[#10213A] dark:text-slate-200">
             <RefreshCw className={`h-3 w-3 ${isValidating ? "animate-spin" : ""}`} />
           </button>
-          <button
-            type="button"
-            title="Export filtered vehicles CSV"
-            aria-label="Export filtered vehicles CSV"
-            onClick={handleExportCsv}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 font-semibold text-slate-700 hover:bg-slate-100 dark:border-[#1E3354] dark:bg-[#10213A] dark:text-slate-200 cursor-pointer"
-          >
+          <button type="button" title="Export CSV" aria-label="Export filtered vehicles CSV" onClick={handleExportCsv} className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer dark:border-[#1E3354] dark:bg-[#10213A] dark:text-slate-200">
             <Download className="h-3 w-3" /> Export
           </button>
         </div>
       </div>
 
-      {/* Main Split Workspace: Left Tree | Resizer | Central Live Map | Resizer | Docked Right Details Panel */}
+      {/* 3-Pane Unified Workspace: Left Tree | Center Map (+ Top-Center Playback & Tool Rail) | Right Widget Rail */}
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         {leftOpen && (
           <>
             <TrackingTree
               loading={loadingVehicles && !liveVehicles}
               widthPx={leftWidth}
+              columnPrefs={prefs?.treeColumns ?? DEFAULT_TREE_COLS}
+              onOpenColumns={() => {
+                setPrefsTab("columns");
+                setPrefsModalOpen(true);
+              }}
               onCollapse={() => setLeftOpen(false)}
               sortBy={sortBy}
               onSortByChange={setSortBy}
@@ -680,97 +734,200 @@ export default function TrackingPage() {
           </>
         )}
 
-        <section ref={mapHostRef} className="relative min-h-[380px] flex-1 bg-slate-100">
-          <LiveMap
-            vehicles={filtered}
-            geofences={geofences}
-            showGeofences={showGeofences}
-            mapLayer={mapLayer}
-            selectedVehicleId={selectedVehicleId}
-            checkedIds={checkedIds}
-            tripRoute={tripRoute}
-            playbackOverlay={playbackOverlay}
-            isDrawerOpen={false}
-            onSelectVehicle={handleSelectVehicle}
-            fitTrigger={fitTrigger}
+        {/* Center Map + Playback Stack */}
+        <div className="flex min-h-[380px] min-w-0 flex-1 flex-col">
+          <section ref={mapHostRef} className="relative flex-1 bg-slate-100">
+            <LiveMap
+              vehicles={filtered}
+              geofences={geofences}
+              showGeofences={showGeofences}
+              mapLayer={mapLayer}
+              selectedVehicleId={selectedVehicleId}
+              checkedIds={checkedIds}
+              tripRoute={trailData?.coordinates ?? []}
+              playbackOverlay={playbackOverlay}
+              tooltipWidgets={prefs?.tooltipWidgets}
+              followCamera={followCamera}
+              onManualPan={() => setFollowCamera(false)}
+              isDrawerOpen={false}
+              onSelectVehicle={handleSelectVehicle}
+              fitTrigger={fitTrigger}
+            />
+
+            {/* TOP-CENTER Floating Blue Playback Pill + Dropdown */}
+            <div className="absolute top-3 left-1/2 z-20 -translate-x-1/2">
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setPlaybackMenuOpen((o) => !o)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-1.5 text-xs font-bold text-white shadow-lg transition-colors hover:bg-blue-700 cursor-pointer"
+                >
+                  <Play className="h-3.5 w-3.5 fill-white" /> Playback
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </button>
+                {playbackMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Playback time range"
+                    className="absolute left-1/2 mt-1.5 w-44 -translate-x-1/2 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 text-xs shadow-xl dark:border-[#1E3354] dark:bg-[#0B182C]"
+                  >
+                    {PLAYBACK_PRESET_ITEMS.map((item) => (
+                      <button
+                        key={item.key}
+                        type="button"
+                        role="menuitem"
+                        onClick={() =>
+                          handleOpenPlayback(
+                            selectedVehicleId || vehicles[0]?.id || "",
+                            item.key,
+                          )
+                        }
+                        className="flex w-full items-center justify-between px-3 py-1.5 text-left font-medium text-slate-700 hover:bg-blue-50 hover:text-[#1D4ED8] cursor-pointer dark:text-slate-200 dark:hover:bg-[#10213A]"
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {followCamera && selectedVehicle && (
+              <div className="absolute top-14 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#1D4ED8] px-3 py-1 text-[10.5px] font-semibold text-white shadow-md">
+                Following {selectedVehicle.registrationNumber} · drag map to release
+              </div>
+            )}
+
+            {/* Right-Edge Tool Rail (Full Parity) */}
+            <div className="absolute top-3 right-3 z-10 flex flex-col gap-1 rounded-xl border border-slate-200 bg-white/95 p-1 shadow-md backdrop-blur-md">
+              <button type="button" title="Search Vehicles" aria-label="Focus vehicle search" onClick={() => searchInputRef.current?.focus()} className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer">
+                <Search className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                title={`Map Layer: ${mapLayer}`}
+                aria-label={`Cycle map layer (current: ${mapLayer})`}
+                onClick={() => setMapLayer((l) => (l === "voyager" ? "satellite" : l === "satellite" ? "light" : l === "light" ? "dark" : "voyager"))}
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <Layers className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                title={audioMuted ? "Alert Audio Off" : "Alert Audio On"}
+                aria-label="Toggle alert audio"
+                onClick={() => setAudioMuted((m) => !m)}
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                {audioMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5 text-[#1D4ED8]" />}
+              </button>
+              <button type="button" title="Toggle Geofences" aria-label="Toggle geofences" onClick={() => setShowGeofences((s) => !s)} className={`flex h-7 w-7 items-center justify-center rounded-lg cursor-pointer ${showGeofences ? "bg-[#0B1E3B] text-white" : "text-slate-700 hover:bg-slate-100"}`}>
+                <MapIcon className="h-3.5 w-3.5" />
+              </button>
+              <button type="button" title="Create Geofence" aria-label="Create Geofence" onClick={() => setGeofenceModalOpen(true)} className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer">
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                title="Share Live Tracking Link"
+                aria-label="Share live tracking link"
+                onClick={() => {
+                  if (selectedVehicle) setShareModalOpen(true);
+                  else void navigator.clipboard?.writeText(window.location.href);
+                }}
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+              </button>
+              <Link href="/drivers" title="Drivers" aria-label="Drivers directory" className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100">
+                <UserCheck className="h-3.5 w-3.5" />
+              </Link>
+              <button type="button" title="Fit Fleet" aria-label="Fit fleet bounds" onClick={() => setFitTrigger((c) => c + 1)} className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer">
+                <Crosshair className="h-3.5 w-3.5" />
+              </button>
+              <button type="button" title="Fullscreen" aria-label="Toggle fullscreen" onClick={handleFullscreen} className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer">
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </section>
+
+          {/* Expandable Timeline Bar Sliding Directly Underneath the Map */}
+          <TrackingPlaybackBar
+            key={playbackSessionKey}
+            open={playbackOpen}
+            vehicles={vehicles}
+            vehicleId={playbackVehicleId}
+            initialPreset={playbackPreset}
+            onVehicleIdChange={setPlaybackVehicleId}
+            onClose={() => setPlaybackOpen(false)}
+            onOverlayChange={handleOverlayChange}
           />
+        </div>
 
-          <div className="absolute top-4 right-4 z-10 flex flex-col gap-1.5 rounded-xl border border-slate-200 bg-white/95 p-1.5 shadow-md backdrop-blur-md">
-            <button type="button" title="Search Vehicles" onClick={() => searchInputRef.current?.focus()} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer">
-              <Search className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              title={`Map Layer: ${mapLayer} (click to cycle street / satellite / light / dark)`}
-              aria-label={`Cycle map layer (current: ${mapLayer})`}
-              onClick={() =>
-                setMapLayer((l) =>
-                  l === "voyager" ? "satellite" : l === "satellite" ? "light" : l === "light" ? "dark" : "voyager",
-                )
-              }
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer"
-            >
-              <Layers className="h-4 w-4" />
-            </button>
-            <button type="button" title="Toggle Geofences" onClick={() => setShowGeofences((s) => !s)} className={`flex h-8 w-8 items-center justify-center rounded-lg cursor-pointer ${showGeofences ? "bg-[#0B1E3B] text-white" : "text-slate-700 hover:bg-slate-100"}`}>
-              <MapIcon className="h-4 w-4" />
-            </button>
-            <button type="button" title="Create Geofence" aria-label="Create Geofence" onClick={() => setGeofenceModalOpen(true)} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer">
-              <Plus className="h-4 w-4" />
-            </button>
-            <button type="button" title="Copy Share Link" onClick={() => void navigator.clipboard?.writeText(window.location.href)} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer">
-              <Share2 className="h-4 w-4" />
-            </button>
-            <button type="button" title="Fit Fleet" onClick={() => setFitTrigger((c) => c + 1)} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer">
-              <Crosshair className="h-4 w-4" />
-            </button>
-            <button type="button" title="Fullscreen" onClick={handleFullscreen} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer">
-              <Maximize2 className="h-4 w-4" />
-            </button>
-          </div>
-
-          <GeofenceModal
-            open={geofenceModalOpen}
-            geofences={geofences as never}
-            onClose={() => setGeofenceModalOpen(false)}
-            onSaved={() => void mutateGeofences()}
-          />
-        </section>
-
+        {/* Right Resizable Selected-Vehicle Widget Rail */}
         {selectedVehicle && (
           <>
             <div
               role="separator"
               aria-orientation="vertical"
-              aria-label="Resize right details panel"
+              aria-label="Resize right widget rail"
               onMouseDown={startResizeRight}
               className="hidden w-1 shrink-0 cursor-col-resize bg-slate-200/70 transition-colors hover:bg-[#1D4ED8] lg:block dark:bg-[#1E3354]"
             />
-            <VehicleDetailsDrawer
+            <VehicleWidgetRail
               vehicle={selectedVehicle}
               widthPx={rightWidth}
-              nowMs={nowMs}
-              onClose={() => setSelectedVehicleId(null)}
-              onOpenPlayback={(vid, preset, from, to) => handleOpenPlayback(vid, preset ?? "week", from ?? "", to ?? "")}
-              onSelectTripRoute={(coords) => setTripRoute(coords)}
+              viewMode={effectiveViewMode}
+              followCamera={followCamera}
+              railOrder={prefs?.railWidgets ?? [...DEFAULT_RAIL_ORDER]}
+              hiddenWidgets={prefs?.hiddenRailWidgets ?? []}
+              onToggleFollow={() => setFollowCamera((f) => !f)}
+              onOpenShare={() => setShareModalOpen(true)}
+              onOpenSettings={() => {
+                setPrefsTab("tooltip");
+                setPrefsModalOpen(true);
+              }}
+              onOpenPlayback={(vid) => handleOpenPlayback(vid, "week")}
+              onUpdateRailPrefs={(railWidgets, hiddenRailWidgets) =>
+                void savePrefs({ railWidgets, hiddenRailWidgets })
+              }
+              onClose={() => {
+                setSelectedVehicleId(null);
+                setFollowCamera(false);
+              }}
               onVehicleMutated={() => void mutate()}
             />
           </>
         )}
       </div>
 
-      {/* Expandable Bottom Historical Playback Engine (inside SAME workspace) */}
-      <TrackingPlaybackBar
-        key={playbackSessionKey}
-        open={playbackOpen}
-        vehicles={vehicles}
-        vehicleId={playbackVehicleId}
-        initialPreset={playbackPreset}
-        initialFrom={playbackFrom}
-        initialTo={playbackTo}
-        onVehicleIdChange={setPlaybackVehicleId}
-        onClose={() => setPlaybackOpen(false)}
-        onOverlayChange={handleOverlayChange}
+      <GeofenceModal
+        open={geofenceModalOpen}
+        geofences={geofences as never}
+        onClose={() => setGeofenceModalOpen(false)}
+        onSaved={() => void mutateGeofences()}
+      />
+
+      {selectedVehicle && (
+        <ShareVehicleModal
+          open={shareModalOpen}
+          vehicleId={selectedVehicle.id}
+          plate={selectedVehicle.registrationNumber}
+          latitude={selectedVehicle.latitude}
+          longitude={selectedVehicle.longitude}
+          onClose={() => setShareModalOpen(false)}
+        />
+      )}
+
+      <TrackingPreferencesModal
+        key={`${prefsTab}-${prefsModalOpen}`}
+        open={prefsModalOpen}
+        initialTab={prefsTab}
+        tooltipWidgets={prefs?.tooltipWidgets ?? ["status", "speed", "driverInfo", "locationAddress", "geofence", "fuel"]}
+        treeColumns={prefs?.treeColumns ?? DEFAULT_TREE_COLS}
+        maxTooltipWidgets={prefs?.maxTooltipWidgets ?? 12}
+        onClose={() => setPrefsModalOpen(false)}
+        onSave={async (next) => savePrefs(next)}
       />
     </AppShell>
   );

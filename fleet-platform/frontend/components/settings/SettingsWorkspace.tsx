@@ -2066,6 +2066,21 @@ export function SettingsWorkspace({ initialTab = "general" }: { initialTab?: Set
 
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
                   <div>
+                    <div className="font-semibold text-slate-900">Object Display Preferences</div>
+                    <div className="text-slate-500">Configure map Tooltip Widget fields (26 options) and Object Tree Choose Columns</div>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <Link href="/tracking?config=tooltip" className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-[#0B1E3B] hover:text-white">
+                      Tooltip Widget
+                    </Link>
+                    <Link href="/tracking?config=columns" className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-[#0B1E3B] hover:text-white">
+                      Choose Columns
+                    </Link>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+                  <div>
                     <div className="font-semibold text-slate-900">Application View Mode</div>
                     <div className="text-slate-500">Standard hides settings/pairing/developer tools; Premium shows full workspace</div>
                   </div>
