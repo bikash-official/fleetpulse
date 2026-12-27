@@ -168,6 +168,11 @@ export default function TrackingPage() {
   useEffect(() => {
     try {
       const sp = new URLSearchParams(window.location.search);
+      const share = sp.get("share");
+      if (share) {
+        window.location.replace(`/share/${encodeURIComponent(share)}`);
+        return;
+      }
       const q = sp.get("search");
       const cfg = sp.get("config");
       if (q) {

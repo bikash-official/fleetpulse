@@ -62,7 +62,7 @@ describe('TrackingWorkspaceController', () => {
     const ctrl = new TrackingWorkspaceController(prisma, {} as DashboardService, {} as ViewModeService);
     process.env.FRONTEND_ORIGIN = 'http://localhost:3000,https://example.invalid';
     const link = await ctrl.createShareLink('t-au', 'v-1', { expiresHours: 4, include: { location: true, driver: true, mobile: false } });
-    expect(link.shareUrl.startsWith('http://localhost:3000/tracking?share=')).toBe(true);
+    expect(link.shareUrl.startsWith('http://localhost:3000/share/')).toBe(true);
     expect(link.shareUrl.includes(',')).toBe(false);
     expect(link.qrDataUrl.startsWith('data:image/png;base64,')).toBe(true);
 

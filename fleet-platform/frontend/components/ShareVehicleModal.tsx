@@ -49,8 +49,12 @@ export function ShareVehicleModal({
         body: JSON.stringify({ expiresHours, include }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as { shareUrl: string; qrDataUrl: string; expiresAt: string };
-      setResult(data);
+      const data = (await res.json()) as { token?: string; shareUrl: string; qrDataUrl: string; expiresAt: string };
+      // Always guarantee public viewer URL format /share/<token>
+      const normalizedUrl = data.token
+        ? `${window.location.origin}/share/${encodeURIComponent(data.token)}`
+        : data.shareUrl.replace(/\/tracking\?share=([^&]+)/, "/share/$1");
+      setResult({ ...data, shareUrl: normalizedUrl });
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to generate share link.");
     } finally {

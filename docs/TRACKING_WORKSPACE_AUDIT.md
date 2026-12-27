@@ -1,7 +1,7 @@
 # FleetPulse Tracking Workspace Audit (Phase 0)
 
-**Date:** 2026-12-27  
-**Branch:** `feat/enterprise-operations-and-backoffice`  
+**Date:** 2026-12-27
+**Branch:** `feat/enterprise-operations-and-backoffice`
 **Verified Baseline:** `484e6d0` (descendant of `a4cb358`; `14/14` migrations; `957` benchmark exact: `144 / 22 / 611 / 173 / 7`, `81.19%` availability, `22` immobilized, `4` faulty, `176` alerts, `9/9/9` inactive buckets).
 
 ## 1. Existing Assets vs Reference Parity vs Decision

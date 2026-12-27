@@ -749,7 +749,7 @@ export class TrackingWorkspaceController {
       .split(',')[0]
       .trim()
       .replace(/\/+$/, '');
-    const shareUrl = `${baseOrigin}/tracking?share=${encodeURIComponent(token)}`;
+    const shareUrl = `${baseOrigin}/share/${encodeURIComponent(token)}`;
     const qrDataUrl = await QRCode.toDataURL(shareUrl, { width: 220, margin: 1 });
 
     const auditUserId = await resolveAuditUserId(this.prisma, tenantId, user?.userId);
@@ -818,6 +818,7 @@ export class TrackingWorkspaceController {
             },
           }
         : {}),
+      ...(inc.eta ? { eta: null } : {}),
       ...(inc.regions ? { region: { company: vehicle.companyName, branch: vehicle.branchName } } : {}),
       ...(inc.tripHistory
         ? {
