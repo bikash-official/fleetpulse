@@ -8,6 +8,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type {
   LocationPacketPayload,
@@ -18,13 +19,25 @@ import type {
 } from './telemetry.types.js';
 
 const KNOTS_TO_KMH = 1.852;
+const OTP_TTL_MS = 5 * 60_000;
+
+interface StoredOtpChallenge {
+  tenantId: string;
+  vehicleId: string;
+  commandType: string;
+  codeHash: string;
+  expiresAt: number;
+  used: boolean;
+}
 
 @Injectable()
 export class TelemetryEngineService {
   private readonly logger = new Logger(TelemetryEngineService.name);
   private readonly baseUrl: string;
   private readonly ingestUrl: string;
-  private readonly authHeader: string;
+  private readonly authHeader: string | null;
+  private readonly configured: boolean;
+  private readonly otpChallenges = new Map<string, StoredOtpChallenge>();
 
   constructor(private readonly prisma: PrismaService) {
     this.baseUrl = (
@@ -34,12 +47,26 @@ export class TelemetryEngineService {
       process.env.TELEMETRY_INGEST_URL ?? 'http://localhost:5055'
     ).replace(/\/+$/, '');
 
-    const username = process.env.TELEMETRY_ENGINE_USER ?? 'admin';
-    const password = process.env.TELEMETRY_ENGINE_PASSWORD ?? 'admin';
-    const encoded = Buffer.from(`${username}:${password}`, 'utf8').toString(
-      'base64',
-    );
-    this.authHeader = `Basic ${encoded}`;
+    const username = process.env.TELEMETRY_ENGINE_USER?.trim() ?? '';
+    const password = process.env.TELEMETRY_ENGINE_PASSWORD?.trim() ?? '';
+    if (username && password) {
+      const encoded = Buffer.from(`${username}:${password}`, 'utf8').toString(
+        'base64',
+      );
+      this.authHeader = `Basic ${encoded}`;
+      this.configured = true;
+    } else {
+      this.authHeader = null;
+      this.configured = false;
+      this.logger.warn(
+        'TELEMETRY_ENGINE_USER/PASSWORD not configured; upstream telemetry bridge calls are disabled until configured via environment variables.',
+      );
+    }
+  }
+
+  private maskTail(val?: string | null): string | null {
+    if (!val || val === 'UNASSIGNED') return null;
+    return val.length > 6 ? `••••${val.slice(-4)}` : '••••';
   }
 
   /**
@@ -50,6 +77,11 @@ export class TelemetryEngineService {
     path: string,
     init: RequestInit = {},
   ): Promise<T> {
+    if (!this.configured || !this.authHeader) {
+      throw new BadGatewayException(
+        'FleetPulse Telemetry Engine credentials are not configured.',
+      );
+    }
     const url = `${this.baseUrl}${path}`;
     const headers = new Headers(init.headers);
     headers.set('Authorization', this.authHeader);
@@ -95,23 +127,166 @@ export class TelemetryEngineService {
   /**
    * Checks connectivity to the telemetry engine server endpoint.
    */
-  async checkHealth(): Promise<{ online: boolean; checkedAt: string }> {
+  /**
+   * Executes a real non-cached health probe against the upstream telemetry engine.
+   * Never reports CONNECTED solely from an unauthenticated /api/server HTTP 200.
+   */
+  async checkHealth(): Promise<{
+    status:
+      | 'CONNECTED'
+      | 'AUTHENTICATION_REQUIRED'
+      | 'CONFIGURATION_ERROR'
+      | 'CONNECTION_FAILED'
+      | 'DEGRADED'
+      | 'DISABLED';
+    online: boolean;
+    configured: boolean;
+    authReady: boolean;
+    version: string | null;
+    newServer: boolean | null;
+    registrationEnabled: boolean | null;
+    latencyMs: number | null;
+    detail: string;
+    checkedAt: string;
+  }> {
+    const checkedAt = new Date().toISOString();
+    if (process.env.DISABLE_TELEMETRY_ENGINE === 'true') {
+      return {
+        status: 'DISABLED',
+        online: false,
+        configured: this.configured,
+        authReady: false,
+        version: null,
+        newServer: null,
+        registrationEnabled: null,
+        latencyMs: null,
+        detail: 'Upstream telemetry engine bridge disabled via DISABLE_TELEMETRY_ENGINE=true.',
+        checkedAt,
+      };
+    }
+
+    const t0 = performance.now();
     try {
       const response = await fetch(`${this.baseUrl}/api/server`, {
         headers: {
-          Authorization: this.authHeader,
+          ...(this.authHeader ? { Authorization: this.authHeader } : {}),
           Accept: 'application/json',
         },
         signal: AbortSignal.timeout(4000),
       });
-      return {
-        online: response.ok,
-        checkedAt: new Date().toISOString(),
+      const latencyMs = Number((performance.now() - t0).toFixed(1));
+      if (!response.ok) {
+        return {
+          status: 'DEGRADED',
+          online: false,
+          configured: this.configured,
+          authReady: false,
+          version: null,
+          newServer: null,
+          registrationEnabled: null,
+          latencyMs,
+          detail: `Upstream /api/server responded with HTTP ${response.status}.`,
+          checkedAt,
+        };
+      }
+
+      const meta = (await response.json().catch(() => ({}))) as {
+        version?: string;
+        newServer?: boolean;
+        registration?: boolean;
       };
+
+      if (!this.configured || !this.authHeader) {
+        return {
+          status: 'CONFIGURATION_ERROR',
+          online: true,
+          configured: false,
+          authReady: false,
+          version: meta.version ?? null,
+          newServer: typeof meta.newServer === 'boolean' ? meta.newServer : null,
+          registrationEnabled: typeof meta.registration === 'boolean' ? meta.registration : null,
+          latencyMs,
+          detail: 'Server reachable, but TELEMETRY_ENGINE_USER/PASSWORD are not configured.',
+          checkedAt,
+        };
+      }
+
+      try {
+        const authCheck = await fetch(`${this.baseUrl}/api/devices`, {
+          headers: {
+            Authorization: this.authHeader,
+            Accept: 'application/json',
+          },
+          signal: AbortSignal.timeout(4000),
+        });
+        if (authCheck.ok) {
+          return {
+            status: 'CONNECTED',
+            online: true,
+            configured: true,
+            authReady: true,
+            version: meta.version ?? null,
+            newServer: typeof meta.newServer === 'boolean' ? meta.newServer : null,
+            registrationEnabled: typeof meta.registration === 'boolean' ? meta.registration : null,
+            latencyMs,
+            detail: 'Authenticated telemetry engine API verified.',
+            checkedAt,
+          };
+        }
+        if (authCheck.status === 401 || authCheck.status === 403) {
+          return {
+            status: 'AUTHENTICATION_REQUIRED',
+            online: true,
+            configured: true,
+            authReady: false,
+            version: meta.version ?? null,
+            newServer: typeof meta.newServer === 'boolean' ? meta.newServer : null,
+            registrationEnabled: typeof meta.registration === 'boolean' ? meta.registration : null,
+            latencyMs,
+            detail: meta.newServer
+              ? 'Traccar server awaits first-admin initialization on :8082; /api/devices returned HTTP 401.'
+              : `Upstream /api/devices rejected configured credentials (HTTP ${authCheck.status}).`,
+            checkedAt,
+          };
+        }
+        return {
+          status: 'DEGRADED',
+          online: true,
+          configured: true,
+          authReady: false,
+          version: meta.version ?? null,
+          newServer: typeof meta.newServer === 'boolean' ? meta.newServer : null,
+          registrationEnabled: typeof meta.registration === 'boolean' ? meta.registration : null,
+          latencyMs,
+          detail: `Upstream /api/devices returned HTTP ${authCheck.status}.`,
+          checkedAt,
+        };
+      } catch {
+        return {
+          status: 'DEGRADED',
+          online: true,
+          configured: true,
+          authReady: false,
+          version: meta.version ?? null,
+          newServer: typeof meta.newServer === 'boolean' ? meta.newServer : null,
+          registrationEnabled: typeof meta.registration === 'boolean' ? meta.registration : null,
+          latencyMs,
+          detail: 'Server /api/server reachable, but authenticated /api/devices probe failed.',
+          checkedAt,
+        };
+      }
     } catch {
       return {
+        status: 'CONNECTION_FAILED',
         online: false,
-        checkedAt: new Date().toISOString(),
+        configured: this.configured,
+        authReady: false,
+        version: null,
+        newServer: null,
+        registrationEnabled: null,
+        latencyMs: null,
+        detail: 'Unable to reach upstream telemetry engine server endpoint.',
+        checkedAt,
       };
     }
   }
@@ -383,18 +558,108 @@ export class TelemetryEngineService {
     }
   }
 
+  private hashOtp(code: string): string {
+    return createHash('sha256').update(code.trim()).digest('hex');
+  }
+
+  private async resolveAuditUserId(tenantId: string, userId?: string | null): Promise<string | null> {
+    if (!userId) return null;
+    const found = await this.prisma.user.findFirst({ where: { id: userId, tenantId }, select: { id: true } });
+    return found?.id ?? null;
+  }
+
+  /**
+   * Issues a short-lived, single-use 6-digit OTP challenge bound to tenant, vehicle, and command.
+   * Never pretends an SMS was delivered externally when SMS providers are unconfigured/mocked.
+   */
+  async issueCommandOtp(
+    tenantId: string,
+    vehicleId: string,
+    commandType: string,
+    requestedBy?: { userId?: string; email?: string },
+  ) {
+    const vehicle = await this.prisma.vehicle.findFirst({
+      where: { id: vehicleId, tenantId, deletedAt: null },
+      include: { gpsDevice: true },
+    });
+    if (!vehicle) {
+      throw new NotFoundException('Vehicle not found within the active tenant workspace.');
+    }
+    const cleanCmd = String(commandType ?? '').trim();
+    if (!cleanCmd) throw new BadRequestException('commandType is required.');
+
+    // Prune expired challenges
+    const now = Date.now();
+    for (const [k, v] of this.otpChallenges.entries()) {
+      if (v.expiresAt <= now || v.used) this.otpChallenges.delete(k);
+    }
+
+    const challengeId = `otp_${randomBytes(12).toString('hex')}`;
+    const code = String(randomInt(100000, 999999));
+    this.otpChallenges.set(challengeId, {
+      tenantId,
+      vehicleId: vehicle.id,
+      commandType: cleanCmd,
+      codeHash: this.hashOtp(code),
+      expiresAt: now + OTP_TTL_MS,
+      used: false,
+    });
+
+    const auditUserId = await this.resolveAuditUserId(tenantId, requestedBy?.userId);
+    await this.prisma.auditLog.create({
+      data: {
+        tenantId,
+        userId: auditUserId,
+        userEmail: requestedBy?.email ?? 'operator',
+        action: 'COMMAND_OTP_ISSUED',
+        entity: 'Vehicle',
+        entityId: vehicle.id,
+        meta: {
+          challengeId,
+          commandType: cleanCmd,
+          deviceOnline: Boolean(vehicle.gpsDevice?.isOnline),
+          speedKmh: vehicle.lastSpeedKmh,
+        },
+      },
+    });
+
+    const isProd = process.env.NODE_ENV === 'production';
+    return {
+      challengeId,
+      vehicleId: vehicle.id,
+      registrationNumber: vehicle.registrationNumber,
+      commandType: cleanCmd,
+      expiresInSec: Math.round(OTP_TTL_MS / 1000),
+      deviceOnline: Boolean(vehicle.gpsDevice?.isOnline),
+      speedKmh: vehicle.lastSpeedKmh,
+      movingWarning: cleanCmd === 'engineStop' && vehicle.lastSpeedKmh >= 5,
+      deliveryMode: isProd ? 'EXTERNAL_SMS_REQUIRED' : 'LOCAL_CHALLENGE_DEV',
+      ...(isProd ? {} : { devPreviewCode: code }),
+      note: isProd
+        ? 'External SMS OTP delivery is not active yet. Configure an authorized SMS provider before live production relay commands.'
+        : 'Local verification code generated for non-production testing (SMS provider is mocked).',
+    };
+  }
+
   /**
    * Sends a remote telemetry command (e.g., engineStop, engineResume, positionSingle)
-   * strictly scoped to a vehicle owned by tenantId.
+   * strictly scoped to a vehicle owned by tenantId, with safety & OTP checks.
    */
   async sendCommand(
     tenantId: string,
     vehicleId: string,
     commandType: string,
     notes?: string,
+    requestedBy?: string,
+    options?: {
+      challengeId?: string;
+      otpCode?: string;
+      confirmMovingOverride?: boolean;
+      userId?: string;
+    },
   ) {
     const vehicle = await this.prisma.vehicle.findFirst({
-      where: { id: vehicleId, tenantId },
+      where: { id: vehicleId, tenantId, deletedAt: null },
       include: { gpsDevice: true },
     });
 
@@ -404,8 +669,50 @@ export class TelemetryEngineService {
       );
     }
 
+    // Operational safety gate: block immobilization on moving vehicles unless explicitly overridden with reason
+    if (
+      commandType === 'engineStop' &&
+      vehicle.lastSpeedKmh >= 5 &&
+      !options?.confirmMovingOverride
+    ) {
+      throw new BadRequestException(
+        `Safety block: ${vehicle.registrationNumber} last reported ${vehicle.lastSpeedKmh.toFixed(1)} km/h. Confirm emergency override with reason before submitting immobilization.`,
+      );
+    }
+
+    // Single-use OTP verification when challenge supplied or REQUIRE_COMMAND_OTP=true
+    const requireOtp =
+      process.env.REQUIRE_COMMAND_OTP === 'true' &&
+      (commandType === 'engineStop' || commandType === 'engineResume');
+    let otpVerified = false;
+    if (requireOtp || options?.challengeId) {
+      if (!options?.challengeId || !options?.otpCode) {
+        throw new BadRequestException('Valid OTP challengeId and 6-digit otpCode are required.');
+      }
+      const ch = this.otpChallenges.get(options.challengeId);
+      if (
+        !ch ||
+        ch.used ||
+        ch.expiresAt <= Date.now() ||
+        ch.tenantId !== tenantId ||
+        ch.vehicleId !== vehicle.id ||
+        ch.commandType !== commandType
+      ) {
+        throw new BadRequestException('OTP challenge is invalid, expired, or already used.');
+      }
+      const expected = Buffer.from(ch.codeHash, 'hex');
+      const actual = Buffer.from(this.hashOtp(options.otpCode), 'hex');
+      if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
+        throw new BadRequestException('Incorrect 6-digit OTP verification code.');
+      }
+      ch.used = true;
+      this.otpChallenges.delete(options.challengeId);
+      otpVerified = true;
+    }
+
+    const deviceOnline = Boolean(vehicle.gpsDevice?.isOnline);
     let engineDispatched = false;
-    if (vehicle.gpsDevice?.traccarDeviceId != null) {
+    if (vehicle.gpsDevice?.traccarDeviceId != null && deviceOnline) {
       try {
         await this.requestEngine('/api/commands/send', {
           method: 'POST',
@@ -423,15 +730,9 @@ export class TelemetryEngineService {
       }
     }
 
-    // Apply immobilizer state updates locally for tenant visibility + Teltonika D002 audit metadata
-    if (commandType === 'engineStop' || commandType === 'engineResume') {
-      await this.prisma.vehicle.updateMany({
-        where: { id: vehicle.id, tenantId },
-        data: { isImmobilized: commandType === 'engineStop' },
-      });
-    }
-
-    const status = engineDispatched ? 'DISPATCHED' : 'QUEUED_LOCAL';
+    // Never mutate vehicle.isImmobilized optimistically before verified hardware ACK.
+    const status = engineDispatched ? 'DISPATCHED_PENDING_ACK' : 'QUEUED_LOCAL';
+    const lifecycleStage = engineDispatched ? 'DELIVERED_TO_ENGINE' : 'ACCEPTED_LOCAL_QUEUE';
     const teltonikaPayload =
       commandType === 'engineStop'
         ? 'setdigout 1 (D002)'
@@ -453,10 +754,32 @@ export class TelemetryEngineService {
         vehicleId: vehicle.id,
         gpsDeviceId: vehicle.gpsDevice?.id ?? null,
         commandType,
-        notes: [notes, teltonikaPayload].filter(Boolean).join(' | ') || null,
+        notes: [notes, otpVerified ? 'OTP_VERIFIED' : null, !deviceOnline ? 'DEVICE_OFFLINE_AT_SUBMIT' : null, teltonikaPayload].filter(Boolean).join(' | ') || null,
         status,
         engineDispatched,
-        sentBy: 'operator@fleetpulse.com.au',
+        sentBy: requestedBy ?? 'dev-operator@fleetpulse.local',
+      },
+    });
+
+    const auditUserId = await this.resolveAuditUserId(tenantId, options?.userId);
+    await this.prisma.auditLog.create({
+      data: {
+        tenantId,
+        userId: auditUserId,
+        userEmail: requestedBy ?? 'dev-operator@fleetpulse.local',
+        action: 'SECURITY_COMMAND_SUBMITTED',
+        entity: 'Vehicle',
+        entityId: vehicle.id,
+        meta: {
+          commandType,
+          status,
+          lifecycleStage,
+          engineDispatched,
+          deviceOnline,
+          otpVerified,
+          executedConfirmed: false,
+          movingOverride: Boolean(options?.confirmMovingOverride),
+        },
       },
     });
 
@@ -464,17 +787,21 @@ export class TelemetryEngineService {
       tenantId,
       vehicleId: vehicle.id,
       registrationNumber: vehicle.registrationNumber,
-      imei: vehicle.gpsDevice?.imei ?? null,
+      imei: this.maskTail(vehicle.gpsDevice?.imei),
       commandType,
       teltonikaPayload,
+      deviceOnline,
+      otpVerified,
       engineDispatched,
       status,
+      lifecycleStage,
+      executedConfirmed: false,
       sentAt: new Date().toISOString(),
     };
   }
 
   async listCommandLogs(tenantId: string) {
-    return this.prisma.commandLog.findMany({
+    const rows = await this.prisma.commandLog.findMany({
       where: { tenantId },
       include: {
         vehicle: { select: { registrationNumber: true, name: true, isImmobilized: true } },
@@ -483,6 +810,17 @@ export class TelemetryEngineService {
       orderBy: { sentAt: 'desc' },
       take: 100,
     });
+    return rows.map((r) => ({
+      ...r,
+      gpsDevice: r.gpsDevice
+        ? {
+            imei: this.maskTail(r.gpsDevice.imei),
+            imeiMasked: this.maskTail(r.gpsDevice.imei),
+            protocol: r.gpsDevice.protocol,
+            model: r.gpsDevice.model,
+          }
+        : null,
+    }));
   }
 
   async getDeviceHealth(tenantId: string) {
@@ -513,15 +851,24 @@ export class TelemetryEngineService {
         const attrs = (d.positions[0]?.attributes ?? {}) as Record<string, unknown>;
         return {
           id: d.id,
-          imei: d.imei,
+          imei: this.maskTail(d.imei) ?? 'UNASSIGNED',
+          imeiMasked: this.maskTail(d.imei),
           registrationNumber: d.vehicle?.registrationNumber ?? 'UNASSIGNED',
           vehicleName: d.vehicle?.name ?? 'Unpaired Hardware',
           branchName: d.vehicle?.branchName ?? '—',
           model: d.model ?? 'FP-PRO-4G',
           protocol: d.protocol,
-          firmware: d.model?.includes('EV') ? 'v3.28.04.EV' : 'v03.29.00.Rev.14',
-          signalStrength: d.isFaulty ? '18%' : d.isOnline ? `${74 + (d.imei.charCodeAt(13) % 24)}%` : '0%',
-          batteryPct: Number(attrs.batteryLevel ?? (d.isFaulty ? 11 : d.isOnline ? 92 : 48)),
+          firmware: typeof attrs.firmware === 'string' ? attrs.firmware : null,
+          signalStrength:
+            attrs.rssi != null && (typeof attrs.rssi === 'number' || typeof attrs.rssi === 'string')
+              ? `${Number(attrs.rssi)}%`
+              : typeof attrs.signalStrength === 'string' || typeof attrs.signalStrength === 'number'
+                ? String(attrs.signalStrength)
+                : null,
+          batteryPct:
+            attrs.batteryLevel != null && Number.isFinite(Number(attrs.batteryLevel))
+              ? Number(attrs.batteryLevel)
+              : null,
           isOnline: d.isOnline,
           isFaulty: d.isFaulty,
           lastSeen: d.lastCommunicationAt?.toISOString() ?? null,
@@ -530,7 +877,7 @@ export class TelemetryEngineService {
           missedHeartbeats: d.heartbeat?.missedHeartbeats ?? 0,
           simStatus: d.simCards[0]?.status ?? 'UNASSIGNED',
           simCarrier: d.simCards[0]?.carrier ?? null,
-          simIccid: d.simCards[0]?.iccid ?? null,
+          simIccid: this.maskTail(d.simCards[0]?.iccid),
           lastErrorCode: d.errorLogs[0]?.errorCode ?? null,
           lastErrorDesc: d.errorLogs[0]?.description ?? null,
         };

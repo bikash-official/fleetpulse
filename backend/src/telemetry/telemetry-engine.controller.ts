@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Post, Query } from '@nestjs/common';
-import { TenantId } from '../common/tenant.decorator.js';
+import { Roles } from '../auth/jwt-auth.guard.js';
+import { CurrentUser, TenantId, type AuthenticatedUser } from '../common/tenant.decorator.js';
 import { TelemetryEngineService } from './telemetry-engine.service.js';
 
 @Controller('api/telemetry')
@@ -55,17 +56,46 @@ export class TelemetryEngineController {
     };
   }
 
+  @Roles('SUPER_ADMIN', 'OWNER', 'ADMIN', 'MANAGER', 'DISPATCHER', 'OPERATOR')
+  @Post('commands/otp')
+  async requestCommandOtp(
+    @TenantId() tenantId: string,
+    @Body() body: { vehicleId: string; commandType: string },
+    @CurrentUser() user?: AuthenticatedUser,
+  ) {
+    return this.telemetryEngine.issueCommandOtp(tenantId, body.vehicleId, body.commandType, {
+      userId: user?.userId,
+      email: user?.email,
+    });
+  }
+
+  @Roles('SUPER_ADMIN', 'OWNER', 'ADMIN', 'MANAGER', 'DISPATCHER', 'OPERATOR')
   @Post('commands')
   async sendCommand(
     @TenantId() tenantId: string,
     @Body()
-    body: { vehicleId: string; commandType: string; notes?: string },
+    body: {
+      vehicleId: string;
+      commandType: string;
+      notes?: string;
+      challengeId?: string;
+      otpCode?: string;
+      confirmMovingOverride?: boolean;
+    },
+    @CurrentUser() user?: AuthenticatedUser,
   ) {
     return this.telemetryEngine.sendCommand(
       tenantId,
       body.vehicleId,
       body.commandType,
       body.notes,
+      user?.email,
+      {
+        challengeId: body.challengeId,
+        otpCode: body.otpCode,
+        confirmMovingOverride: body.confirmMovingOverride,
+        userId: user?.userId,
+      },
     );
   }
 

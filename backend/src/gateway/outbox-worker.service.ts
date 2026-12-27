@@ -13,6 +13,7 @@ export interface OutboxPositionPayload {
   vehicleId: string;
   imei: string;
   registrationNumber?: string;
+  source?: string;
   latitude?: number;
   longitude?: number;
   heading?: number;

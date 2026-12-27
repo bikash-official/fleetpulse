@@ -599,8 +599,9 @@ export function SettingsWorkspace({ initialTab = "general" }: { initialTab?: Set
                         <input required placeholder="15-digit IMEI" value={deviceForm.imei} onChange={(e) => setDeviceForm({ ...deviceForm, imei: e.target.value })} className={inputCls} />
                         <select value={deviceForm.protocol} onChange={(e) => setDeviceForm({ ...deviceForm, protocol: e.target.value })} className={inputCls}>
                           <option value="teltonika">Teltonika FMB920 (5027)</option>
-                          <option value="concox">Concox JM-LL01 (5023)</option>
-                          <option value="queclink">Queclink GV (5004)</option>
+                          <option value="gt06">GT06 / Concox JM-LL01 (5023)</option>
+                          <option value="gl200">Queclink GL200 / GV (5004)</option>
+                          <option value="jt808">JT/T 808 Terminal (5015)</option>
                           <option value="fp-http">FleetPulse Location Protocol HTTP (5055)</option>
                         </select>
                         <input placeholder="APN (iot.1nce.net)" value={deviceForm.apn} onChange={(e) => setDeviceForm({ ...deviceForm, apn: e.target.value })} className={inputCls} />
@@ -2062,6 +2063,55 @@ export function SettingsWorkspace({ initialTab = "general" }: { initialTab?: Set
                   >
                     {theme === "dark" ? "Switch to Light" : "Switch to Dark"}
                   </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+                  <div>
+                    <div className="font-semibold text-slate-900">Object Display Preferences</div>
+                    <div className="text-slate-500">Configure map Tooltip Widget fields (26 options) and Object Tree Choose Columns</div>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <Link href="/tracking?config=tooltip" className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-[#0B1E3B] hover:text-white">
+                      Tooltip Widget
+                    </Link>
+                    <Link href="/tracking?config=columns" className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-[#0B1E3B] hover:text-white">
+                      Choose Columns
+                    </Link>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+                  <div>
+                    <div className="font-semibold text-slate-900">Application View Mode</div>
+                    <div className="text-slate-500">Standard hides settings/pairing/developer tools; Premium shows full workspace</div>
+                  </div>
+                  <div className="flex gap-1.5">
+                    {(["CUSTOMER_SIMPLE", "FULL"] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            window.localStorage.setItem("fleetpulse_view_mode", m);
+                            window.dispatchEvent(new Event("fleetpulse:viewmode"));
+                            const headers = getAuthHeaders();
+                            headers.set("Content-Type", "application/json");
+                            await fetch(`${API_BASE_URL}/api/view-mode`, {
+                              method: "PATCH",
+                              headers,
+                              body: JSON.stringify({ mode: m }),
+                            });
+                            flash(`Application view switched to ${m === "FULL" ? "Premium (Full)" : "Standard (Simple)"}.`);
+                          } catch {
+                            flash("Updated local view preference.");
+                          }
+                        }}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-[#0B1E3B] hover:text-white cursor-pointer"
+                      >
+                        {m === "CUSTOMER_SIMPLE" ? "Standard" : "Premium"}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <form

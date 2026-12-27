@@ -1,47 +1,26 @@
-# FleetPulse Field Device Integration Guide
+# FleetPulse — Multi-Device Integration Guide
 
-## 1. Supported Protocols & Ports (AWS Sydney `ap-southeast-2`)
-| Hardware | Protocol | Port | Transport | Default APN |
-|---|---|---|---|---|
-| **Teltonika FMB920** (Primary) | `teltonika` | `5027` | TCP | `iot.1nce.net` |
-| **Concox / Jimi JM-LL01** (Backup) | `concox` | `5023` | TCP | `iot.1nce.net` |
-| **Queclink GV Series** | `queclink` | `5004` | TCP | `iot.1nce.net` |
-| **Mobile FleetPulse Location Protocol Client / Simulator** | `FleetPulse Location Protocol` | `5055` | HTTP | Carrier |
+**Updated:** 2026-12-27 | **Branch:** `feat/enterprise-operations-and-backoffice`
 
-> **Security:** Keep REST API port `8082` strictly internal (VPC-only). Expose only protocol ingest ports (`5000-5150` TCP+UDP and `5055` TCP) on the Security Group.
+## 1. Architecture Overview
 
-## 2. Teltonika FMB920 + 1NCE IoT SIM Field Setup
-1. Provision the tracker in **Settings → General → Objects → Add Device** to register its 15-digit IMEI and generate the printable **Device Configuration Card**.
-2. Insert the activated **1NCE IoT SIM** (no PIN lock). Connect constant `+12V/24V` (red), `GND` (black), `IGN` (yellow), and optional starter relay `DOUT1` (`D002` immobilizer).
-3. Send the following SMS commands (keep two leading spaces if no SMS login/password is configured on the FMB920):
-   ```text
-     setparam 2001:iot.1nce.net;2004:{{PUBLIC_IP}};2005:5027;2006:0
-     setparam 10050:30;10051:10;10150:120
-     cpureset
-     getinfo
-   ```
-4. Parameter reference:
-   - `2001` = GPRS APN (`iot.1nce.net` for 1NCE global eSIM)
-   - `2004` = FleetPulse EC2 Elastic IP (`{{PUBLIC_IP}}`)
-   - `2005` = Teltonika Codec 8 / 8E port (`5027`)
-   - `2006` = TCP (`0`)
-   - `10050` = Moving send period (`30s`)
-   - `10051` = Min turn angle / distance trigger (`10°`)
-   - `10150` = Stopped heartbeat (`120s`)
-5. Verify online status in **Device Health** (`/device-health`) and live coordinates in **Tracking** (`/tracking`).
-6. Remote immobilizer test (**parked vehicle only**): use **Commands** (`/commands`) → **Immobilize ON** (`setdigout 1`) and verify relay cut + **Resume Engine** (`setdigout 0`).
+FleetPulse supports multiple GPS hardware manufacturers without duplicating ingestion pipelines or writing hundreds of bespoke decoders:
 
-## 3. Concox / Jimi JM-LL01 Backup Setup
-```text
-APN,iot.1nce.net#
-SERVER,0,{{PUBLIC_IP}},5023,0#
-TIMER,10,300#
-STATUS#
-```
+1. **Protocol Registry (Single Source of Truth):**
+   - `ProtocolFamily` (`protocol_families`) — 15 canonical protocol families (`teltonika`, `gt06`, `osmand`, `jt808`, `gl200`, `calamp`, `ruptela`, `meitrack`, `h02`, `gps103`, `suntech`, `galileo`, `t800x`, `eelink`, `watch`).
+   - `IngestionEndpoint` (`ingestion_endpoints`) — 26 `PROD` / `DEV` endpoint rows holding `host`, `port`, `transport` (`TCP`/`UDP`/`HTTP`/`HTTPS`), and `tlsEnabled`.
+   - `GpsDeviceModel` (`gps_device_models`) — 14 honest seeded models (12 verified + Naturelink `NL01`/`NL02` marked `UNVERIFIED_ON_BENCH`; no fabricated 311-row catalog).
+2. **Dual-Engine Ingestion → One Canonical Pipeline:**
+   - **Native TCP/HTTP Gateway (`GatewayModule`):** Directly terminates `teltonika` (`5027`/`6027`), `gt06` (`5023`/`6023`), `jt808` (`5015`/`6015`), and `osmand` (`5055`/`3011`).
+   - **Traccar `6.18.1` Broad-Protocol Bridge (Apache 2.0):** Handles long-tail protocols (`gl200`, `calamp` UDP `5082`, `ruptela`, `meitrack`, `h02` `5013`, `gps103`, `suntech`, `galileo`, `t800x`, `eelink`, `watch`, plus `osmand` `5055` dev). `teltonika` (`5027`) and `gt06` (`5023`) are excluded from Traccar via `deploy/traccar.dev.xml`.
+   - **Canonical Dedupe & Outbox:** Both native frames and `PositionPollerService` (`attributes.source = 'TRACCAR_BRIDGE'`) route exclusively through `GatewayService.persistNormalizedPacket()`. Inside `prisma.$transaction`, `telemetry_outbox.dedupeKey` (`deviceId:ts:lat:lon`) is checked atomically (`P2002` safe) before inserting `Position` or `TelemetryOutbox` rows — preventing duplicate positions, duplicate outbox events, or double geofence/alert/WS processing.
 
-## 4. End-to-End Local Simulator Test (FleetPulse Location Protocol `:5055`)
-```powershell
-Invoke-RestMethod -Method Post "http://localhost:5055/?id=864210060000001&lat=-33.8688&lon=151.2093&speed=32&bearing=90&ignition=true"
-```
-## 5. FleetPulse Telemetry Engine v6.18.1 First-Boot Note
-FleetPulse Telemetry Engine v6.18+ does **not** seed a default `admin/admin` user (`newServer: true`). On a fresh container, create the first administrator via `POST http://localhost:8082/api/users` (locally `admin`/`admin`; in AWS production store a strong generated password in Secrets Manager).
+## 2. Public Host Configuration
+
+Configure `PUBLIC_TELEMETRY_HOST` in `backend/.env` (default: `gps.fleetpulse.com.au`). Legacy `{{PUBLIC_URL}}`, `{{PUBLIC_HOST}}`, and `{{PUBLIC_IP}}` placeholders have been removed.
+
+## 3. Onboarding & Install Cards
+
+- **`/pair-device`:** Pulls live `/api/protocols` and `/api/device-models`, displays exact `PROD` & `DEV` endpoints, filters hardware models by selected protocol, warns honestly on `UNVERIFIED_ON_BENCH` / `SUPPLY_UNCONFIRMED` / `END_OF_LIFE`, and polls `POST /api/onboarding/verify-device` every 5 seconds for first-packet detection.
+- **`/device-compatibility`:** Live registry explorer with dynamic manufacturer/protocol filters, `AU Band 28 only` toggle, `NATIVE`/`BRIDGE` badges, endpoint `host:port (TRANSPORT)`, SMS reference commands, and lifecycle warnings.
+- **PDF & QR Install Cards:** `DeviceOnboardingService.generateConfigCardPdf()` and `VehiclesController.generateQr()` resolve `host`, `port`, `transport`, `wiringDiagram`, `smsTemplates`, and `verificationNote` dynamically from `ProtocolFamily` / `IngestionEndpoint` / `GpsDeviceModel` — never embedding raw APN passwords.

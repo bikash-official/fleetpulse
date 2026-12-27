@@ -54,6 +54,23 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     return this.available;
   }
 
+  async ping(): Promise<{ ok: boolean; latencyMs: number | null }> {
+    if (!this.client || !this.available) {
+      return { ok: false, latencyMs: null };
+    }
+    const t0 = performance.now();
+    try {
+      const pong = await this.client.ping();
+      return {
+        ok: pong === 'PONG',
+        latencyMs: Number((performance.now() - t0).toFixed(2)),
+      };
+    } catch {
+      this.available = false;
+      return { ok: false, latencyMs: null };
+    }
+  }
+
   getConnectionOptions(): { host: string; port: number; password?: string } {
     try {
       const parsed = new URL(this.redisUrl);

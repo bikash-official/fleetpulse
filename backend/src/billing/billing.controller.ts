@@ -1,5 +1,6 @@
-import { Body, Controller, Get, Param, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Post, Res } from '@nestjs/common';
 import type { Response } from 'express';
+import { Public, Roles } from '../auth/jwt-auth.guard.js';
 import { TenantId } from '../common/tenant.decorator.js';
 import { BillingService } from './billing.service.js';
 
@@ -46,11 +47,16 @@ export class BillingController {
     return this.billingService.changePlan(tenantId, body.planCode);
   }
 
+  @Public()
   @Post('webhook')
-  handleWebhook(@Body() body: { type: string; tenantId?: string; planCode?: string }) {
-    return this.billingService.handleWebhook(body);
+  handleWebhook(
+    @Body() body: { type: string; tenantId?: string; planCode?: string },
+    @Headers('stripe-signature') signature?: string,
+  ) {
+    return this.billingService.handleWebhook(body, signature);
   }
 
+  @Roles('SUPER_ADMIN', 'OWNER', 'ADMIN')
   @Post('dunning/run')
   runDunning() {
     return this.billingService.runDunningSweep();

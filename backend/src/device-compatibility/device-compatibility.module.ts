@@ -1,5 +1,6 @@
 import { Controller, Get, Injectable, Module, NotFoundException, Param, Query } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { canonicalizeProtocol } from '../vehicles/server-address.service.js';
 
 export type VerificationStage =
   | 'SPECIFICATION_VERIFIED'
@@ -136,15 +137,15 @@ const COMPAT_META: Record<string, DeviceCompatMeta> = {
     unverifiedStages: ['CONFIGURATION_VERIFIED', 'SIM_NETWORK_VERIFIED', 'SERVER_PROTOCOL_VERIFIED', 'PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED'],
   },
   'LMU-3030': {
-    transports: ['UDP', 'TCP'],
-    recommendedPort: 5013,
+    transports: ['UDP'],
+    recommendedPort: 5082,
     intervalSec: 30,
     tlsSupport: 'Via VPN / private APN',
     firmwareRef: 'CalAmp LM Direct',
     supportedAuOperators: ['Verify Telstra/Optus Band 28 certification'],
     variants: [],
-    smsCommands: ['Configure via CalAmp PULS / LM Direct -> <HOST>:5013'],
-    limitations: ['Routed via Traccar 6.18.1 bridge port 5013.'],
+    smsCommands: ['Configure via CalAmp PULS / LM Direct -> <HOST>:5082 (UDP)'],
+    limitations: ['Routed via Traccar 6.18.1 bridge UDP port 5082 (NOT 5013, which is H02).'],
     cellular: '4G LTE Cat-M1',
     completedStages: ['SPECIFICATION_VERIFIED'],
     unverifiedStages: ['CONFIGURATION_VERIFIED', 'SIM_NETWORK_VERIFIED', 'SERVER_PROTOCOL_VERIFIED', 'PHYSICAL_BENCH_VERIFIED', 'FIELD_VERIFIED'],
@@ -241,8 +242,111 @@ const EXTRA_AU_CANDIDATES = [
 export class DeviceCompatibilityService {
   constructor(private readonly prisma: PrismaService) {}
 
+  async listProtocols(filters: { engine?: string; env?: string } = {}) {
+    const engineFilter = filters.engine?.trim().toUpperCase();
+    const envFilter = filters.env?.trim().toUpperCase();
+    return this.prisma.protocolFamily.findMany({
+      where:
+        engineFilter && ['NATIVE', 'TRACCAR_BRIDGE', 'PENDING'].includes(engineFilter)
+          ? { engine: engineFilter as 'NATIVE' | 'TRACCAR_BRIDGE' | 'PENDING' }
+          : {},
+      include: {
+        endpoints: {
+          where: {
+            isActive: true,
+            ...(envFilter && ['PROD', 'DEV'].includes(envFilter)
+              ? { environment: envFilter as 'PROD' | 'DEV' }
+              : {}),
+          },
+          orderBy: [{ environment: 'asc' }, { transport: 'asc' }, { port: 'asc' }],
+        },
+        _count: { select: { models: true } },
+      },
+      orderBy: [{ engine: 'asc' }, { code: 'asc' }],
+    });
+  }
+
+  async getProtocol(codeOrAlias: string) {
+    const raw = codeOrAlias.trim().toLowerCase();
+    const canonical = canonicalizeProtocol(raw);
+    const family = await this.prisma.protocolFamily.findFirst({
+      where: {
+        OR: [
+          { code: canonical },
+          { code: raw },
+          { aliases: { has: raw } },
+        ],
+      },
+      include: {
+        endpoints: { where: { isActive: true }, orderBy: [{ environment: 'asc' }, { transport: 'asc' }] },
+        models: { orderBy: [{ brand: 'asc' }, { model: 'asc' }] },
+      },
+    });
+    if (!family) throw new NotFoundException(`Protocol family '${codeOrAlias}' not found.`);
+    return family;
+  }
+
+  async listDeviceModels(filters: {
+    brand?: string;
+    protocol?: string;
+    auBand28?: string;
+    lifecycleStatus?: string;
+    search?: string;
+  } = {}) {
+    const canonicalProto = filters.protocol ? canonicalizeProtocol(filters.protocol) : undefined;
+    const rows = await this.prisma.gpsDeviceModel.findMany({
+      where: {
+        ...(filters.brand ? { brand: { contains: filters.brand.trim(), mode: 'insensitive' } } : {}),
+        ...(canonicalProto ? { protocol: canonicalProto } : {}),
+        ...(filters.auBand28 === 'true'
+          ? { auBand28: true }
+          : filters.auBand28 === 'false'
+            ? { auBand28: false }
+            : {}),
+        ...(filters.lifecycleStatus
+          ? {
+              lifecycleStatus: filters.lifecycleStatus.trim().toUpperCase() as
+                | 'SPECIFICATION_ONLY'
+                | 'SERVER_PROTOCOL_VERIFIED'
+                | 'UNVERIFIED_ON_BENCH'
+                | 'PILOT_CERTIFIED'
+                | 'SUPPLY_UNCONFIRMED'
+                | 'END_OF_LIFE',
+            }
+          : {}),
+        ...(filters.search
+          ? {
+              OR: [
+                { brand: { contains: filters.search.trim(), mode: 'insensitive' } },
+                { model: { contains: filters.search.trim(), mode: 'insensitive' } },
+                { sku: { contains: filters.search.trim(), mode: 'insensitive' } },
+                { protocol: { contains: filters.search.trim(), mode: 'insensitive' } },
+                { cellular: { contains: filters.search.trim(), mode: 'insensitive' } },
+              ],
+            }
+          : {}),
+      },
+      include: {
+        protocolFamily: {
+          include: {
+            endpoints: { where: { isActive: true }, orderBy: [{ environment: 'asc' }, { transport: 'asc' }] },
+          },
+        },
+      },
+      orderBy: [{ brand: 'asc' }, { model: 'asc' }],
+    });
+    return rows;
+  }
+
   async listSupported(filters: { manufacturer?: string; protocol?: string; feature?: string; search?: string }) {
-    const dbModels = await this.prisma.gpsDeviceModel.findMany({ orderBy: [{ brand: 'asc' }, { model: 'asc' }] });
+    const dbModels = await this.prisma.gpsDeviceModel.findMany({
+      include: {
+        protocolFamily: {
+          include: { endpoints: { where: { isActive: true }, orderBy: [{ environment: 'asc' }, { transport: 'asc' }] } },
+        },
+      },
+      orderBy: [{ brand: 'asc' }, { model: 'asc' }],
+    });
     const existingNames = new Set(dbModels.map((m) => m.model.toUpperCase()));
     const models = [
       ...dbModels,
@@ -272,18 +376,29 @@ export class DeviceCompatibilityService {
           defaultPort: m.defaultPort,
           features: m.features,
           imageUrl: m.imageUrl,
-          verificationStatus: meta.completedStages.includes('SERVER_PROTOCOL_VERIFIED')
-            ? 'SERVER_PROTOCOL_VERIFIED'
-            : 'SPECIFICATION_VERIFIED',
-          hardwareStatus: meta.unverifiedStages.includes('PHYSICAL_BENCH_VERIFIED')
-            ? 'PHYSICAL_BENCH_UNVERIFIED'
-            : 'SPECIFICATION_ONLY',
+          verificationStatus:
+            'lifecycleStatus' in m && m.lifecycleStatus
+              ? String(m.lifecycleStatus)
+              : meta.completedStages.includes('SERVER_PROTOCOL_VERIFIED')
+                ? 'SERVER_PROTOCOL_VERIFIED'
+                : 'SPECIFICATION_VERIFIED',
+          hardwareStatus:
+            'lifecycleStatus' in m && m.lifecycleStatus === 'UNVERIFIED_ON_BENCH'
+              ? 'UNVERIFIED_ON_BENCH'
+              : meta.unverifiedStages.includes('PHYSICAL_BENCH_VERIFIED')
+                ? 'PHYSICAL_BENCH_UNVERIFIED'
+                : 'SPECIFICATION_ONLY',
           ...meta,
+          ...('cellular' in m && m.cellular ? { cellular: String(m.cellular) } : {}),
+          ...('auBand28' in m ? { auBand28: Boolean(m.auBand28) } : {}),
+          ...('verificationNote' in m && m.verificationNote ? { verificationNote: String(m.verificationNote) } : {}),
+          ...('smsTemplates' in m && Array.isArray(m.smsTemplates) ? { smsCommands: m.smsTemplates as string[] } : {}),
+          ...('limitations' in m && Array.isArray(m.limitations) ? { limitations: m.limitations as string[] } : {}),
         };
       })
       .filter((d) => {
         if (filters.manufacturer && !d.manufacturer.toLowerCase().includes(filters.manufacturer.toLowerCase())) return false;
-        if (filters.protocol && d.protocol.toLowerCase() !== filters.protocol.toLowerCase()) return false;
+        if (filters.protocol && canonicalizeProtocol(d.protocol) !== canonicalizeProtocol(filters.protocol)) return false;
         if (filters.search) {
           const s = filters.search.toLowerCase();
           if (!`${d.manufacturer} ${d.model} ${d.protocol} ${d.cellular} ${JSON.stringify(d.variants)}`.toLowerCase().includes(s)) return false;
@@ -294,6 +409,109 @@ export class DeviceCompatibilityService {
         }
         return true;
       });
+  }
+
+  getMappings() {
+    return [
+      {
+        manufacturer: 'Teltonika',
+        models: ['FTM927-Q5AB0', 'FMC130-ME3', 'FMC130-MCIB0', 'FMM920', 'FMC920', 'FMB140', 'FTC961'],
+        protocol: 'teltonika',
+        decoder: 'NATIVE',
+        adapterFile: 'backend/src/gateway/teltonika-codec8.adapter.ts',
+        transport: 'TCP/UDP',
+        defaultPort: 5027,
+        nativeInternalPort: 6027,
+        capabilities: ['GPS', 'IGNITION', 'BATTERY', 'EXT_POWER', 'BLE', 'CODEC_8E', 'IMMOBILIZER', 'CAN_OPTIONAL'],
+        verificationStatus: 'SERVER_PROTOCOL_VERIFIED',
+        hardwareStatus: 'PHYSICAL_BENCH_UNVERIFIED',
+        notes: 'FMC130-ME1 lacks AU Band 28. FMB920 is 2G-only (excluded in AU). FTM927-Q5AB0 is SUPPLY_UNCONFIRMED.',
+      },
+      {
+        manufacturer: 'Concox / Jimi IoT',
+        models: ['JM-LL01', 'GT06'],
+        protocol: 'gt06',
+        decoder: 'NATIVE',
+        adapterFile: 'backend/src/gateway/concox-gt06.adapter.ts',
+        transport: 'TCP',
+        defaultPort: 5023,
+        nativeInternalPort: 6023,
+        capabilities: ['GPS', 'IGNITION', 'BATTERY', 'ALARM', 'SLEEPING_ASSET_PROFILE'],
+        verificationStatus: 'SERVER_PROTOCOL_VERIFIED',
+        hardwareStatus: 'PHYSICAL_BENCH_UNVERIFIED',
+        notes: 'Use SLEEPING_ASSET profile for battery JM-LL01 trackers. Plaintext TCP requires VPN/private APN.',
+      },
+      {
+        manufacturer: 'OsmAnd / Smartphone',
+        models: ['FleetPulse Mobile / OsmAnd HTTP'],
+        protocol: 'osmand',
+        decoder: 'NATIVE',
+        adapterFile: 'backend/src/gateway/osmand-http.adapter.ts',
+        transport: 'HTTP/HTTPS',
+        defaultPort: 5055,
+        nativeInternalPort: 3011,
+        capabilities: ['GPS', 'SPEED', 'ALTITUDE', 'BATTERY', 'TOKEN_AUTH'],
+        verificationStatus: 'SERVER_PROTOCOL_VERIFIED',
+        hardwareStatus: 'SIMULATED_ONLY',
+        notes: 'POST /api/gateway/ingest/osmand requires GATEWAY_OSMAND_TOKEN in production.',
+      },
+      {
+        manufacturer: 'Queclink',
+        models: ['GV75'],
+        protocol: 'gl200',
+        decoder: 'TRACCAR_BRIDGE',
+        adapterFile: null,
+        transport: 'TCP/UDP',
+        defaultPort: 5004,
+        nativeInternalPort: null,
+        capabilities: ['GPS', 'IGNITION', 'IO'],
+        verificationStatus: 'SPECIFICATION_VERIFIED',
+        hardwareStatus: 'TRACCAR_BRIDGE_UNVERIFIED',
+        notes: 'Local Traccar bridge /api/devices currently returns HTTP 401 — credentials must be aligned before enabling.',
+      },
+      {
+        manufacturer: 'CalAmp',
+        models: ['LMU-3030'],
+        protocol: 'calamp',
+        decoder: 'TRACCAR_BRIDGE',
+        adapterFile: null,
+        transport: 'UDP',
+        defaultPort: 5082,
+        nativeInternalPort: null,
+        capabilities: ['GPS', 'IGNITION', 'OBD_OPTIONAL'],
+        verificationStatus: 'SPECIFICATION_VERIFIED',
+        hardwareStatus: 'TRACCAR_BRIDGE_UNVERIFIED',
+        notes: 'Traccar 6.18.1 verified CalAmp LM Direct port is UDP 5082 (NOT H02 port 5013).',
+      },
+      {
+        manufacturer: 'Ruptela',
+        models: ['FM-Eco4'],
+        protocol: 'ruptela',
+        decoder: 'TRACCAR_BRIDGE',
+        adapterFile: null,
+        transport: 'TCP/UDP',
+        defaultPort: 5046,
+        nativeInternalPort: null,
+        capabilities: ['GPS', 'IGNITION', 'FUEL_OPTIONAL', 'CAN_OPTIONAL'],
+        verificationStatus: 'SPECIFICATION_VERIFIED',
+        hardwareStatus: 'TRACCAR_BRIDGE_UNVERIFIED',
+        notes: 'Verify 4G Band 28 variant and Traccar bridge authentication.',
+      },
+      {
+        manufacturer: 'Naturelink',
+        models: ['NL01', 'NL02'],
+        protocol: 'naturelink-proprietary',
+        decoder: 'UNINTEGRATED',
+        adapterFile: null,
+        transport: 'TCP/UDP/MQTT',
+        defaultPort: 3899,
+        nativeInternalPort: null,
+        capabilities: ['GPS', 'ACC_DIN2', 'RELAY_DOUT1', 'FUEL_ANALOG_RS232', '1WIRE_TEMP', 'RFID_IBUTTON', 'BLE5', 'CAMERA_NL01_ONLY', 'CANBUS_NL01_ONLY'],
+        verificationStatus: 'PENDING_PROTOCOL_SPEC',
+        hardwareStatus: 'UNVERIFIED',
+        notes: 'User manuals audited (v1.01, Mar 2025). Official Communication Protocol PDF or raw TCP hex capture required before writing naturelink.adapter.ts.',
+      },
+    ];
   }
 
   async getConfiguration(modelSlug: string) {
@@ -307,7 +525,7 @@ export class DeviceCompatibilityService {
     if (!found) throw new NotFoundException(`Device model '${modelSlug}' not found in compatibility catalog.`);
     return {
       ...found,
-      serverHost: process.env.PUBLIC_TELEMETRY_HOST ?? '{{PUBLIC_HOST}}',
+      serverHost: process.env.PUBLIC_TELEMETRY_HOST?.trim() || 'gps.fleetpulse.com.au',
       recommendedApns: [
         { carrier: 'Telstra IoT', apn: 'telstra.m2m', note: 'IPv6 Single-Stack from Jul 2026 — verify IPv4v6 APN or native IPv6 server.' },
         { carrier: 'Optus IoT', apn: 'yesinternet', note: 'Confirm M2M IPv4/IPv6 context.' },
@@ -332,14 +550,50 @@ export class DeviceCompatibilityController {
     return this.service.listSupported({ manufacturer, protocol, feature, search });
   }
 
+  @Get('mappings')
+  mappings() {
+    return this.service.getMappings();
+  }
+
   @Get(':model/configuration')
   config(@Param('model') model: string) {
     return this.service.getConfiguration(model);
   }
 }
 
+@Controller('api/protocols')
+export class ProtocolsController {
+  constructor(private readonly service: DeviceCompatibilityService) {}
+
+  @Get()
+  list(@Query('engine') engine?: string, @Query('env') env?: string) {
+    return this.service.listProtocols({ engine, env });
+  }
+
+  @Get(':code')
+  detail(@Param('code') code: string) {
+    return this.service.getProtocol(code);
+  }
+}
+
+@Controller('api/device-models')
+export class DeviceModelsController {
+  constructor(private readonly service: DeviceCompatibilityService) {}
+
+  @Get()
+  list(
+    @Query('brand') brand?: string,
+    @Query('protocol') protocol?: string,
+    @Query('auBand28') auBand28?: string,
+    @Query('lifecycleStatus') lifecycleStatus?: string,
+    @Query('search') search?: string,
+  ) {
+    return this.service.listDeviceModels({ brand, protocol, auBand28, lifecycleStatus, search });
+  }
+}
+
 @Module({
-  controllers: [DeviceCompatibilityController],
+  controllers: [DeviceCompatibilityController, ProtocolsController, DeviceModelsController],
   providers: [DeviceCompatibilityService],
   exports: [DeviceCompatibilityService],
 })

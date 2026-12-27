@@ -5,6 +5,7 @@ import { useState } from "react";
 import { MapPin, Plus, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { GeofenceMap } from "@/components/GeofenceMap";
+import { GeofenceModal } from "@/components/GeofenceModal";
 import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
 import type { GeofenceRecord } from "@/lib/fleet-api";
 
@@ -18,6 +19,7 @@ export default function GeofencesSettingsPage() {
   const [draftPoints, setDraftPoints] = useState<Array<[number, number]>>([]);
   const [name, setName] = useState("");
   const [color, setColor] = useState("#1D4ED8");
+  const [modalOpen, setModalOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const saveFence = async (e: React.FormEvent) => {
@@ -52,6 +54,14 @@ export default function GeofencesSettingsPage() {
   return (
     <AppShell title="Advanced Geofencing (Polygon Editor)" subtitle="Click on the Sydney map to place polygon vertices, save depot/port hubs, and trigger entry/exit alerts">
       {notice && <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs font-medium text-blue-900">{notice}</div>}
+
+      <div className="flex justify-end">
+        <button type="button" onClick={() => setModalOpen(true)} className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B1E3B] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#16335F] cursor-pointer">
+          <Plus className="h-3.5 w-3.5" /> Open Full Geofence Modal
+        </button>
+      </div>
+
+      <GeofenceModal open={modalOpen} geofences={geofences} onClose={() => setModalOpen(false)} onSaved={() => void mutate()} />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <section className="fp-card overflow-hidden lg:col-span-2 h-[460px]">

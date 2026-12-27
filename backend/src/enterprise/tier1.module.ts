@@ -30,8 +30,12 @@ export const HVNL_SCHEDULE_4_COMPONENTS = [
 ];
 
 function encryptToken(raw: string): string {
+  const configured = process.env.ACCOUNTING_ENC_KEY?.trim();
+  if (!configured && (process.env.NODE_ENV === 'production' || process.env.STRICT_AUTH === 'true')) {
+    throw new BadRequestException('ACCOUNTING_ENC_KEY must be configured in production before storing OAuth tokens.');
+  }
   const key = createHash('sha256')
-    .update(process.env.ACCOUNTING_ENC_KEY || 'fleetpulse-local-enc-key')
+    .update(configured || 'fleetpulse-local-enc-key')
     .digest();
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, iv);

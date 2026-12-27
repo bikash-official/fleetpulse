@@ -65,6 +65,17 @@ interface DeviceStatusesResponse {
   items: DeviceStatusRow[];
 }
 
+interface TelemetryHealthState {
+  status: string;
+  online: boolean;
+  configured: boolean;
+  authReady: boolean;
+  version: string | null;
+  newServer: boolean | null;
+  latencyMs: number | null;
+  detail: string;
+}
+
 const fetcher = async <T,>(path: string): Promise<T> => {
   const res = await fetch(`${API_BASE_URL}${path}`, {
     headers: getAuthHeaders(),
@@ -113,10 +124,16 @@ export default function GatewayObservabilityPage() {
     isLoading: statusLoading,
     mutate: refreshStatuses,
   } = useSWR<DeviceStatusesResponse>("/api/gateway/device-statuses", fetcher, { refreshInterval: 15_000 });
+  const { data: engineHealth, mutate: refreshEngine } = useSWR<TelemetryHealthState>(
+    "/api/telemetry/health",
+    fetcher,
+    { refreshInterval: 15_000 },
+  );
 
   const refreshAll = () => {
     void refreshMetrics();
     void refreshStatuses();
+    void refreshEngine();
   };
 
   return (
@@ -125,18 +142,38 @@ export default function GatewayObservabilityPage() {
       subtitle="TCP/HTTP protocol adapters, packet reliability guardrails, and separated communication vs GNSS health"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
-            metrics?.enabled
-              ? "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
-              : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
-          }`}
-        >
-          <Radio className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>
-            Native TCP Listeners:{" "}
-            {metrics?.enabled ? "Active (GATEWAY_ENABLED=true)" : "Standby (GATEWAY_ENABLED=false)"}
-          </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+              metrics?.enabled
+                ? "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+                : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+            }`}
+          >
+            <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>
+              Native TCP Listeners:{" "}
+              {metrics?.enabled ? "Active (GATEWAY_ENABLED=true)" : "Standby (GATEWAY_ENABLED=false)"}
+            </span>
+          </div>
+          {engineHealth && (
+            <div
+              title={engineHealth.detail}
+              className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                engineHealth.status === "CONNECTED"
+                  ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                  : engineHealth.status === "AUTHENTICATION_REQUIRED"
+                    ? "border-amber-300 bg-amber-50 text-amber-900"
+                    : "border-red-300 bg-red-50 text-red-900"
+              }`}
+            >
+              <Server className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                Traccar Bridge: {engineHealth.status}
+                {engineHealth.version ? ` (v${engineHealth.version})` : ""}
+              </span>
+            </div>
+          )}
         </div>
 
         <button

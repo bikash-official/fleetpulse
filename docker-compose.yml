@@ -45,12 +45,16 @@ services:
       - "5000-5150:5000-5150"
       - "5000-5150:5000-5150/udp"
     volumes:
+      - fleetpulse_telemetry_data:/opt/traccar/data
       - fleetpulse_telemetry_logs:/opt/traccar/logs
+      - ./deploy/traccar.dev.xml:/opt/traccar/conf/traccar.xml:ro
 
 volumes:
   fleetpulse_postgres_data:
     driver: local
   fleetpulse_redis_data:
+    driver: local
+  fleetpulse_telemetry_data:
     driver: local
   fleetpulse_telemetry_logs:
     driver: local

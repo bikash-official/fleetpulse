@@ -1,12 +1,14 @@
-import { API_BASE_URL, DEFAULT_TENANT_ID } from "./api";
+import { API_BASE_URL, DEFAULT_TENANT_ID, getAuthHeaders } from "./api";
 
 async function apiRequest<T>(
   path: string,
   init: RequestInit = {},
   tenantId: string = DEFAULT_TENANT_ID,
 ): Promise<T> {
-  const headers = new Headers(init.headers);
-  headers.set("x-tenant-id", tenantId);
+  const headers = getAuthHeaders(tenantId);
+  if (init.headers) {
+    new Headers(init.headers).forEach((value, key) => headers.set(key, value));
+  }
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }

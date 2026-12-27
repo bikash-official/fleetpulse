@@ -30,9 +30,30 @@ export interface TrackingVehicleDto {
   name: string;
   companyName: string;
   branchName: string;
+  vehicleGroup: string | null;
   make: string | null;
   model: string | null;
+  year: number | null;
+  vin: string | null;
+  fuelType: string;
+  isEv: boolean;
+  tankCapacityL: number | null;
+  odometerKm: number;
   imei: string;
+  deviceModel: string | null;
+  deviceSerialNumber: string | null;
+  protocol: string | null;
+  isOnline: boolean;
+  lastCommunicationAt: string | null;
+  heartbeatStatus: string | null;
+  externalBatteryVoltage: number | null;
+  hasElock: boolean;
+  sensorCount: number;
+  simMasked: string | null;
+  simStatus: string | null;
+  apn: string | null;
+  assignedDriverId: string | null;
+  assignedDriverName: string | null;
   status: VehicleStatus;
   isImmobilized: boolean;
   isFaulty: boolean;
@@ -190,11 +211,55 @@ export class DashboardService {
                     imei: { contains: trimmed, mode: 'insensitive' },
                   },
                 },
+                {
+                  gpsDevice: {
+                    model: { contains: trimmed, mode: 'insensitive' },
+                  },
+                },
+                {
+                  gpsDevice: {
+                    serialNumber: { contains: trimmed, mode: 'insensitive' },
+                  },
+                },
+                { vin: { contains: trimmed, mode: 'insensitive' } },
+                { vehicleGroup: { contains: trimmed, mode: 'insensitive' } },
+                {
+                  drivers: {
+                    some: {
+                      name: { contains: trimmed, mode: 'insensitive' },
+                    },
+                  },
+                },
+                {
+                  simResources: {
+                    some: {
+                      iccid: { contains: trimmed, mode: 'insensitive' },
+                    },
+                  },
+                },
               ],
             }
           : {}),
       },
-      include: { gpsDevice: true },
+      include: {
+        gpsDevice: {
+          include: {
+            heartbeat: { select: { status: true } },
+            simCards: {
+              where: { deletedAt: null },
+              select: { iccid: true, phoneNumber: true, status: true, apn: true },
+              take: 1,
+            },
+          },
+        },
+        drivers: {
+          where: { deletedAt: null },
+          select: { id: true, name: true },
+          take: 1,
+        },
+        _count: { select: { sensorBindings: true } },
+        simResources: { select: { iccid: true }, take: 1 },
+      },
       orderBy: [
         { companyName: 'asc' },
         { branchName: 'asc' },
@@ -202,15 +267,47 @@ export class DashboardService {
       ],
     });
 
-    return vehicles.map((v) => ({
+    const maskTail = (val?: string | null): string | null => {
+      if (!val || val === 'UNASSIGNED') return null;
+      return val.length > 6 ? `••••${val.slice(-4)}` : '••••';
+    };
+
+    return vehicles.map((v) => {
+      const maskedImei = maskTail(v.gpsDevice?.imei) ?? 'UNASSIGNED';
+      return {
       id: v.id,
       registrationNumber: v.registrationNumber,
       name: v.name,
       companyName: v.companyName,
       branchName: v.branchName,
+      vehicleGroup: v.vehicleGroup ?? null,
       make: v.make,
       model: v.model,
-      imei: v.gpsDevice?.imei ?? 'UNASSIGNED',
+      year: v.year ?? null,
+      vin: v.vin ?? null,
+      fuelType: v.fuelType,
+      isEv: v.isEv,
+      tankCapacityL: v.tankCapacityL ?? null,
+      odometerKm: v.odometerKm,
+      imei: maskedImei,
+      deviceModel: v.gpsDevice?.model ?? null,
+      deviceSerialNumber: v.gpsDevice?.serialNumber ?? null,
+      protocol: v.gpsDevice?.protocol ?? null,
+      isOnline: Boolean(v.gpsDevice?.isOnline),
+      lastCommunicationAt: v.gpsDevice?.lastCommunicationAt?.toISOString() ?? null,
+      heartbeatStatus: v.gpsDevice?.heartbeat?.status ?? null,
+      externalBatteryVoltage: v.externalBatteryVoltage ?? null,
+      hasElock: Boolean(v.gpsDevice?.hasElock),
+      sensorCount: v._count.sensorBindings,
+      simMasked: maskTail(
+        v.gpsDevice?.simCards?.[0]?.phoneNumber ??
+          v.gpsDevice?.simCards?.[0]?.iccid ??
+          v.simResources?.[0]?.iccid,
+      ),
+      simStatus: v.gpsDevice?.simCards?.[0]?.status ?? null,
+      apn: v.gpsDevice?.simCards?.[0]?.apn ?? null,
+      assignedDriverId: v.drivers[0]?.id ?? null,
+      assignedDriverName: v.drivers[0]?.name ?? null,
       status: v.status,
       isImmobilized: v.isImmobilized,
       isFaulty: v.isFaulty || Boolean(v.gpsDevice?.isFaulty),
@@ -220,7 +317,8 @@ export class DashboardService {
       latitude: v.lastLatitude ?? -33.8688,
       longitude: v.lastLongitude ?? 151.2093,
       lastPositionAt: v.lastPositionAt?.toISOString() ?? null,
-    }));
+      };
+    });
   }
 
   /**

@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import pdfmake from 'pdfmake';
@@ -89,12 +89,13 @@ export class BillingService {
     if (!plan) throw new BadRequestException(`Unknown planCode: ${dto.planCode}`);
 
     const stripe = getStripeClient();
+    const frontendOrigin = (process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000').replace(/\/+$/, '');
     if (stripe && (!dto.provider || dto.provider === 'stripe')) {
       const gst = calculateAuGst(plan.monthlyPriceAud, tenant.gstRegistered ? tenant.gstRate : 0);
       const session = await stripe.checkout.sessions.create({
         mode: 'subscription',
-        success_url: dto.successUrl ?? 'https://fleetpulse-khaki-omega.vercel.app/invoices?paid=1',
-        cancel_url: dto.cancelUrl ?? 'https://fleetpulse-khaki-omega.vercel.app/invoices?canceled=1',
+        success_url: dto.successUrl ?? `${frontendOrigin}/invoices?paid=1`,
+        cancel_url: dto.cancelUrl ?? `${frontendOrigin}/invoices?canceled=1`,
         client_reference_id: tenantId,
         customer: tenant.stripeCustomerId || undefined,
         metadata: { tenantId, planCode: dto.planCode },
@@ -142,10 +143,11 @@ export class BillingService {
     const tenant = await this.prisma.tenant.findUnique({ where: { id: tenantId } });
     if (!tenant) throw new NotFoundException('Tenant not found.');
     const stripe = getStripeClient();
+    const frontendOrigin = (process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000').replace(/\/+$/, '');
     if (stripe && tenant.stripeCustomerId) {
       const session = await stripe.billingPortal.sessions.create({
         customer: tenant.stripeCustomerId,
-        return_url: returnUrl ?? 'https://fleetpulse-khaki-omega.vercel.app/invoices',
+        return_url: returnUrl ?? `${frontendOrigin}/invoices`,
       });
       return { mode: 'live', url: session.url };
     }
@@ -251,8 +253,47 @@ export class BillingService {
     return { previousPlan: tenant.planCode, newPlan: nextPlanCode, proration, invoice: inv };
   }
 
-  async handleWebhook(event: { type: string; tenantId?: string; planCode?: string }) {
-    const tenantId = event.tenantId ?? 'tenant_fleetpulse_sydney';
+  async handleWebhook(
+    event: { type: string; tenantId?: string; planCode?: string },
+    signature?: string,
+  ) {
+    const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
+    const strictMode =
+      process.env.NODE_ENV === 'production' ||
+      process.env.STRICT_AUTH === 'true' ||
+      process.env.ALLOW_HEADER_TENANT === 'false';
+
+    if (!webhookSecret) {
+      if (strictMode) {
+        throw new ServiceUnavailableException(
+          'Billing webhook processing is disabled because STRIPE_WEBHOOK_SECRET is not configured.',
+        );
+      }
+      throw new UnauthorizedException(
+        'Billing webhook rejected: STRIPE_WEBHOOK_SECRET is required to verify signatures.',
+      );
+    }
+
+    if (!signature?.trim()) {
+      throw new UnauthorizedException('Missing stripe-signature header.');
+    }
+
+    const tenantId = event?.tenantId?.trim();
+    if (!tenantId) {
+      throw new BadRequestException('Verified webhook event must include tenantId.');
+    }
+
+    const stripe = getStripeClient();
+    if (!stripe) {
+      throw new ServiceUnavailableException('Stripe client is not configured.');
+    }
+    try {
+      // Verify webhook signature header against serialized event payload
+      stripe.webhooks.constructEvent(JSON.stringify(event), signature, webhookSecret);
+    } catch {
+      throw new UnauthorizedException('Invalid billing webhook signature.');
+    }
+
     if (event.type === 'checkout.session.completed' || event.type === 'invoice.payment_succeeded') {
       const planCode = event.planCode ?? 'PLAN-BUSINESS';
       const plan = PLAN_LIMITS[planCode] ?? PLAN_LIMITS['PLAN-BUSINESS'];

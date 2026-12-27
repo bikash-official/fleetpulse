@@ -24,7 +24,7 @@ interface SimSession {
 
 export default function SimulatorPage() {
   const [imei, setImei] = useState("864210060000001");
-  const [protocol, setProtocol] = useState<"teltonika" | "concox" | "osmand">("osmand");
+  const [protocol, setProtocol] = useState<"teltonika" | "gt06" | "osmand">("osmand");
   const [host, setHost] = useState("127.0.0.1");
   const [port, setPort] = useState("5055");
   const [intervalSec, setIntervalSec] = useState("10");
@@ -37,9 +37,9 @@ export default function SimulatorPage() {
     { refreshInterval: 3000 },
   );
 
-  const onProtoChange = (p: "teltonika" | "concox" | "osmand") => {
+  const onProtoChange = (p: "teltonika" | "gt06" | "osmand") => {
     setProtocol(p);
-    setPort(p === "teltonika" ? "5027" : p === "concox" ? "5023" : "5055");
+    setPort(p === "teltonika" ? "5027" : p === "gt06" ? "5023" : "5055");
   };
 
   const start = async () => {
@@ -107,7 +107,7 @@ export default function SimulatorPage() {
 
       <section className="fp-card grid grid-cols-1 gap-3 p-5 text-xs md:grid-cols-5">
         <label>IMEI (14–16 digits)<input value={imei} onChange={(e) => setImei(e.target.value)} className="mt-1 w-full rounded-lg border px-2.5 py-1.5 font-mono dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
-        <label>Protocol<select value={protocol} onChange={(e) => onProtoChange(e.target.value as "teltonika" | "concox" | "osmand")} className="mt-1 w-full rounded-lg border px-2.5 py-1.5 dark:border-[#1E3354] dark:bg-[#10213A]"><option value="osmand">OsmAnd HTTP (5055)</option><option value="teltonika">Teltonika FMB920 (5027)</option><option value="concox">Concox JM-LL01 (5023)</option></select></label>
+        <label>Protocol<select value={protocol} onChange={(e) => onProtoChange(e.target.value as "teltonika" | "gt06" | "osmand")} className="mt-1 w-full rounded-lg border px-2.5 py-1.5 dark:border-[#1E3354] dark:bg-[#10213A]"><option value="osmand">OsmAnd HTTP (5055)</option><option value="teltonika">Teltonika Codec 8/8E (5027)</option><option value="gt06">GT06 / Concox JM-LL01 (5023)</option></select></label>
         <label>Host<input value={host} onChange={(e) => setHost(e.target.value)} className="mt-1 w-full rounded-lg border px-2.5 py-1.5 font-mono dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
         <label>Port<input type="number" value={port} onChange={(e) => setPort(e.target.value)} className="mt-1 w-full rounded-lg border px-2.5 py-1.5 font-mono dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
         <label>Interval (sec)<select value={intervalSec} onChange={(e) => setIntervalSec(e.target.value)} className="mt-1 w-full rounded-lg border px-2.5 py-1.5 dark:border-[#1E3354] dark:bg-[#10213A]"><option value="10">10s</option><option value="30">30s</option><option value="60">60s</option></select></label>

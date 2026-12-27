@@ -340,15 +340,40 @@ export class DeviceOnboardingService {
     const device = await this.prisma.gpsDevice.findFirst({
       where: { id: deviceId, tenantId },
       include: {
-        deviceModel: true,
+        deviceModel: {
+          include: {
+            protocolFamily: {
+              include: { endpoints: { where: { isActive: true } } },
+            },
+          },
+        },
         vehicle: { select: { registrationNumber: true, name: true, branchName: true } },
         simCards: { where: { deletedAt: null }, take: 1 },
       },
     });
     if (!device) throw new NotFoundException('GPS device not found.');
 
-    const serverHost = process.env.PUBLIC_TELEMETRY_HOST ?? '{{PUBLIC_URL}}';
-    const port = device.deviceModel?.defaultPort ?? (device.protocol === 'concox' ? 5023 : 5027);
+    // Resolve protocol family + endpoint dynamically from IngestionEndpoint (fallback to canonical map)
+    const rawProto = (device.protocol ?? device.deviceModel?.protocol ?? 'teltonika').toLowerCase();
+    const family =
+      device.deviceModel?.protocolFamily ??
+      (typeof this.prisma.protocolFamily?.findFirst === 'function'
+        ? await this.prisma.protocolFamily.findFirst({
+            where: { OR: [{ code: rawProto }, { aliases: { has: rawProto } }] },
+            include: { endpoints: { where: { isActive: true } } },
+          })
+        : null);
+    const prodEp =
+      family?.endpoints.find((e) => e.environment === 'PROD' && e.transport === family.defaultTransport) ??
+      family?.endpoints.find((e) => e.environment === 'PROD');
+    const canonicalProto = family?.code ?? (rawProto === 'concox' ? 'gt06' : rawProto === 'queclink' ? 'gl200' : rawProto);
+    const transport = prodEp?.transport ?? family?.defaultTransport ?? (canonicalProto === 'calamp' ? 'UDP' : canonicalProto === 'osmand' ? 'HTTP' : 'TCP');
+    const serverHost = process.env.PUBLIC_TELEMETRY_HOST?.trim() || prodEp?.host || 'gps.fleetpulse.com.au';
+    const port =
+      prodEp?.port ??
+      family?.defaultPort ??
+      device.deviceModel?.defaultPort ??
+      (canonicalProto === 'gt06' ? 5023 : canonicalProto === 'jt808' ? 5015 : canonicalProto === 'calamp' ? 5082 : 5027);
     const sim = device.simCards[0];
     const apn = opts?.apnOverride?.trim() || sim?.apn || 'iot.1nce.net';
     const apnUser = opts?.apnUser?.trim() || sim?.apnUser || '—';
@@ -357,6 +382,13 @@ export class DeviceOnboardingService {
     const intervalSec = opts?.reportingIntervalSec ?? 30;
     const supportContact = opts?.supportContact?.trim() || 'support@fleetpulse.com.au';
     const carrier = sim?.carrier ?? '1NCE';
+    const lifecycleStatus = device.deviceModel?.lifecycleStatus ?? null;
+    const verificationNote = device.deviceModel?.verificationNote ?? null;
+    const modelSms = Array.isArray(device.deviceModel?.smsTemplates)
+      ? (device.deviceModel.smsTemplates as string[])
+          .map((t) => t.replaceAll('<APN>', apn).replaceAll('<HOST>', serverHost).replaceAll('<PORT>', String(port)))
+          .join('\n')
+      : null;
 
     // NEVER embed raw APN passwords inside downloadable PDFs or QR payloads.
     const qrPayload = JSON.stringify({
@@ -421,11 +453,12 @@ export class DeviceOnboardingService {
             widths: [130, '*', 130, '*'],
             body: [
               [{ text: 'IMEI', bold: true, fillColor: '#F1F5F9' }, device.imei, { text: 'Serial No.', bold: true, fillColor: '#F1F5F9' }, device.serialNumber ?? '—'],
-              [{ text: 'Model', bold: true, fillColor: '#F1F5F9' }, device.model ?? '—', { text: 'Protocol', bold: true, fillColor: '#F1F5F9' }, device.protocol.toUpperCase()],
-              [{ text: 'Server Host', bold: true, fillColor: '#F1F5F9' }, serverHost, { text: 'TCP/UDP Port', bold: true, fillColor: '#F1F5F9' }, String(port)],
+              [{ text: 'Model', bold: true, fillColor: '#F1F5F9' }, device.model ?? device.deviceModel?.model ?? '—', { text: 'Protocol', bold: true, fillColor: '#F1F5F9' }, `${canonicalProto.toUpperCase()} (${family?.engine ?? 'HYBRID'})`],
+              [{ text: 'Server Host', bold: true, fillColor: '#F1F5F9' }, serverHost, { text: `${transport} Port`, bold: true, fillColor: '#F1F5F9' }, String(port)],
               [{ text: 'Carrier / APN', bold: true, fillColor: '#F1F5F9' }, `${carrier} · ${apn}`, { text: 'SIM ICCID', bold: true, fillColor: '#F1F5F9' }, sim?.iccid ?? 'Unassigned'],
               [{ text: 'APN User / Pass', bold: true, fillColor: '#F1F5F9' }, `${apnUser} / ${apnPasswordDisplay}`, { text: 'Interval (sec)', bold: true, fillColor: '#F1F5F9' }, `${intervalSec}s`],
-              [{ text: 'Assigned Vehicle', bold: true, fillColor: '#F1F5F9' }, device.vehicle?.registrationNumber ?? 'Unassigned', { text: 'Support', bold: true, fillColor: '#F1F5F9' }, supportContact],
+              [{ text: 'Assigned Vehicle', bold: true, fillColor: '#F1F5F9' }, device.vehicle?.registrationNumber ?? 'Unassigned', { text: 'Lifecycle', bold: true, fillColor: '#F1F5F9' }, lifecycleStatus ?? 'STANDARD'],
+              [{ text: 'Support', bold: true, fillColor: '#F1F5F9' }, supportContact, { text: 'Note', bold: true, fillColor: '#F1F5F9' }, verificationNote ?? 'Verify firmware before deployment'],
             ],
           },
           fontSize: 9,
@@ -453,9 +486,13 @@ export class DeviceOnboardingService {
           text:
             (device.model ?? '').toUpperCase().includes('FMB920')
               ? 'WARNING: Teltonika FMB920 is 2G-ONLY and NOT COMPATIBLE with Australian cellular networks. Replace with FMC920/FMC130-ME3/FMC130-MCIB0.'
-              : device.protocol === 'concox'
-                ? `APN,${apn}#\nSERVER,1,${serverHost},${port},0#\nTIMER,${intervalSec},120#`
-                : `  setparam 2001:${apn};2004:${serverHost};2005:${port};2006:0\n  getver\n  ggps\n[AU Note] FMC130-ME1 lacks Band 28. Use FMC130-ME3 or FMC130-MCIB0. Telstra telstra.m2m onboards to IPv6 SS from Jul 2026 (no native 464XLAT on FMC130).`,
+              : modelSms
+                ? `${modelSms}${verificationNote ? `\n[Status: ${lifecycleStatus ?? 'CHECK'}] ${verificationNote}` : ''}`
+                : canonicalProto === 'gt06'
+                  ? `APN,${apn}#\nSERVER,1,${serverHost},${port},0#\nTIMER,${intervalSec},120#`
+                  : canonicalProto === 'jt808'
+                    ? `Point device to ${serverHost}:${port} (${transport}). Pending confirmation of Naturelink Protocol PDF / raw hex capture if installing NL01/NL02.`
+                    : `  setparam 2001:${apn};2004:${serverHost};2005:${port};2006:0\n  getver\n  ggps\n[AU Note] FMC130-ME1 lacks Band 28. Use FMC130-ME3 or FMC130-MCIB0.`,
           fontSize: 9,
           margin: [0, 0, 0, 12],
           color: '#0F172A',

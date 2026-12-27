@@ -75,10 +75,11 @@ export const NAVIGATION_MODULES: NavModule[] = [
     badge: "Live",
     children: [
       { label: "Live Map", href: "/tracking", icon: MapIcon, description: "Real-time clustered fleet map" },
+      { label: "Trip Playback", href: "/playback", icon: Activity, description: "Historical route replay & stops" },
       { label: "Trips", href: "/trips", icon: Activity, description: "Planned, completed & inferred trips" },
       { label: "Route Optimizer", href: "/routes", icon: MapPin, description: "Planned corridors & stop order" },
       { label: "Address Book", href: "/addresses", icon: MapPin, description: "Depots, ports & customer sites" },
-      { label: "Geofences", href: "/settings/geofences", icon: ShieldCheck, description: "Circle & polygon hubs" },
+      { label: "Geofences", href: "/geofences", icon: ShieldCheck, description: "Circle & polygon hubs & events" },
     ],
   },
   {
@@ -88,7 +89,9 @@ export const NAVIGATION_MODULES: NavModule[] = [
     icon: Cpu,
     group: "operations",
     children: [
-      { label: "All Vehicles", href: "/vehicles", icon: Cpu, description: "Registry, details & archiving" },
+      { label: "All Vehicles", href: "/vehicles", icon: Cpu, description: "18-column workspace grid & tabs" },
+      { label: "Pair Device", href: "/pair-device", icon: Activity, description: "5-step IMEI, SIM & server wizard" },
+      { label: "Vehicle Groups", href: "/vehicle-groups", icon: Cpu, description: "Color-tagged groups & members" },
       { label: "Device Onboarding", href: "/onboarding", icon: Activity, description: "8-step GPS tracker wizard & QR PDF" },
       { label: "Device Inventory", href: "/devices", icon: Cpu, description: "IMEI, model, SIM & bulk CSV" },
       { label: "SIM Cards", href: "/sim-cards", icon: Activity, description: "AU carriers, APN & >80% alerts" },
@@ -96,6 +99,8 @@ export const NAVIGATION_MODULES: NavModule[] = [
       { label: "Installations Kanban", href: "/installations", icon: Wrench, description: "Field installer workflow & sign-off" },
       { label: "SIM & Carriers", href: "/sim", icon: Activity, description: "Consent gates & approx locate" },
       { label: "Device Health", href: "/device-health", icon: Cpu, description: "Online, offline & faulty trackers" },
+      { label: "Device Type Mapping", href: "/devices/mapping", icon: Cpu, description: "Manufacturer → Protocol → Decoder" },
+      { label: "Troubleshooting", href: "/troubleshooting", icon: Wrench, description: "5-step diagnostics & CSV analyzer" },
       { label: "Compatibility Catalog", href: "/device-compatibility", icon: Cpu, description: "Supported trackers & SMS configs" },
       { label: "GPS Gateway", href: "/gateway", icon: Terminal, description: "TCP/HTTP ingestion, CRC & status" },
       { label: "GPS Simulator (Dev)", href: "/simulator", icon: Terminal, description: "Synthetic dev/QA packet emitter" },
@@ -166,6 +171,7 @@ export const NAVIGATION_MODULES: NavModule[] = [
       { label: "Work Orders", href: "/work-orders", icon: Wrench, description: "Workshop Kanban & approvals" },
       { label: "Parts & POs", href: "/parts-inventory", icon: Wrench, description: "Stock levels & reorder alerts" },
       { label: "Assets & BLE", href: "/assets", icon: Cpu, description: "Trailers, tools & beacons" },
+      { label: "Tyre Management", href: "/tyres", icon: Gauge, description: "Inventory, TPMS pressure & heat" },
       { label: "Yard Management", href: "/yard-management", icon: MapPin, description: "Depots, spots & EV bays" },
       { label: "Technicians", href: "/technicians", icon: Users, description: "Installers, tasks & leave" },
       { label: "Parts Inventory", href: "/parts", icon: Wrench, description: "SKUs, pricing & stock levels" },
@@ -236,6 +242,31 @@ export const NAVIGATION_MODULES: NavModule[] = [
   },
 ];
 
+export const BACKOFFICE_NAVIGATION_MODULES: NavModule[] = [
+  { id: "bo-dashboard", label: "Dashboard", href: "/admin", icon: LayoutDashboard, group: "command" },
+  { id: "bo-vehicles", label: "Vehicles", href: "/admin/vehicles", icon: Cpu, group: "operations" },
+  {
+    id: "bo-devices",
+    label: "Devices",
+    href: "/admin/devices",
+    icon: Terminal,
+    group: "operations",
+    children: [
+      { label: "All Devices", href: "/admin/devices", icon: Cpu, description: "Cross-tenant GPS inventory" },
+      { label: "Device Type Mapping", href: "/devices/mapping", icon: Terminal, description: "Protocol & decoder map" },
+      { label: "Compatibility Catalog", href: "/device-compatibility", icon: FileText, description: "Source device specs" },
+      { label: "GPS Gateway", href: "/gateway", icon: Activity, description: "TCP/HTTP ingestion & outbox" },
+    ],
+  },
+  { id: "bo-troubleshoot", label: "Troubleshoot", href: "/troubleshooting", icon: Wrench, group: "operations" },
+  { id: "bo-subscriptions", label: "Subscriptions", href: "/admin/subscriptions", icon: CreditCard, group: "analytics" },
+  { id: "bo-support", label: "Support", href: "/admin/tickets", icon: LifeBuoy, group: "analytics" },
+  { id: "bo-customers", label: "Manage Customers", href: "/admin/customers", icon: Users, group: "platform" },
+  { id: "bo-users", label: "Manage Users", href: "/admin/users", icon: ShieldCheck, group: "platform" },
+  { id: "bo-partners", label: "Partners", href: "/admin/resellers", icon: TrendingUp, group: "platform" },
+  { id: "bo-logs", label: "Logs", href: "/admin/logs", icon: FileText, group: "platform" },
+];
+
 export const FUEL_SUBMODULES =
   NAVIGATION_MODULES.find((m) => m.id === "fuel")?.children ?? [];
 
@@ -246,8 +277,59 @@ export const NAV_GROUPS: Array<{ id: NavModule["group"]; label: string }> = [
   { id: "platform", label: "Platform & Admin" },
 ];
 
-export function getVisibleNavigationModules(role?: string | null): NavModule[] {
+export const CUSTOMER_SIMPLE_MODULES: NavModule[] = [
+  { id: "cs-dashboard", label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, group: "command" },
+  { id: "cs-tracking", label: "Live Tracking", href: "/tracking", icon: MapPin, group: "command", badge: "Live" },
+  {
+    id: "cs-reports",
+    label: "Reports",
+    href: "/reports",
+    icon: FileText,
+    group: "analytics",
+    children: [
+      { label: "Fuel Reports", href: "/fuel/reports", icon: Fuel, description: "Consumption & economy" },
+      { label: "Sensor & Standard", href: "/reports", icon: FileText, description: "Work-hour & sensor reports" },
+      { label: "Trip History", href: "/playback", icon: Activity, description: "Route playback & stops" },
+    ],
+  },
+  { id: "cs-alerts", label: "Alerts", href: "/alerts", icon: Bell, group: "operations" },
+  { id: "cs-profile", label: "Profile", href: "/settings/profile", icon: ShieldCheck, group: "platform" },
+];
+
+export type StoredViewMode = "FULL" | "CUSTOMER_SIMPLE";
+
+export function subscribeViewMode(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("storage", callback);
+  window.addEventListener("fleetpulse:viewmode", callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener("fleetpulse:viewmode", callback);
+  };
+}
+
+export function getViewModeSnapshot(): StoredViewMode | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const val = window.localStorage.getItem("fleetpulse_view_mode");
+    return val === "FULL" || val === "CUSTOMER_SIMPLE" ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getViewModeServerSnapshot(): StoredViewMode | null {
+  return null;
+}
+
+export function getVisibleNavigationModules(role?: string | null, viewMode?: StoredViewMode | null): NavModule[] {
   const normalized = role?.toUpperCase() as NavRole | undefined;
+  const effectiveSimple =
+    viewMode === "CUSTOMER_SIMPLE" ||
+    (!viewMode && normalized !== undefined && ["DISPATCHER", "CUSTOMER", "DRIVER"].includes(normalized));
+  if (effectiveSimple) {
+    return CUSTOMER_SIMPLE_MODULES;
+  }
   return NAVIGATION_MODULES.filter((mod) => {
     if (!mod.roles || !normalized) return true;
     return mod.roles.includes(normalized);

@@ -14,6 +14,8 @@ export interface LivePositionBroadcast {
   speedKmh: number;
   heading: number;
   status: string;
+  previousStatus?: string;
+  ignition?: boolean;
   timestamp: string;
 }
 
@@ -69,7 +71,11 @@ export class PositionsWsService implements OnModuleInit, OnModuleDestroy {
           socket.close(4401, 'Invalid or expired WebSocket token');
           return;
         }
-      } else if (process.env.NODE_ENV === 'production' && process.env.ALLOW_HEADER_TENANT !== 'true') {
+      } else if (
+        process.env.NODE_ENV === 'production' ||
+        process.env.STRICT_AUTH === 'true' ||
+        process.env.ALLOW_HEADER_TENANT === 'false'
+      ) {
         socket.close(4401, 'Authenticated JWT required for live stream');
         return;
       } else {
@@ -104,12 +110,39 @@ export class PositionsWsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async publishDeviceStatus(payload: DeviceStatusBroadcast): Promise<void> {
-    const raw = JSON.stringify({ type: 'device_status', payload });
+    const maskedPayload: DeviceStatusBroadcast = {
+      ...payload,
+      imei:
+        payload.imei && payload.imei.length > 6 && !payload.imei.startsWith('••••')
+          ? `••••${payload.imei.slice(-4)}`
+          : payload.imei,
+    };
+    const raw = JSON.stringify({ type: 'device_status', payload: maskedPayload });
     if (this.redis.isAvailable()) {
-      await this.redis.publish('fleetpulse:positions', { type: 'device_status', payload });
+      await this.redis.publish('fleetpulse:positions', { type: 'device_status', payload: maskedPayload });
     } else {
       this.broadcastRaw(raw);
     }
+  }
+
+  getStats(): { activeConnections: number; uniqueTenants: number; redisAvailable: boolean } {
+    if (!this.wss) {
+      return { activeConnections: 0, uniqueTenants: 0, redisAvailable: this.redis.isAvailable() };
+    }
+    const tenants = new Set<string>();
+    let active = 0;
+    for (const client of this.wss.clients) {
+      if (client.readyState === WebSocket.OPEN) {
+        active += 1;
+        const tid = (client as WebSocket & { tenantId?: string }).tenantId;
+        if (tid) tenants.add(tid);
+      }
+    }
+    return {
+      activeConnections: active,
+      uniqueTenants: tenants.size,
+      redisAvailable: this.redis.isAvailable(),
+    };
   }
 
   private broadcastRaw(raw: string): void {

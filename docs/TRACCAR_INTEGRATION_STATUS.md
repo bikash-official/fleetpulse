@@ -1,9 +1,13 @@
-# FleetPulse — Traccar Integration Status (Phase 10)
+# FleetPulse — Traccar Integration Status (Phase 2)
 
-- **Decision:** Keep Traccar `6.18.1` **modular and optional** (long-tail 200+ protocol bridge). Native FleetPulse `GatewayModule` operates independently for Teltonika Codec 8/8E, Concox GT06, and OsmAnd HTTP.
-- **Observed Live State:**
-  - `GET http://localhost:8082/api/server` → **`200 OK`**
-  - `GET http://localhost:8082/api/devices` (Basic Auth from `backend/.env`) → **`HTTP 401 Unauthorized`** (`BROKEN` local credential drift; **no passwords logged or exposed**)
-- **Root Cause Identified:** `backend/.env` carries duplicate key pairs (`TRACCAR_BASE_URL` / `TRACCAR_USERNAME` / `TRACCAR_PASSWORD` AND `TELEMETRY_ENGINE_URL` / `TELEMETRY_ENGINE_USER` / `TELEMETRY_ENGINE_PASSWORD`), and the H2 admin credentials inside `fleetpulse-telemetry-engine` do not match `TELEMETRY_ENGINE_*`.
-- **Disabling Cleanly (Native-Only Mode):** Set `DISABLE_POLLER=true` in `backend/.env` (leaves all native gateway, dashboard, and API routes running without touching Traccar).
-- **Retaining Traccar (Test B):** Align Traccar admin credentials or generate a Traccar API token inside `:8082` UI, store in `backend/.env` (`TELEMETRY_ENGINE_PASSWORD` — never commit), confirm `/api/devices` returns `200`, and verify `/api/socket` session-cookie auth if enabling live Traccar WS streaming.
+- **Decision:** Keep Traccar `6.18.1` (`Apache 2.0`) as the **broad-protocol bridge** for the 12 approved bridge protocols (`jt808`, `h02`, `gl200`, `ruptela`, `meitrack`, `gps103`, `suntech`, `galileo`, `t800x`, `eelink`, `watch`, `calamp`) plus `osmand` (`5055`). Native FleetPulse `GatewayModule` exclusively owns `teltonika` (`5027`/`6027`) and `gt06` (`5023`/`6023`).
+- **Observed Live State (2026-12-27):**
+  - `GET http://localhost:8082/api/server` → **`200 OK`** (`version: "6.18.1"`, `newServer: false`, `registration: false`).
+  - `POST http://localhost:8082/api/session` (credentials from `backend/.env`, **never logged**) → **`200 OK`** (session cookie issued).
+  - `GET http://localhost:8082/api/devices` (Cookie & Basic Auth) → **`200 OK`** (`0` devices).
+  - Local config mounted from [traccar.dev.xml](../deploy/traccar.dev.xml) (`protocols.enable` excludes `teltonika` `5027` and `gt06` `5023`).
+  - Persistent H2 database volume mounted: `fleetpulse_telemetry_data:/opt/traccar/data`.
+- **Canonical Ingestion Path (P0 Fixed):**
+  - [position-poller.service.ts](../backend/src/realtime/position-poller.service.ts) now routes every bridged position through `GatewayService.persistNormalizedPacket()` with `attributes.source = 'TRACCAR_BRIDGE'`.
+  - DB-level atomic dedupe via `telemetry_outbox.dedupeKey` (`deviceId:ts:lat:lon`) inside `prisma.$transaction` prevents duplicate `positions` and duplicate outbox/alert/WS processing across native gateway and Traccar bridge.
+- **Security Note:** Replace the weak local default Traccar admin password in `backend/.env` and inside Traccar before exposing any non-local environment. Production AWS deploys switch to PostgreSQL via `traccar.xml` and AWS Secrets Manager.

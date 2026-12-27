@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  forwardRef,
   Get,
   Headers,
   Injectable,
@@ -27,6 +28,7 @@ import { evaluateDeviceStatus } from './device-status.engine.js';
 import { parseOsmAndPayload } from './osmand-http.adapter.js';
 import { OutboxWorkerService } from './outbox-worker.service.js';
 import type { NormalizedTelemetryPacket, ProtocolAdapter } from './protocol-adapter.types.js';
+import { Jt808Adapter } from './protocols/jt808/jt808.adapter.js';
 import { PacketReliabilityGuard } from './telemetry-reliability.guard.js';
 import { TeltonikaCodec8Adapter } from './teltonika-codec8.adapter.js';
 
@@ -55,6 +57,7 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
   private readonly adapters: ProtocolAdapter[] = [
     new TeltonikaCodec8Adapter(),
     new ConcoxGt06Adapter(),
+    new Jt808Adapter(),
   ];
   private readonly servers: Array<{ adapter: ProtocolAdapter; port: number; server: TcpServer; listening: boolean }> = [];
   private latencySamples: number[] = [];
@@ -79,9 +82,11 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const teltonikaPort = Number(process.env.GATEWAY_TELTONIKA_PORT ?? 6027);
-    const concoxPort = Number(process.env.GATEWAY_CONCOX_PORT ?? 6023);
+    const gt06Port = Number(process.env.GATEWAY_GT06_PORT ?? process.env.GATEWAY_CONCOX_PORT ?? 6023);
+    const jt808Port = Number(process.env.GATEWAY_JT808_PORT ?? 6015);
     this.startTcpListener(this.adapters[0], teltonikaPort);
-    this.startTcpListener(this.adapters[1], concoxPort);
+    this.startTcpListener(this.adapters[1], gt06Port);
+    this.startTcpListener(this.adapters[2], jt808Port);
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -164,7 +169,7 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
     try {
       const device = await this.prisma.gpsDevice.findFirst({
         where: { imei: packet.deviceImei },
-        include: { vehicle: { select: { id: true, lastPositionAt: true } } },
+        include: { vehicle: { select: { id: true, registrationNumber: true, lastPositionAt: true } } },
       });
       if (!device) {
         this.metrics.authFailures += 1;
@@ -187,7 +192,18 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
       this.metrics.packetsValid += 1;
       if (outcome.isOutOfOrder) this.metrics.outOfOrderAccepted += 1;
 
-      if (packet.packetType === 'POSITION' && device.vehicleId) {
+      const shouldPersistPosition =
+        device.vehicleId &&
+        (packet.packetType === 'POSITION' ||
+          (packet.packetType === 'ALARM' &&
+            packet.gpsValid !== false &&
+            typeof packet.latitude === 'number' &&
+            typeof packet.longitude === 'number'));
+      if (shouldPersistPosition && device.vehicleId) {
+        const ingestionSource =
+          typeof packet.attributes?.source === 'string' && packet.attributes.source === 'TRACCAR_BRIDGE'
+            ? 'TRACCAR_BRIDGE'
+            : 'NATIVE_GATEWAY';
         const positionData = {
           tenantId: device.tenantId,
           gpsDeviceId: device.id,
@@ -201,6 +217,7 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
           valid: packet.gpsValid !== false,
           attributes: {
             ...packet.attributes,
+            source: ingestionSource,
             protocol: packet.protocol,
             protocolVersion: packet.protocolVersion ?? null,
             satellites: packet.satellites ?? null,
@@ -211,31 +228,52 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
           fixTime: packet.deviceTimestamp,
         };
         const outboxDedupe = `${device.id}:${packet.deviceTimestamp.getTime()}:${(packet.latitude ?? 0).toFixed(5)}:${(packet.longitude ?? 0).toFixed(5)}`;
+        const outboxPayload = {
+          deviceId: device.id,
+          vehicleId: device.vehicleId,
+          imei: packet.deviceImei,
+          registrationNumber: device.vehicle?.registrationNumber ?? undefined,
+          source: ingestionSource,
+          latitude: packet.latitude ?? 0,
+          longitude: packet.longitude ?? 0,
+          heading: packet.heading ?? 0,
+          ignition: Boolean(packet.ignition),
+          fixTime: packet.deviceTimestamp.toISOString(),
+          speedKmh: packet.speedKmh ?? 0,
+          isOutOfOrder: outcome.isOutOfOrder,
+        };
+
         if (typeof this.prisma.$transaction === 'function') {
-          await this.prisma.$transaction([
-            this.prisma.position.create({ data: positionData }),
-            this.prisma.telemetryOutbox.upsert({
-              where: { dedupeKey: outboxDedupe },
-              update: {},
-              create: {
-                tenantId: device.tenantId,
-                eventType: 'POSITION_INGESTED',
-                dedupeKey: outboxDedupe,
-                payload: {
-                  deviceId: device.id,
-                  vehicleId: device.vehicleId,
-                  imei: packet.deviceImei,
-                  latitude: packet.latitude ?? 0,
-                  longitude: packet.longitude ?? 0,
-                  heading: packet.heading ?? 0,
-                  ignition: Boolean(packet.ignition),
-                  fixTime: packet.deviceTimestamp.toISOString(),
-                  speedKmh: packet.speedKmh ?? 0,
-                  isOutOfOrder: outcome.isOutOfOrder,
+          try {
+            const inserted = await this.prisma.$transaction(async (tx) => {
+              const existing = await tx.telemetryOutbox.findUnique({
+                where: { dedupeKey: outboxDedupe },
+                select: { id: true },
+              });
+              if (existing) return false;
+              await tx.telemetryOutbox.create({
+                data: {
+                  tenantId: device.tenantId,
+                  eventType: 'POSITION_INGESTED',
+                  dedupeKey: outboxDedupe,
+                  payload: outboxPayload,
                 },
-              },
-            }),
-          ]);
+              });
+              await tx.position.create({ data: positionData });
+              return true;
+            });
+            if (!inserted) {
+              this.metrics.duplicatesDropped += 1;
+              return { accepted: false, reason: 'DUPLICATE' as const };
+            }
+          } catch (txErr) {
+            const code = (txErr as { code?: string })?.code;
+            if (code === 'P2002') {
+              this.metrics.duplicatesDropped += 1;
+              return { accepted: false, reason: 'DUPLICATE' as const };
+            }
+            throw txErr;
+          }
         } else {
           await this.prisma.position.create({ data: positionData });
         }
@@ -282,10 +320,11 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
 
   getProtocols() {
     return [
-      { name: 'teltonika', version: 'Codec 8 / 8E', transport: 'TCP', defaultPort: 5027, devPort: Number(process.env.GATEWAY_TELTONIKA_PORT ?? 6027), crc: 'CRC-16/IBM', models: ['FMB920', 'FMB140', 'FMC130', 'FMB965', 'FMC650'], status: 'NATIVE_ADAPTER' },
-      { name: 'concox', version: 'GT06 (0x01/0x12/0x13/0x22)', transport: 'TCP', defaultPort: 5023, devPort: Number(process.env.GATEWAY_CONCOX_PORT ?? 6023), crc: 'CRC-ITU (X.25)', models: ['GT06', 'JM-LL01', 'CRX1', 'JV200'], status: 'NATIVE_ADAPTER' },
-      { name: 'osmand', version: 'HTTP v1 (Query / JSON)', transport: 'HTTP', defaultPort: 5055, devPort: Number(process.env.PORT ?? 3011), crc: 'HTTPS/TLS', models: ['Smartphones', 'HTTP Trackers', 'Dev Simulator'], status: 'NATIVE_ADAPTER' },
-      { name: 'traccar-bridge', version: '6.18.1 (Apache 2.0)', transport: 'TCP/UDP/HTTP', defaultPort: 5000, devPort: 8082, crc: 'Per protocol', models: ['200+ Legacy Protocols'], status: 'HYBRID_EXTERNAL' },
+      { name: 'teltonika', aliases: [], version: 'Codec 8 / 8E', transport: 'TCP', defaultPort: 5027, devPort: Number(process.env.GATEWAY_TELTONIKA_PORT ?? 6027), crc: 'CRC-16/IBM', models: ['FMB920', 'FMB140', 'FMC130', 'FTM927', 'FMM920', 'FMC920', 'FTC961'], status: 'NATIVE_ADAPTER' },
+      { name: 'gt06', aliases: ['concox'], version: 'GT06 (0x01/0x12/0x13/0x22)', transport: 'TCP', defaultPort: 5023, devPort: Number(process.env.GATEWAY_GT06_PORT ?? process.env.GATEWAY_CONCOX_PORT ?? 6023), crc: 'CRC-ITU (X.25)', models: ['GT06', 'JM-LL01', 'CRX1', 'JV200'], status: 'NATIVE_ADAPTER' },
+      { name: 'jt808', aliases: ['huabao', 'jt/t808'], version: 'JT/T 808 (2013/2019: 0x0100/0x0002/0x0200/0x0212)', transport: 'TCP', defaultPort: 5015, devPort: Number(process.env.GATEWAY_JT808_PORT ?? 6015), crc: 'XOR-8', models: ['JT/T 808-2013', 'JT/T 808-2019', 'NL01 (UNVERIFIED)', 'NL02 (UNVERIFIED)'], status: 'NATIVE_ADAPTER' },
+      { name: 'osmand', aliases: ['fp-http'], version: 'HTTP v1 (Query / JSON)', transport: 'HTTP', defaultPort: 5055, devPort: Number(process.env.PORT ?? 3011), crc: 'HTTPS/TLS', models: ['Smartphones', 'HTTP Trackers', 'Dev Simulator'], status: 'NATIVE_ADAPTER' },
+      { name: 'traccar-bridge', aliases: [], version: '6.18.1 (Apache 2.0)', transport: 'TCP/UDP/HTTP', defaultPort: 5000, devPort: 8082, crc: 'Per protocol', models: ['269 Protocol Classes (GL200, CalAmp, Ruptela, JT808, H02, etc.)'], status: 'HYBRID_EXTERNAL' },
     ];
   }
 
@@ -304,7 +343,8 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
       counts[status.state] = (counts[status.state] ?? 0) + 1;
       return {
         id: d.id,
-        imei: d.imei,
+        imei: d.imei.length > 6 ? `••••${d.imei.slice(-4)}` : '••••',
+        imeiMasked: d.imei.length > 6 ? `••••${d.imei.slice(-4)}` : '••••',
         protocol: d.protocol,
         registrationNumber: d.vehicle?.registrationNumber ?? null,
         lastCommunicationAt: d.lastCommunicationAt,
@@ -394,7 +434,7 @@ export class GatewayController {
 }
 
 @Module({
-  imports: [AlertsModule, RealtimeModule],
+  imports: [AlertsModule, forwardRef(() => RealtimeModule)],
   controllers: [GatewayController],
   providers: [GatewayService, OutboxWorkerService],
   exports: [GatewayService, OutboxWorkerService],
