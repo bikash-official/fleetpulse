@@ -26,3 +26,20 @@
 ## Final Pilot Verdict
 - **Commercial AU Launch / Paid Customer Pilot:** **`NO-GO`**
 - **Hardware Procurement RFQ & AWS Staging Approval Request:** **`GO`** (pending written approval to order 1–2 `FTM927-Q5AB0` units, activate 1 AU IoT SIM, revoke Vercel token, and run `terraform apply` on AWS Sydney `ap-southeast-2`).
+
+---
+
+## Vehicle Workspace Upgrade Verification (2026-12-27)
+
+Added on branch `feat/enterprise-operations-and-backoffice` (additive migration `20270101_vehicle_workspace`, zero `DROP` statements, `14/14` migrations applied, `957` benchmark exact `144/22/611/173/7`):
+
+| Check | Status | Evidence |
+|---|---|---|
+| Disposable DB migration drill (`fleetdb_vw_mig_test`) | **`WORKING`** | `prisma migrate deploy` exit `0`, dropped cleanly |
+| Idempotent workspace seed (`seed-vehicle-workspace.mjs`) | **`WORKING`** | `60` sensors, `4` groups, `2×3` shifts, `144` bindings, `10` docs, `957` vehicles untouched |
+| Backend lint / build / `vitest` | **`WORKING`** | `oxlint --type-aware`: `0/0` (`153` files); `nest build`: `0` errors; `vitest`: `23/23` files, `77/77` tests |
+| Live Vehicle Workspace API suite (`:3011`) | **`WORKING`** | `24/24` passed (18-col grid, `PATCH` save/revert, `audit_logs`, QR, PDF card, `400`/`409` pairing, cross-tenant `404`/`0`) |
+| Frontend lint / build (`next build`) | **`WORKING`** | `eslint`: `0` errors; `101/101` routes compiled |
+| Playwright E2E, `CUSTOMER_SIMPLE`, `GeofenceModal`, branding | **`WORKING`** | `0` `pageErrors`, `0` `consoleErrors`, `0` `httpErrors` (fixed `fleet-api.ts` missing `Authorization` header), `0` overflow across desktop/tablet/mobile, `0` 3rd-party brands |
+| Accessibility (`axe-core` `wcag2a`/`wcag2aa`) | **`WORKING`** | `0` violations across `/vehicles`, `/vehicles/[id]`, `/pair-device`, `/vehicle-groups` |
+| Physical GPS hardware pairing & AU cellular | **`UNVERIFIED`** | No physical device / AU IoT SIM tested |
