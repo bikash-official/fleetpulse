@@ -43,7 +43,7 @@ flowchart LR
 |---|---|---|
 | **Dashboard** | ✅ | 957-vehicle benchmark, Fleet Health Score (`0–100`), 15 draggable widgets (`@dnd-kit`), count-up KPIs |
 | **Vehicle Workspace** | ✅ | 18-col `/vehicles` grid, 4-tab `/vehicles/[id]` editor (`General`/`Profile`/`Sensors`/`Document`), 60-sensor catalog + calibration curve, `/pair-device`, `/vehicle-groups`, `CUSTOMER_SIMPLE` mode |
-| **Tracking** | ✅ | `Company → Branch → Vehicle` tree, live WebSocket `/ws/positions`, MapLibre clusters, tool rail, `GeofenceModal`, detail drawer |
+| **Tracking** | ✅ | Unified `/tracking` command centre: clickable status cards w/ %, multi-filter toolbar (`@turf/turf` geofence filter + CSV export), 4-level checkbox hierarchy, MapLibre clusters + multi-select rings, docked 8-tab drawer (OTP security, docs upload, BMS/TPMS/OBD), embedded `1x–16x` playback bar |
 | **Reports** | ✅ | 17 categories, PDF/XLSX/CSV exports, BullMQ scheduled digests, Custom Report Builder |
 | **BMS** | ✅ | EV pack voltage, current, SOC/SOH, cell delta, 16-probe thermal chart, fleet selector |
 | **E-Log** | ✅ | NHVR 12h/14h/8h fatigue rules, 24h/7d/28d cycle rollup, violations & supervisor unlock |
@@ -125,4 +125,4 @@ Infrastructure dependencies are licensed separately by their respective authors;
 
 - **Author:** Bikash Kumar Yadav / FleetPulse
 - **Email:** `ops@fleetpulse.com.au`
-- **Documentation:** [docs/architecture.md](docs/architecture.md) · [docs/api.md](docs/api.md) · [docs/vehicle-workspace.md](docs/vehicle-workspace.md) · [docs/view-modes.md](docs/view-modes.md) · [docs/sensor-catalog.md](docs/sensor-catalog.md) · [docs/pair-device-guide.md](docs/pair-device-guide.md) · [docs/deployment-aws-sydney.md](docs/deployment-aws-sydney.md)
+- **Documentation:** [docs/architecture.md](docs/architecture.md) · [docs/api.md](docs/api.md) · [docs/unified-tracking-workspace.md](docs/unified-tracking-workspace.md) · [docs/vehicle-workspace.md](docs/vehicle-workspace.md) · [docs/view-modes.md](docs/view-modes.md) · [docs/sensor-catalog.md](docs/sensor-catalog.md) · [docs/pair-device-guide.md](docs/pair-device-guide.md) · [docs/deployment-aws-sydney.md](docs/deployment-aws-sydney.md)
