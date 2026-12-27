@@ -9,9 +9,12 @@ import {
   BACKOFFICE_NAVIGATION_MODULES,
   getStoredUserRoleServerSnapshot,
   getStoredUserRoleSnapshot,
+  getViewModeServerSnapshot,
+  getViewModeSnapshot,
   getVisibleNavigationModules,
   NAV_GROUPS,
   subscribeStoredUserRole,
+  subscribeViewMode,
   type NavModule,
 } from "@/lib/navigation";
 
@@ -23,11 +26,19 @@ export function Sidebar() {
     getStoredUserRoleSnapshot,
     getStoredUserRoleServerSnapshot,
   );
+  const viewMode = useSyncExternalStore(
+    subscribeViewMode,
+    getViewModeSnapshot,
+    getViewModeServerSnapshot,
+  );
   const [expanded, setExpanded] = useState<Record<string, boolean>>({ fuel: true });
 
-  const inBackOffice = pathname === "/admin" || pathname.startsWith("/admin/");
-  const canSeeBackOffice = !role || ["SUPER_ADMIN", "OWNER", "ADMIN"].includes(role.toUpperCase());
-  const modules = inBackOffice ? BACKOFFICE_NAVIGATION_MODULES : getVisibleNavigationModules(role);
+  const isSimple =
+    viewMode === "CUSTOMER_SIMPLE" ||
+    (!viewMode && Boolean(role) && ["DISPATCHER", "CUSTOMER", "DRIVER"].includes((role ?? "").toUpperCase()));
+  const inBackOffice = !isSimple && (pathname === "/admin" || pathname.startsWith("/admin/"));
+  const canSeeBackOffice = !isSimple && (!role || ["SUPER_ADMIN", "OWNER", "ADMIN"].includes(role.toUpperCase()));
+  const modules = inBackOffice ? BACKOFFICE_NAVIGATION_MODULES : getVisibleNavigationModules(role, viewMode);
 
   const isRouteActive = (href: string, exactOnly = false) => {
     if (href === "/dashboard" && pathname === "/") return true;

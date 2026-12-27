@@ -10,10 +10,12 @@ import {
   Maximize2,
   Navigation,
   Play,
+  Plus,
   Search,
   Share2,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { GeofenceModal } from "@/components/GeofenceModal";
 import { LiveMap, type GeofenceOverlayItem, type LiveMapLayer } from "@/components/LiveMap";
 import { TrackingTree, type TrackingSortBy } from "@/components/TrackingTree";
 import { VehicleDetailsDrawer } from "@/components/VehicleDetailsDrawer";
@@ -47,6 +49,7 @@ export default function TrackingPage() {
   const [fitTrigger, setFitTrigger] = useState(0);
   const [mapLayer, setMapLayer] = useState<LiveMapLayer>("voyager");
   const [showGeofences, setShowGeofences] = useState(true);
+  const [geofenceModalOpen, setGeofenceModalOpen] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
   const [ticking, setTicking] = useState(false);
 
@@ -66,7 +69,7 @@ export default function TrackingPage() {
     { refreshInterval: 10000, revalidateOnFocus: false },
   );
 
-  const { data: geofences = [] } = useSWR<GeofenceOverlayItem[]>("/api/settings/geofences", jsonFetcher);
+  const { data: geofences = [], mutate: mutateGeofences } = useSWR<GeofenceOverlayItem[]>("/api/settings/geofences", jsonFetcher);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -321,6 +324,9 @@ export default function TrackingPage() {
             <button type="button" title="Toggle Geofences" onClick={() => setShowGeofences((s) => !s)} className={`flex h-8 w-8 items-center justify-center rounded-lg cursor-pointer ${showGeofences ? "bg-[#0B1E3B] text-white" : "text-slate-700 hover:bg-slate-100"}`}>
               <MapIcon className="h-4 w-4" />
             </button>
+            <button type="button" title="Create Geofence" aria-label="Create Geofence" onClick={() => setGeofenceModalOpen(true)} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer">
+              <Plus className="h-4 w-4" />
+            </button>
             <button type="button" title="Copy Share Link" onClick={() => void navigator.clipboard?.writeText(window.location.href)} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer">
               <Share2 className="h-4 w-4" />
             </button>
@@ -336,6 +342,13 @@ export default function TrackingPage() {
             vehicle={selectedVehicle}
             onClose={() => setSelectedVehicleId(null)}
             onVehicleMutated={() => void mutate()}
+          />
+
+          <GeofenceModal
+            open={geofenceModalOpen}
+            geofences={geofences as never}
+            onClose={() => setGeofenceModalOpen(false)}
+            onSaved={() => void mutateGeofences()}
           />
         </section>
       </div>

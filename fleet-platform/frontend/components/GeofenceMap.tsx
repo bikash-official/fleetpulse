@@ -33,12 +33,14 @@ interface GeofenceMapProps {
   geofences: GeofenceRecord[];
   draftPoints: Array<[number, number]>;
   onAddPoint: (coord: [number, number]) => void;
+  className?: string;
 }
 
 export function GeofenceMap({
   geofences,
   draftPoints,
   onAddPoint,
+  className,
 }: GeofenceMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -213,7 +215,7 @@ export function GeofenceMap({
   }, [geofences, draftPoints]);
 
   return (
-    <div className="relative h-[420px] w-full overflow-hidden rounded-xl border border-slate-200">
+    <div className={className ?? "relative h-[420px] w-full overflow-hidden rounded-xl border border-slate-200"}>
       <div ref={containerRef} className="h-full w-full cursor-crosshair" />
       <div className="pointer-events-none absolute top-3 left-3 rounded-lg border border-slate-200 bg-white/95 px-3 py-1.5 text-[11px] font-medium text-slate-700 shadow-xs">
         Click on the Sydney map to drop polygon vertices ({draftPoints.length}{" "}

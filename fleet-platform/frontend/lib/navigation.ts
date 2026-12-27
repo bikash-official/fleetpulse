@@ -89,7 +89,9 @@ export const NAVIGATION_MODULES: NavModule[] = [
     icon: Cpu,
     group: "operations",
     children: [
-      { label: "All Vehicles", href: "/vehicles", icon: Cpu, description: "Registry, details & archiving" },
+      { label: "All Vehicles", href: "/vehicles", icon: Cpu, description: "18-column workspace grid & tabs" },
+      { label: "Pair Device", href: "/pair-device", icon: Activity, description: "5-step IMEI, SIM & server wizard" },
+      { label: "Vehicle Groups", href: "/vehicle-groups", icon: Cpu, description: "Color-tagged groups & members" },
       { label: "Device Onboarding", href: "/onboarding", icon: Activity, description: "8-step GPS tracker wizard & QR PDF" },
       { label: "Device Inventory", href: "/devices", icon: Cpu, description: "IMEI, model, SIM & bulk CSV" },
       { label: "SIM Cards", href: "/sim-cards", icon: Activity, description: "AU carriers, APN & >80% alerts" },
@@ -275,8 +277,59 @@ export const NAV_GROUPS: Array<{ id: NavModule["group"]; label: string }> = [
   { id: "platform", label: "Platform & Admin" },
 ];
 
-export function getVisibleNavigationModules(role?: string | null): NavModule[] {
+export const CUSTOMER_SIMPLE_MODULES: NavModule[] = [
+  { id: "cs-dashboard", label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, group: "command" },
+  { id: "cs-tracking", label: "Live Tracking", href: "/tracking", icon: MapPin, group: "command", badge: "Live" },
+  {
+    id: "cs-reports",
+    label: "Reports",
+    href: "/reports",
+    icon: FileText,
+    group: "analytics",
+    children: [
+      { label: "Fuel Reports", href: "/fuel/reports", icon: Fuel, description: "Consumption & economy" },
+      { label: "Sensor & Standard", href: "/reports", icon: FileText, description: "Work-hour & sensor reports" },
+      { label: "Trip History", href: "/playback", icon: Activity, description: "Route playback & stops" },
+    ],
+  },
+  { id: "cs-alerts", label: "Alerts", href: "/alerts", icon: Bell, group: "operations" },
+  { id: "cs-profile", label: "Profile", href: "/settings/profile", icon: ShieldCheck, group: "platform" },
+];
+
+export type StoredViewMode = "FULL" | "CUSTOMER_SIMPLE";
+
+export function subscribeViewMode(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("storage", callback);
+  window.addEventListener("fleetpulse:viewmode", callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener("fleetpulse:viewmode", callback);
+  };
+}
+
+export function getViewModeSnapshot(): StoredViewMode | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const val = window.localStorage.getItem("fleetpulse_view_mode");
+    return val === "FULL" || val === "CUSTOMER_SIMPLE" ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getViewModeServerSnapshot(): StoredViewMode | null {
+  return null;
+}
+
+export function getVisibleNavigationModules(role?: string | null, viewMode?: StoredViewMode | null): NavModule[] {
   const normalized = role?.toUpperCase() as NavRole | undefined;
+  const effectiveSimple =
+    viewMode === "CUSTOMER_SIMPLE" ||
+    (!viewMode && normalized !== undefined && ["DISPATCHER", "CUSTOMER", "DRIVER"].includes(normalized));
+  if (effectiveSimple) {
+    return CUSTOMER_SIMPLE_MODULES;
+  }
   return NAVIGATION_MODULES.filter((mod) => {
     if (!mod.roles || !normalized) return true;
     return mod.roles.includes(normalized);
