@@ -43,3 +43,19 @@ Added on branch `feat/enterprise-operations-and-backoffice` (additive migration 
 | Playwright E2E, `CUSTOMER_SIMPLE`, `GeofenceModal`, branding | **`WORKING`** | `0` `pageErrors`, `0` `consoleErrors`, `0` `httpErrors` (fixed `fleet-api.ts` missing `Authorization` header), `0` overflow across desktop/tablet/mobile, `0` 3rd-party brands |
 | Accessibility (`axe-core` `wcag2a`/`wcag2aa`) | **`WORKING`** | `0` violations across `/vehicles`, `/vehicles/[id]`, `/pair-device`, `/vehicle-groups` |
 | Physical GPS hardware pairing & AU cellular | **`UNVERIFIED`** | No physical device / AU IoT SIM tested |
+
+---
+
+## Unified Tracking Workspace (3-Pane Widget-Rail) Verification (2026-12-27)
+
+Extended on branch `feat/enterprise-operations-and-backoffice` (**0 new migrations**, `users.preferences` JSON reused, `14/14` migrations applied, `957` benchmark exact):
+
+| Check | Status | Evidence |
+|---|---|---|
+| Backend `/api/tracking/*` (`status-bar`, `tree`, `rail`, `playback`, `trail`, `share-link`, `share/:token`, `preferences`) | **`WORKING`** | `oxlint`: `0/0` (`156` files); `nest build`: `0` errors; `vitest`: `25/25` files, `83/83` tests; live API: `14/14` passed (`957 / 144 / 22 / 611 / 173 / 7 / 81.19%`) |
+| 3-Pane Shell + Top-Center Playback + 19-Widget Rail + Follow Camera | **`WORKING`** | `17` visible widgets in `FULL` mode (+ conditional `TPMS`/`BLE` when bound), top-center blue dropdown (`8` presets) sliding timeline under map, legend moved clear of playback pill |
+| Share Modal (signed link + QR + origin fix) | **`WORKING`** | Fixed comma-separated `FRONTEND_ORIGIN` bug; HMAC-SHA256 expiring link + QR + `@Public()` resolver + `403` `VIEWER` + `401` tamper rejection |
+| Tooltip Widget (26 fields, max-12 guard) & Choose Columns (8 toggles) | **`WORKING`** | UI modal + `Settings → Profile` links + `400` max-12 API guard + `users.preferences` persistence |
+| `CUSTOMER_SIMPLE` mode collapse | **`WORKING`** | Sidebar collapses to `5` items AND right rail collapses to exact `5` widgets (`Summary`, `Location`, `Alerts`, `Fuel`, `Today Activity`) |
+| Playwright E2E, responsiveness & `axe-core` | **`WORKING`** | `16/16` checks passed, `0` `pageErrors`, `0` `consoleErrors`, `0` `httpErrors`, `0` overflow (`1440`/`768`/`390`), `0` `axe-core` `wcag2a`/`wcag2aa` violations, `0` 3rd-party brands |
+| Physical GPS hardware / AU cellular / external SMS OTP | **`UNVERIFIED / MOCKED`** | `EXTERNAL_SMS_REQUIRED` in production; no live device/SIM tested |
