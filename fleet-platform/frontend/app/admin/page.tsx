@@ -35,14 +35,42 @@ interface AdminOverview {
   auditLogs: Array<{ id: string; action: string; entity: string; userEmail: string | null; at: string; tenantId: string }>;
 }
 
+interface SystemHealthPayload {
+  overallStatus: string;
+  checkedAt: string;
+  dependencies: {
+    postgresql: { status: string; latencyMs: number | null };
+    redis: { status: string; latencyMs: number | null };
+    traccar: { status: string; engineState: string; version: string | null; authReady: boolean; detail: string };
+    nativeGateway: { status: string; enabled: boolean; listeners: Array<{ protocol: string; port: number; listening: boolean }>; packetsReceived: number };
+    websocket: { status: string; activeConnections: number; uniqueTenants: number };
+    outbox: { status: string; counts: Record<string, number> };
+  };
+  externalProviders: Array<{ name: string; status: string; mode: string }>;
+}
+
 const fetcher = async (p: string): Promise<AdminOverview> => {
   const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
   if (!res.ok) throw new Error(`Unable to reach admin API (HTTP ${res.status})`);
   return res.json();
 };
 
+const healthFetcher = async (p: string): Promise<SystemHealthPayload> => {
+  const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+};
+
+function badgeClass(status: string): string {
+  if (status === "HEALTHY" || status === "CONNECTED") return "bg-emerald-100 text-emerald-800";
+  if (status === "DOWN" || status === "CONNECTION_FAILED") return "bg-red-100 text-red-800";
+  if (status === "DEGRADED" || status === "AUTHENTICATION_REQUIRED") return "bg-amber-100 text-amber-800";
+  return "bg-slate-100 text-slate-700";
+}
+
 export default function AdminPage() {
   const { data, error, isLoading, mutate } = useSWR<AdminOverview>("/api/admin/overview", fetcher, { refreshInterval: 20000 });
+  const { data: sysHealth } = useSWR<SystemHealthPayload>("/api/admin/system-health", healthFetcher, { refreshInterval: 15000 });
   const tenants = Array.isArray(data?.tenants) ? data.tenants : [];
   const auditLogs = Array.isArray(data?.auditLogs) ? data.auditLogs : [];
 
@@ -117,6 +145,59 @@ export default function AdminPage() {
           <FileText className="h-6 w-6 text-slate-600" />
         </Link>
       </div>
+
+      <section className="fp-card space-y-3 p-5" aria-label="Operational System Health">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold">Operational System Health & Integration Status</h2>
+            <p className="text-[11px] text-slate-500">Live dependency probes — never reports HEALTHY merely because the process is running.</p>
+          </div>
+          {sysHealth && (
+            <span className={`rounded-full px-3 py-1 text-[11px] font-bold ${badgeClass(sysHealth.overallStatus)}`}>
+              OVERALL: {sysHealth.overallStatus}
+            </span>
+          )}
+        </div>
+        {!sysHealth ? (
+          <div className="text-xs text-slate-500">Running live dependency probes...</div>
+        ) : (
+          <div className="grid grid-cols-2 gap-3 text-xs lg:grid-cols-3">
+            <div className="rounded-lg border border-slate-200 p-3 dark:border-[#1E3354]">
+              <div className="flex items-center justify-between"><span className="font-semibold">PostgreSQL</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${badgeClass(sysHealth.dependencies.postgresql.status)}`}>{sysHealth.dependencies.postgresql.status}</span></div>
+              <div className="mt-1 font-mono text-[11px] text-slate-500 tabular-nums">SELECT 1 · {sysHealth.dependencies.postgresql.latencyMs ?? "—"} ms</div>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-3 dark:border-[#1E3354]">
+              <div className="flex items-center justify-between"><span className="font-semibold">Redis</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${badgeClass(sysHealth.dependencies.redis.status)}`}>{sysHealth.dependencies.redis.status}</span></div>
+              <div className="mt-1 font-mono text-[11px] text-slate-500 tabular-nums">PING · {sysHealth.dependencies.redis.latencyMs ?? "—"} ms</div>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-3 dark:border-[#1E3354]">
+              <div className="flex items-center justify-between"><span className="font-semibold">Traccar Bridge</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${badgeClass(sysHealth.dependencies.traccar.engineState)}`}>{sysHealth.dependencies.traccar.engineState}</span></div>
+              <div className="mt-1 truncate text-[10.5px] text-slate-500" title={sysHealth.dependencies.traccar.detail}>v{sysHealth.dependencies.traccar.version ?? "—"} · {sysHealth.dependencies.traccar.authReady ? "auth ready" : "auth pending"}</div>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-3 dark:border-[#1E3354]">
+              <div className="flex items-center justify-between"><span className="font-semibold">Native TCP Gateway</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${badgeClass(sysHealth.dependencies.nativeGateway.status)}`}>{sysHealth.dependencies.nativeGateway.status}</span></div>
+              <div className="mt-1 font-mono text-[10.5px] text-slate-500">{sysHealth.dependencies.nativeGateway.listeners.map((l) => `${l.protocol}:${l.port}${l.listening ? "✓" : "✗"}`).join(" · ") || "standby"}</div>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-3 dark:border-[#1E3354]">
+              <div className="flex items-center justify-between"><span className="font-semibold">WebSocket /ws/positions</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${badgeClass(sysHealth.dependencies.websocket.status)}`}>{sysHealth.dependencies.websocket.status}</span></div>
+              <div className="mt-1 font-mono text-[10.5px] text-slate-500 tabular-nums">{sysHealth.dependencies.websocket.activeConnections} active · {sysHealth.dependencies.websocket.uniqueTenants} tenant(s)</div>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-3 dark:border-[#1E3354]">
+              <div className="flex items-center justify-between"><span className="font-semibold">Telemetry Outbox</span><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${badgeClass(sysHealth.dependencies.outbox.status)}`}>{sysHealth.dependencies.outbox.status}</span></div>
+              <div className="mt-1 font-mono text-[10.5px] text-slate-500 tabular-nums">pend {sysHealth.dependencies.outbox.counts.PENDING ?? 0} · fail {sysHealth.dependencies.outbox.counts.FAILED ?? 0}</div>
+            </div>
+          </div>
+        )}
+        {sysHealth && (
+          <div className="flex flex-wrap gap-1.5 pt-1 text-[10.5px]">
+            {sysHealth.externalProviders.map((p) => (
+              <span key={p.name} className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-slate-600 dark:border-[#1E3354] dark:bg-[#10213A] dark:text-slate-300">
+                {p.name}: <strong>{p.mode}</strong>
+              </span>
+            ))}
+          </div>
+        )}
+      </section>
 
       <section className="fp-card overflow-hidden">
         <div className="border-b border-slate-200 px-5 py-3 text-xs font-bold dark:border-[#1E3354]">Tenant Workspaces</div>

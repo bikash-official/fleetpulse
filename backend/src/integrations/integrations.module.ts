@@ -38,12 +38,14 @@ export class IntegrationsController {
       const veh = r.registrationNumber
         ? await this.prisma.vehicle.findFirst({ where: { tenantId, registrationNumber: r.registrationNumber.trim() } })
         : null;
+      const rawCard = String(r.cardNumber ?? '').replace(/\s+/g, '');
+      const maskedCard = rawCard.length > 4 ? `****-${rawCard.slice(-4)}` : '0000-0000';
       await this.prisma.fuelCardTransaction.create({
         data: {
           tenantId,
           vehicleId: veh?.id ?? null,
           provider: (r.provider || 'AMPOL').toUpperCase(),
-          cardNumber: r.cardNumber || '0000-0000',
+          cardNumber: maskedCard,
           transactionAt: r.transactionAt ? new Date(r.transactionAt) : new Date(),
           liters: Number(r.liters ?? 0),
           amountAud: Number(r.amountAud ?? 0),
@@ -125,6 +127,25 @@ export class IntegrationsController {
     const allowed = ['NEW_ALERT', 'NEW_TRIP', 'NEW_FUEL_RECORD'];
     if (!allowed.includes(body.eventType) || !body.targetUrl?.startsWith('https://')) {
       throw new BadRequestException('eventType must be NEW_ALERT|NEW_TRIP|NEW_FUEL_RECORD and targetUrl must use https://.');
+    }
+    let parsedHost = '';
+    try {
+      parsedHost = new URL(body.targetUrl.trim()).hostname.toLowerCase();
+    } catch {
+      throw new BadRequestException('Invalid webhook targetUrl.');
+    }
+    if (
+      parsedHost === 'localhost' ||
+      parsedHost === '127.0.0.1' ||
+      parsedHost === '::1' ||
+      parsedHost.startsWith('169.254.') ||
+      parsedHost.startsWith('10.') ||
+      parsedHost.startsWith('192.168.') ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(parsedHost) ||
+      parsedHost.endsWith('.local') ||
+      parsedHost.endsWith('.internal')
+    ) {
+      throw new BadRequestException('Webhook targetUrl must not target private or loopback networks.');
     }
     return this.prisma.zapierSubscription.create({
       data: { tenantId, eventType: body.eventType, targetUrl: body.targetUrl.trim(), active: true },

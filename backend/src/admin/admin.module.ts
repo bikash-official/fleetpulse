@@ -12,9 +12,16 @@ import {
   Query,
 } from '@nestjs/common';
 import { Roles } from '../auth/jwt-auth.guard.js';
+import { CarrierIntegrationModule, CarrierIntegrationService } from '../carrier-integration/carrier-integration.module.js';
 import { CurrentUser, type AuthenticatedUser } from '../common/tenant.decorator.js';
 import { parsePagination } from '../common/validation.js';
+import { GatewayModule, GatewayService } from '../gateway/gateway.module.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { PositionsWsService } from '../realtime/positions-ws.service.js';
+import { RealtimeModule } from '../realtime/realtime.module.js';
+import { RedisService } from '../redis/redis.service.js';
+import { TelemetryModule } from '../telemetry/telemetry.module.js';
+import { TelemetryEngineService } from '../telemetry/telemetry-engine.service.js';
 
 const PLAN_MRR: Record<string, number> = {
   'PLAN-STARTER': 49,
@@ -31,7 +38,14 @@ function maskTail(val?: string | null): string | null {
 @Roles('SUPER_ADMIN', 'ADMIN', 'OWNER')
 @Controller('api/admin')
 export class AdminController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly redis: RedisService,
+    private readonly gateway: GatewayService,
+    private readonly positionsWs: PositionsWsService,
+    private readonly telemetryEngine: TelemetryEngineService,
+    private readonly carriers: CarrierIntegrationService,
+  ) {}
 
   private assertAdmin(user?: AuthenticatedUser) {
     if (user && !['SUPER_ADMIN', 'ADMIN', 'OWNER'].includes(user.role.toUpperCase())) {
@@ -40,6 +54,106 @@ export class AdminController {
     if (!user && process.env.NODE_ENV === 'production') {
       throw new ForbiddenException('Super-admin role required.');
     }
+  }
+
+  @Get('system-health')
+  async getSystemHealth(@CurrentUser() user?: AuthenticatedUser) {
+    this.assertAdmin(user);
+
+    const dbStart = performance.now();
+    let dbStatus: 'HEALTHY' | 'DOWN' = 'HEALTHY';
+    let dbLatencyMs: number | null = null;
+    try {
+      await this.prisma.$queryRaw`SELECT 1`;
+      dbLatencyMs = Number((performance.now() - dbStart).toFixed(2));
+    } catch {
+      dbStatus = 'DOWN';
+    }
+
+    const [redisPing, traccarHealth, outboxGroups] = await Promise.all([
+      this.redis.ping(),
+      this.telemetryEngine.checkHealth(),
+      this.prisma.telemetryOutbox
+        .groupBy({ by: ['status'], _count: { _all: true } })
+        .catch(() => []),
+    ]);
+
+    const outboxCounts: Record<string, number> = { PENDING: 0, PROCESSING: 0, COMPLETED: 0, FAILED: 0 };
+    for (const g of outboxGroups) {
+      outboxCounts[g.status] = g._count._all;
+    }
+
+    const gw = this.gateway.getMetrics();
+    const ws = this.positionsWs.getStats();
+    const redisStatus: 'HEALTHY' | 'DEGRADED' = redisPing.ok ? 'HEALTHY' : 'DEGRADED';
+    const traccarOpStatus: 'HEALTHY' | 'DEGRADED' | 'DOWN' | 'NOT_CONFIGURED' =
+      traccarHealth.status === 'CONNECTED'
+        ? 'HEALTHY'
+        : traccarHealth.status === 'DISABLED' || traccarHealth.status === 'CONFIGURATION_ERROR'
+          ? 'NOT_CONFIGURED'
+          : traccarHealth.status === 'CONNECTION_FAILED'
+            ? 'DOWN'
+            : 'DEGRADED';
+
+    const overallStatus: 'HEALTHY' | 'DEGRADED' | 'DOWN' =
+      dbStatus === 'DOWN'
+        ? 'DOWN'
+        : redisStatus !== 'HEALTHY' || traccarOpStatus !== 'HEALTHY' || outboxCounts.FAILED > 0
+          ? 'DEGRADED'
+          : 'HEALTHY';
+
+    const providers = [
+      {
+        name: 'Stripe Australia',
+        status: process.env.STRIPE_SECRET_KEY?.startsWith('sk_') ? 'CONFIGURED_UNVERIFIED' : 'NOT_CONFIGURED',
+        mode: process.env.STRIPE_SECRET_KEY?.startsWith('sk_') ? 'SANDBOX_OR_LIVE' : 'MOCKED',
+      },
+      {
+        name: 'AWS SES / Twilio SMS',
+        status: process.env.TWILIO_ACCOUNT_SID || process.env.AWS_SES_FROM ? 'CONFIGURED_UNVERIFIED' : 'NOT_CONFIGURED',
+        mode: 'MOCKED',
+      },
+      {
+        name: 'Xero / MYOB / QuickBooks',
+        status: process.env.XERO_CLIENT_ID || process.env.MYOB_CLIENT_ID ? 'CONFIGURED_UNVERIFIED' : 'NOT_CONFIGURED',
+        mode: 'MOCKED',
+      },
+      ...this.carriers.listProviders().map((c) => ({
+        name: c.name,
+        status: c.credentialsPresent ? 'CONFIGURED_UNVERIFIED' : 'NOT_CONFIGURED',
+        mode: 'MOCKED',
+      })),
+    ];
+
+    return {
+      overallStatus,
+      checkedAt: new Date().toISOString(),
+      dependencies: {
+        postgresql: { status: dbStatus, latencyMs: dbLatencyMs },
+        redis: { status: redisStatus, latencyMs: redisPing.latencyMs },
+        traccar: { status: traccarOpStatus, engineState: traccarHealth.status, version: traccarHealth.version, authReady: traccarHealth.authReady, latencyMs: traccarHealth.latencyMs, detail: traccarHealth.detail },
+        nativeGateway: {
+          status: gw.enabled && gw.listeners.every((l) => l.listening) ? 'HEALTHY' : gw.enabled ? 'DEGRADED' : 'NOT_CONFIGURED',
+          enabled: gw.enabled,
+          listeners: gw.listeners,
+          connectedSockets: gw.connectedSockets,
+          packetsReceived: gw.packetsReceived,
+          malformedFrames: gw.malformedFrames,
+          avgProcessingLatencyMs: gw.avgProcessingLatencyMs,
+        },
+        websocket: {
+          status: 'HEALTHY',
+          activeConnections: ws.activeConnections,
+          uniqueTenants: ws.uniqueTenants,
+          redisAvailable: ws.redisAvailable,
+        },
+        outbox: {
+          status: outboxCounts.FAILED > 0 ? 'DEGRADED' : 'HEALTHY',
+          counts: outboxCounts,
+        },
+      },
+      externalProviders: providers,
+    };
   }
 
   @Get('overview')
@@ -532,5 +646,8 @@ export class AdminController {
   }
 }
 
-@Module({ controllers: [AdminController] })
+@Module({
+  imports: [GatewayModule, RealtimeModule, TelemetryModule, CarrierIntegrationModule],
+  controllers: [AdminController],
+})
 export class AdminModule {}

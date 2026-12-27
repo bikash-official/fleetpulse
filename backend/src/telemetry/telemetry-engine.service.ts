@@ -115,7 +115,45 @@ export class TelemetryEngineService {
   /**
    * Checks connectivity to the telemetry engine server endpoint.
    */
-  async checkHealth(): Promise<{ online: boolean; configured: boolean; authReady: boolean; checkedAt: string }> {
+  /**
+   * Executes a real non-cached health probe against the upstream telemetry engine.
+   * Never reports CONNECTED solely from an unauthenticated /api/server HTTP 200.
+   */
+  async checkHealth(): Promise<{
+    status:
+      | 'CONNECTED'
+      | 'AUTHENTICATION_REQUIRED'
+      | 'CONFIGURATION_ERROR'
+      | 'CONNECTION_FAILED'
+      | 'DEGRADED'
+      | 'DISABLED';
+    online: boolean;
+    configured: boolean;
+    authReady: boolean;
+    version: string | null;
+    newServer: boolean | null;
+    registrationEnabled: boolean | null;
+    latencyMs: number | null;
+    detail: string;
+    checkedAt: string;
+  }> {
+    const checkedAt = new Date().toISOString();
+    if (process.env.DISABLE_TELEMETRY_ENGINE === 'true') {
+      return {
+        status: 'DISABLED',
+        online: false,
+        configured: this.configured,
+        authReady: false,
+        version: null,
+        newServer: null,
+        registrationEnabled: null,
+        latencyMs: null,
+        detail: 'Upstream telemetry engine bridge disabled via DISABLE_TELEMETRY_ENGINE=true.',
+        checkedAt,
+      };
+    }
+
+    const t0 = performance.now();
     try {
       const response = await fetch(`${this.baseUrl}/api/server`, {
         headers: {
@@ -124,33 +162,119 @@ export class TelemetryEngineService {
         },
         signal: AbortSignal.timeout(4000),
       });
-      let authReady = false;
-      if (response.ok && this.authHeader) {
-        try {
-          const authCheck = await fetch(`${this.baseUrl}/api/devices`, {
-            headers: {
-              Authorization: this.authHeader,
-              Accept: 'application/json',
-            },
-            signal: AbortSignal.timeout(4000),
-          });
-          authReady = authCheck.ok;
-        } catch {
-          authReady = false;
-        }
+      const latencyMs = Number((performance.now() - t0).toFixed(1));
+      if (!response.ok) {
+        return {
+          status: 'DEGRADED',
+          online: false,
+          configured: this.configured,
+          authReady: false,
+          version: null,
+          newServer: null,
+          registrationEnabled: null,
+          latencyMs,
+          detail: `Upstream /api/server responded with HTTP ${response.status}.`,
+          checkedAt,
+        };
       }
-      return {
-        online: response.ok,
-        configured: this.configured,
-        authReady,
-        checkedAt: new Date().toISOString(),
+
+      const meta = (await response.json().catch(() => ({}))) as {
+        version?: string;
+        newServer?: boolean;
+        registration?: boolean;
       };
+
+      if (!this.configured || !this.authHeader) {
+        return {
+          status: 'CONFIGURATION_ERROR',
+          online: true,
+          configured: false,
+          authReady: false,
+          version: meta.version ?? null,
+          newServer: typeof meta.newServer === 'boolean' ? meta.newServer : null,
+          registrationEnabled: typeof meta.registration === 'boolean' ? meta.registration : null,
+          latencyMs,
+          detail: 'Server reachable, but TELEMETRY_ENGINE_USER/PASSWORD are not configured.',
+          checkedAt,
+        };
+      }
+
+      try {
+        const authCheck = await fetch(`${this.baseUrl}/api/devices`, {
+          headers: {
+            Authorization: this.authHeader,
+            Accept: 'application/json',
+          },
+          signal: AbortSignal.timeout(4000),
+        });
+        if (authCheck.ok) {
+          return {
+            status: 'CONNECTED',
+            online: true,
+            configured: true,
+            authReady: true,
+            version: meta.version ?? null,
+            newServer: typeof meta.newServer === 'boolean' ? meta.newServer : null,
+            registrationEnabled: typeof meta.registration === 'boolean' ? meta.registration : null,
+            latencyMs,
+            detail: 'Authenticated telemetry engine API verified.',
+            checkedAt,
+          };
+        }
+        if (authCheck.status === 401 || authCheck.status === 403) {
+          return {
+            status: 'AUTHENTICATION_REQUIRED',
+            online: true,
+            configured: true,
+            authReady: false,
+            version: meta.version ?? null,
+            newServer: typeof meta.newServer === 'boolean' ? meta.newServer : null,
+            registrationEnabled: typeof meta.registration === 'boolean' ? meta.registration : null,
+            latencyMs,
+            detail: meta.newServer
+              ? 'Traccar server awaits first-admin initialization on :8082; /api/devices returned HTTP 401.'
+              : `Upstream /api/devices rejected configured credentials (HTTP ${authCheck.status}).`,
+            checkedAt,
+          };
+        }
+        return {
+          status: 'DEGRADED',
+          online: true,
+          configured: true,
+          authReady: false,
+          version: meta.version ?? null,
+          newServer: typeof meta.newServer === 'boolean' ? meta.newServer : null,
+          registrationEnabled: typeof meta.registration === 'boolean' ? meta.registration : null,
+          latencyMs,
+          detail: `Upstream /api/devices returned HTTP ${authCheck.status}.`,
+          checkedAt,
+        };
+      } catch {
+        return {
+          status: 'DEGRADED',
+          online: true,
+          configured: true,
+          authReady: false,
+          version: meta.version ?? null,
+          newServer: typeof meta.newServer === 'boolean' ? meta.newServer : null,
+          registrationEnabled: typeof meta.registration === 'boolean' ? meta.registration : null,
+          latencyMs,
+          detail: 'Server /api/server reachable, but authenticated /api/devices probe failed.',
+          checkedAt,
+        };
+      }
     } catch {
       return {
+        status: 'CONNECTION_FAILED',
         online: false,
         configured: this.configured,
         authReady: false,
-        checkedAt: new Date().toISOString(),
+        version: null,
+        newServer: null,
+        registrationEnabled: null,
+        latencyMs: null,
+        detail: 'Unable to reach upstream telemetry engine server endpoint.',
+        checkedAt,
       };
     }
   }
