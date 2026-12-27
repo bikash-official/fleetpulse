@@ -392,6 +392,7 @@ export class TelemetryEngineService {
     vehicleId: string,
     commandType: string,
     notes?: string,
+    requestedBy?: string,
   ) {
     const vehicle = await this.prisma.vehicle.findFirst({
       where: { id: vehicleId, tenantId },
@@ -423,15 +424,8 @@ export class TelemetryEngineService {
       }
     }
 
-    // Apply immobilizer state updates locally for tenant visibility + Teltonika D002 audit metadata
-    if (commandType === 'engineStop' || commandType === 'engineResume') {
-      await this.prisma.vehicle.updateMany({
-        where: { id: vehicle.id, tenantId },
-        data: { isImmobilized: commandType === 'engineStop' },
-      });
-    }
-
-    const status = engineDispatched ? 'DISPATCHED' : 'QUEUED_LOCAL';
+    // Never mutate vehicle.isImmobilized optimistically before verified hardware ACK.
+    const status = engineDispatched ? 'DISPATCHED_PENDING_ACK' : 'QUEUED_LOCAL';
     const teltonikaPayload =
       commandType === 'engineStop'
         ? 'setdigout 1 (D002)'
@@ -456,7 +450,7 @@ export class TelemetryEngineService {
         notes: [notes, teltonikaPayload].filter(Boolean).join(' | ') || null,
         status,
         engineDispatched,
-        sentBy: 'operator@fleetpulse.com.au',
+        sentBy: requestedBy ?? 'dev-operator@fleetpulse.local',
       },
     });
 
@@ -519,9 +513,17 @@ export class TelemetryEngineService {
           branchName: d.vehicle?.branchName ?? '—',
           model: d.model ?? 'FP-PRO-4G',
           protocol: d.protocol,
-          firmware: d.model?.includes('EV') ? 'v3.28.04.EV' : 'v03.29.00.Rev.14',
-          signalStrength: d.isFaulty ? '18%' : d.isOnline ? `${74 + (d.imei.charCodeAt(13) % 24)}%` : '0%',
-          batteryPct: Number(attrs.batteryLevel ?? (d.isFaulty ? 11 : d.isOnline ? 92 : 48)),
+          firmware: typeof attrs.firmware === 'string' ? attrs.firmware : null,
+          signalStrength:
+            attrs.rssi != null && (typeof attrs.rssi === 'number' || typeof attrs.rssi === 'string')
+              ? `${Number(attrs.rssi)}%`
+              : typeof attrs.signalStrength === 'string' || typeof attrs.signalStrength === 'number'
+                ? String(attrs.signalStrength)
+                : null,
+          batteryPct:
+            attrs.batteryLevel != null && Number.isFinite(Number(attrs.batteryLevel))
+              ? Number(attrs.batteryLevel)
+              : null,
           isOnline: d.isOnline,
           isFaulty: d.isFaulty,
           lastSeen: d.lastCommunicationAt?.toISOString() ?? null,

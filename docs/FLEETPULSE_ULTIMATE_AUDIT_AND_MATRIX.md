@@ -1,39 +1,27 @@
-# FleetPulse — Ultimate Master Audit & Implementation Matrix
+# FleetPulse — Ultimate Master Audit & Implementation Matrix (Phase 12 Updated)
 
-**Date:** 2026-12-27  
-**Branch:** `feat/enterprise-operations-and-backoffice` (branched from `origin/main` `7fd5f2b` after PR #1 merged)  
-**Environment Note:** Docker Desktop engine was **not running** during this session (`npipe:////./pipe/dockerDesktopLinuxEngine` unavailable). All backend unit tests, type-aware lint, NestJS build, Prisma schema validation, frontend ESLint, Next.js production build (**98/98 static routes**), and navigation link integrity checks were **executed and passed**. Live PostgreSQL/Redis queries and browser UI tests against a live backend remain `UNVERIFIED` until Docker Desktop is started.
+- **Date:** 2026-12-27
+- **Branch:** `feat/enterprise-operations-and-backoffice` (from `origin/main` `7fd5f2b` after PR #1 merged)
+- **Live Runtime:** `fleetpulse-postgres` (`957` vehicles, `13/13` migrations, healthy), `fleetpulse-redis` (`PONG`), `STRICT_AUTH=true` backend (`:3011`), production Next.js frontend (`:3000`).
 
-## 1. Repository Baseline & Additions
+## Final Implementation & Verification Matrix
 
-- **Backend:** NestJS 12 ESM, Prisma 5.22.0 (`104` models, `13` immutable applied migrations, zero schema drift), `58` module directories (`+TroubleshootingModule`, `+TyreManagementModule`), `21/21` Vitest suites (**`63/63` tests**), `oxlint --type-aware` (`0` warnings / `0` errors across `146` files), `nest build` (`0` errors).
-- **Frontend:** Next.js 16.5.3 (App Router, Turbopack), React 19, Tailwind CSS 4, MapLibre GL 6.23.0, **`98/98` static routes** (`+12` new routes), `eslint` (`0` errors), zero dead `navigation.ts` links.
-- **Database Safety:** Zero destructive migrations, zero resets, zero rewritten migrations. `TyreManagementModule` reuses existing `assets` (`type='TYRE'`) and `asset_movements` tables so existing `fleetdb` deployments require zero schema changes.
-
-## 2. Final Implementation Matrix
-
-| Module | UI Route(s) | Backend API(s) | Database Persistence | Automated Verification | Honest Status |
+| Module | UI | API | Database | Tests / Runtime | Status |
 |---|---|---|---|---|---|
-| **Environment Switcher & Navigation** | `Sidebar.tsx` (`Fleet Ops` ↔ `Back Office`) | Role-aware visibility | N/A | Zero dead `href`s + `next build` (`98/98`) | WORKING |
-| **Dashboard / Analytics** | `/dashboard`, `/analytics`, `/charts` | `/api/dashboard/*`, `/api/charts/*` | `Vehicle`, `Position`, `Ticket` | `seed.service.spec.ts` (`957` exact) + build | WORKING *(live DB `UNVERIFIED` while Docker offline)* |
-| **Live Tracking & 4-Level Tree** | `/tracking` (`Company → Branch → Group → Vehicle`, group select, sort, selected-only, map layers) | `/api/dashboard/vehicles` (enriched w/ `vehicleGroup`, `vin`, `deviceModel`, `protocol`, masked SIM), `/ws/positions` | `Vehicle`, `GpsDevice`, `Position`, `SimCard` | `eslint` + `next build` + `nest build` | WORKING *(live WS `UNVERIFIED` while Docker offline)* |
-| **Vehicle Details Drawer (8 Tabs)** | `VehicleDetailsDrawer.tsx` (Overview, Trip, Location + copy, Device masked, Fuel/Engine, Sensors/BMS/Tyres, Security w/ audited reason, Docs/Driver) | `/api/vehicles/:id`, `/api/bms/latest`, `/api/fuel/latest`, `/api/obd/latest`, `/api/tyres`, `/api/telemetry/commands` | Existing Prisma models + `CommandLog` | `eslint` + `next build` | PARTIALLY WORKING *(hardware ACK & live commands `UNVERIFIED`)* |
-| **Trip Playback & Route History** | `/playback` (`PlaybackMap.tsx`, 7 presets, Play/Pause/Stop/Prev/Next, `1x/2x/4x/6x`, slider, layer toggles, summary) | `GET /api/trips/playback` (gap-safe Haversine, invalid coord drop, stops, idles, overspeed) | `Position`, `Vehicle` | `enterprise-modules.spec.ts` (gap/drop/stop/speed) + build | WORKING *(live DB replay `UNVERIFIED` while Docker offline)* |
-| **Trips** | `/trips` (filters + direct Playback link) | `GET /api/trips`, `GET /api/trips/:id`, `POST /api/trips`, `PATCH /api/trips/:id/status` | `Trip`, `Vehicle`, `Driver` | `geofence-trip.spec.ts` + build | WORKING |
-| **Device Management & Type Mapping** | `/devices`, `/devices/mapping`, `/device-compatibility`, `/onboarding`, `/sim-management`, `/gateway` | `/api/onboarding/*`, `/api/device-compatibility/mappings`, `/api/sim/*` | `GpsDevice`, `GpsDeviceModel`, `SimCard`, `DeviceHeartbeat` | `enterprise-modules.spec.ts` + `sim-heartbeat-simulator.integration.spec.ts` | WORKING *(real hardware `UNVERIFIED`; Naturelink `NL01`/`NL02` honestly marked `UNINTEGRATED`)* |
-| **Troubleshooting Centre** | `/troubleshooting` (5-step wizard + CSV drag-drop/preview/validation) | `POST /api/troubleshooting/diagnose` (read-only), `POST /api/troubleshooting/csv-analyze` | `GpsDevice`, `DeviceHeartbeat`, `DeviceErrorLog`, `SimCard`, `Position`, `TelemetryOutbox` | `enterprise-modules.spec.ts` (CSV + offline diag) + build | WORKING |
-| **Geofencing** | `/geofences`, `/settings/geofences` (overview, active/disable toggle, delete confirm, events tab) | `GET/POST /api/settings/geofences`, `PATCH /api/settings/geofences/:id`, `GET /api/settings/geofences/events` | `Geofence`, `GeofenceEvent` | `geofence-trip.spec.ts` + build | WORKING |
-| **Tyre Management** | `/tyres` (inventory, KPIs, add modal, TPMS pressure/temp anomalies, history drawer, delete confirm) | `GET/POST /api/tyres`, `PATCH/DELETE /api/tyres/:id` | `Asset` (`type='TYRE'`), `AssetMovement` | `enterprise-modules.spec.ts` + build | WORKING |
-| **Alerts & Notifications** | `/alerts` | `/api/alerts/*` | `Alert`, `AlertRule`, `AlertDelivery` | `notifications.service.spec.ts` + build | WORKING *(external SMS/email/push providers `MOCKED`)* |
-| **Reports / Expenses / Docs / Maintenance** | `/reports`, `/expenses`, `/documents`, `/maintenance`, `/work-orders` | Existing NestJS modules | Existing Prisma models | Existing specs + `next build` | WORKING |
-| **Global SaaS Back Office** | `/admin`, `/admin/vehicles`, `/admin/devices`, `/admin/subscriptions`, `/admin/tickets`, `/admin/customers`, `/admin/users`, `/admin/resellers`, `/admin/logs` | `@Roles('SUPER_ADMIN','ADMIN','OWNER')` `/api/admin/{overview,vehicles,devices,subscriptions,tickets,customers,users,logs,resellers}` | `Tenant`, `Reseller`, `Customer`, `Vehicle`, `GpsDevice`, `TariffPlan`, `Invoice`, `Ticket`, `User`, `Technician`, `UserAccessLog`, `CommandLog`, `DeviceErrorLog`, `TelemetryOutbox`, `AuditLog` | `enterprise-modules.spec.ts` (RBAC + no `passwordHash` leak + aggregation) + build | WORKING *(live DB `UNVERIFIED` while Docker offline)* |
+| **Environment Switcher & Nav** | `Sidebar.tsx` (`Fleet Ops` ↔ `Back Office`) | Role-aware | N/A | `87/87` routes exist; Playwright `18/18` | **PASS** |
+| **Dashboard / Analytics** | `/dashboard`, `/analytics`, `/charts` | `/api/dashboard/*`, `/api/charts/*` | `957` exact (`144/22/611/173/7`) | `seed.service.spec.ts` + live `13.9ms` warm | **PASS** |
+| **Live Tracking & 4-Level Tree** | `/tracking` | `/api/dashboard/vehicles` (`28` fields), WS `/ws/positions?token=` | `Vehicle`, `GpsDevice`, `SimCard` | Live `55/55` + Playwright (`WS auth=true`, `0` errors) | **PASS** *(F-11/F-12/F-13 minor follow-ups)* |
+| **Vehicle Details Drawer (8 Tabs)** | `VehicleDetailsDrawer.tsx` | `/api/vehicles/:id`, BMS, fuel, OBD, tyres, commands | `CommandLog` (no optimistic immobilize) | Playwright clicked `8/8` tabs; `DRIVER` `403` | **PASS** *(real HW ACK `UNVERIFIED`)* |
+| **Trip Playback** | `/playback` (`PlaybackMap.tsx`) | `GET /api/trips/playback` | `Position` (`1,238` rows) | Unit + live (`30.5ms`, gap-safe) + Playwright | **PASS** |
+| **Trips** | `/trips` (+ Play link) | `GET /api/trips`, `/:id` | `Trip` (`240` rows) | `geofence-trip.spec.ts` + Playwright | **PASS** |
+| **Device Management & Mapping** | `/devices`, `/devices/mapping`, `/device-compatibility` | `/api/device-compatibility/mappings` | `GpsDevice` (`958` rows) | Unit + live + Playwright (`NL01`/`NL02` `UNINTEGRATED`) | **PASS** *(HW `UNVERIFIED`)* |
+| **Troubleshooting Centre** | `/troubleshooting` (5-step + CSV) | `POST /diagnose` (`200`), `POST /csv-analyze` (`200`/`413`) | `SimCard` (`dataLimitMb`), `DeviceErrorLog`, `TelemetryOutbox` | Unit + live (`F-06`, `F-09` fixed) + Playwright | **PASS** |
+| **Geofencing** | `/geofences` | `GET/POST/PATCH/DELETE`, `/events` | `Geofence` (`8`), `GeofenceEvent` (`42`) | Unit + live + Playwright | **PASS** |
+| **Tyre Management** | `/tyres` | `GET/POST/PATCH/DELETE /api/tyres` | `Asset` (`type='TYRE'`) + `AssetMovement` | Unit + live CRUD + cross-tenant `404` + Playwright | **PASS** |
+| **Alerts & Notifications** | `/alerts` | `/api/alerts/*` | `Alert` (`176`) | Unit + SSR `200` | **MOCKED** *(external SMS/email)* |
+| **Reports / Expenses / Docs / Maint.** | `/reports`, `/expenses`, `/documents`, `/maintenance` | Existing modules | Existing Prisma tables | Existing specs + SSR `200` | **PASS** |
+| **Global SaaS Back Office** | `/admin` + 8 sub-pages | `@Roles` fail-closed `/api/admin/*` | `Tenant`, `Ticket`, `Invoice`, `User`, `AuditLog` | Live `200`/`403` (`F-05`, `F-08` fixed) + Playwright `9/9` pages | **PASS** |
+| **Traccar Bridge (`:8082`)** | `/gateway` | `/api/telemetry/*` | Local container | `/api/server` `200`, `/api/devices` `401` | **BROKEN** *(external auth init needed)* |
+| **Physical Hardware / AU Cellular** | `/device-compatibility` | Native `:6027`/`:6023` listening | N/A | TCP loopback only | **UNVERIFIED** |
 
-## 3. Honesty & External Blocker Summary
-
-- **Physical GPS hardware (Teltonika `FTM927-Q5AB0`, `FMC130-ME3/MCIB0`, `JM-LL01`, Naturelink `NL01`/`NL02`):** `UNVERIFIED` (`NL01`/`NL02` require official Communication Protocol PDF or raw hex capture before coding `naturelink.adapter.ts`).
-- **Australian cellular / Band 28 / IPv6 (`telstra.iot` / `telstra.m2m`):** `UNVERIFIED`.
-- **Carrier APIs, Stripe AU, SES/Twilio, Xero/MYOB:** `MOCKED` / sandbox-only.
-- **AWS Sydney staging provisioning & Terraform apply:** `NOT PERFORMED`.
-- **Traccar `:8082` upstream `/api/devices`:** `BROKEN` (`HTTP 401` credential mismatch).
-- **Live PostgreSQL/Redis & Playwright runtime verification in this session:** `UNVERIFIED` (Docker Desktop daemon stopped).
-- **Previously pasted Vercel access token revocation:** `UNCONFIRMED` (rotate in Vercel Dashboard).
+See also: [FLEETPULSE_PHASE12_RUNTIME_AUDIT.md](FLEETPULSE_PHASE12_RUNTIME_AUDIT.md), [FLEETPULSE_PHASE12_TEST_RESULTS.md](FLEETPULSE_PHASE12_TEST_RESULTS.md), [FLEETPULSE_INTEGRATION_READINESS.md](FLEETPULSE_INTEGRATION_READINESS.md), [FLEETPULSE_SECURITY_AUDIT.md](FLEETPULSE_SECURITY_AUDIT.md), and [FLEETPULSE_PR2_DESCRIPTION.md](FLEETPULSE_PR2_DESCRIPTION.md).

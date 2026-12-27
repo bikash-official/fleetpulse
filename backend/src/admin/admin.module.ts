@@ -33,7 +33,10 @@ export class AdminController {
   constructor(private readonly prisma: PrismaService) {}
 
   private assertAdmin(user?: AuthenticatedUser) {
-    if (process.env.NODE_ENV === 'production' && (!user || !['SUPER_ADMIN', 'ADMIN', 'OWNER'].includes(user.role))) {
+    if (user && !['SUPER_ADMIN', 'ADMIN', 'OWNER'].includes(user.role.toUpperCase())) {
+      throw new ForbiddenException('Super-admin role required.');
+    }
+    if (!user && process.env.NODE_ENV === 'production') {
       throw new ForbiddenException('Super-admin role required.');
     }
   }
@@ -337,7 +340,7 @@ export class AdminController {
         name: true,
         email: true,
         role: true,
-        isActive: true,
+        deletedAt: true,
         createdAt: true,
         tenant: { select: { name: true } },
       },
@@ -349,8 +352,18 @@ export class AdminController {
       orderBy: { name: 'asc' },
       take: 100,
     });
-    const backOffice = users.filter((u) => ['SUPER_ADMIN', 'ADMIN', 'OWNER'].includes(u.role.toUpperCase()));
-    const customerUsers = users.filter((u) => !['SUPER_ADMIN', 'ADMIN', 'OWNER'].includes(u.role.toUpperCase()));
+    const safeUsers = users.map((u) => ({
+      id: u.id,
+      tenantId: u.tenantId,
+      name: u.name,
+      email: u.email,
+      role: u.role,
+      isActive: u.deletedAt === null,
+      createdAt: u.createdAt,
+      tenant: u.tenant,
+    }));
+    const backOffice = safeUsers.filter((u) => ['SUPER_ADMIN', 'ADMIN', 'OWNER'].includes(u.role.toUpperCase()));
+    const customerUsers = safeUsers.filter((u) => !['SUPER_ADMIN', 'ADMIN', 'OWNER'].includes(u.role.toUpperCase()));
     return {
       group: group ?? 'all',
       backOffice,

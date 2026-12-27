@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Injectable,
   Module,
   Post,
@@ -82,7 +83,7 @@ export class TroubleshootingService {
       include: {
         vehicle: { select: { id: true, registrationNumber: true, name: true, status: true, lastLatitude: true, lastLongitude: true } },
         heartbeat: true,
-        simCards: { select: { id: true, iccid: true, phoneNumber: true, carrier: true, apn: true, status: true, dataUsedMb: true, dataPlanMb: true }, take: 1 },
+        simCards: { select: { id: true, iccid: true, phoneNumber: true, carrier: true, apn: true, status: true, dataUsedMb: true, dataLimitMb: true }, take: 1 },
       },
     });
 
@@ -240,7 +241,8 @@ export class TroubleshootingService {
             apn: sim.apn,
             iccidMasked: this.maskTail(sim.iccid),
             dataUsedMb: sim.dataUsedMb,
-            dataPlanMb: sim.dataPlanMb,
+            dataLimitMb: sim.dataLimitMb,
+            dataPlanMb: sim.dataLimitMb,
           }
         : null,
       telemetryStats: {
@@ -265,6 +267,9 @@ export class TroubleshootingService {
   analyzeCsv(csvContent: string, columnMap?: Record<string, string>) {
     if (!csvContent || !csvContent.trim()) {
       throw new BadRequestException('CSV content cannot be empty.');
+    }
+    if (csvContent.length > 512_000) {
+      throw new BadRequestException('Diagnostic CSV exceeds the 512 KB size limit.');
     }
     const rawLines = csvContent
       .replace(/^\uFEFF/, '')
@@ -413,6 +418,7 @@ export class TroubleshootingController {
     return Array.from(VALID_CATEGORIES);
   }
 
+  @HttpCode(200)
   @Post('diagnose')
   diagnose(
     @TenantId() tenantId: string,
@@ -427,6 +433,7 @@ export class TroubleshootingController {
     return this.service.diagnose(tenantId, body ?? {});
   }
 
+  @HttpCode(200)
   @Post('csv-analyze')
   analyzeCsv(
     @Body() body: { csvContent?: string; columnMap?: Record<string, string> },

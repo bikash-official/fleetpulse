@@ -71,7 +71,16 @@ export default function TrackingPage() {
   useEffect(() => {
     let ws: WebSocket | null = null;
     try {
-      ws = new WebSocket(`${WS_BASE_URL}/ws/positions?tenantId=${DEFAULT_TENANT_ID}`);
+      let wsToken: string | null = null;
+      try {
+        wsToken = window.localStorage.getItem("fleetpulse_access_token");
+      } catch {
+        // Ignore storage errors
+      }
+      const wsUrl = wsToken
+        ? `${WS_BASE_URL}/ws/positions?token=${encodeURIComponent(wsToken)}`
+        : `${WS_BASE_URL}/ws/positions?tenantId=${DEFAULT_TENANT_ID}`;
+      ws = new WebSocket(wsUrl);
       ws.onopen = () => setWsConnected(true);
       ws.onclose = () => setWsConnected(false);
       ws.onerror = () => setWsConnected(false);

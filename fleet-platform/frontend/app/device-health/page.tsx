@@ -18,9 +18,9 @@ interface DeviceHealthResponse {
     branchName: string;
     model: string;
     protocol: string;
-    firmware: string;
-    signalStrength: string;
-    batteryPct: number;
+    firmware: string | null;
+    signalStrength: string | null;
+    batteryPct: number | null;
     isOnline: boolean;
     isFaulty: boolean;
     heartbeatStatus?: string;
@@ -142,9 +142,9 @@ export default function DeviceHealthPage() {
                   <td className="px-4 py-2 font-mono font-semibold">{d.imei}</td>
                   <td className="px-4 py-2 font-mono">{d.registrationNumber}</td>
                   <td className="px-4 py-2 text-slate-500">{d.model} ({d.protocol})</td>
-                  <td className="px-4 py-2 font-mono text-[11px] text-slate-500">{d.firmware}</td>
-                  <td className="px-4 py-2 text-right tabular-nums"><span className="inline-flex items-center gap-1"><Signal className="h-3 w-3 text-[#1D4ED8]" />{d.signalStrength}</span></td>
-                  <td className="px-4 py-2 text-right tabular-nums">{d.batteryPct}%</td>
+                  <td className="px-4 py-2 font-mono text-[11px] text-slate-500">{d.firmware ?? "N/A"}</td>
+                  <td className="px-4 py-2 text-right tabular-nums"><span className="inline-flex items-center gap-1"><Signal className="h-3 w-3 text-[#1D4ED8]" />{d.signalStrength ?? "N/A"}</span></td>
+                  <td className="px-4 py-2 text-right tabular-nums">{d.batteryPct !== null ? `${d.batteryPct}%` : "N/A"}</td>
                   <td className="px-4 py-2">
                     <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                       d.isFaulty ? "bg-red-100 text-[#b91c1c]" : d.heartbeatStatus === "ONLINE" ? "bg-emerald-100 text-emerald-800" : d.heartbeatStatus === "STALE" ? "bg-amber-100 text-amber-800" : "bg-slate-200 text-slate-700"

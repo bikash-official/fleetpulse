@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import bcrypt from 'bcryptjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { formatAbn, isValidAbn } from '../common/au-compliance.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -49,6 +50,7 @@ export class SettingsService {
     if (!dto.email?.trim() || !dto.name?.trim()) {
       throw new BadRequestException('Name and email are required.');
     }
+    const tempPasswordHash = await bcrypt.hash(randomBytes(24).toString('base64url'), 12);
     return this.prisma.user.upsert({
       where: {
         tenantId_email: { tenantId, email: dto.email.trim().toLowerCase() },
@@ -59,9 +61,7 @@ export class SettingsService {
         email: dto.email.trim().toLowerCase(),
         name: dto.name.trim(),
         role: dto.role ?? 'OPERATOR',
-        passwordHash: createHash('sha256')
-          .update(randomBytes(16))
-          .digest('hex'),
+        passwordHash: tempPasswordHash,
       },
       select: { id: true, email: true, name: true, role: true, createdAt: true },
     });

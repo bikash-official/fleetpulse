@@ -138,5 +138,16 @@ describe('Enterprise Operations & Back-Office Modules', () => {
     await ctrl.listUsers({ userId: 'u1', email: 'a@b.com', role: 'SUPER_ADMIN', tenantId: 't1' });
     const selectArg = prismaMock.user.findMany.mock.calls[0][0].select;
     expect(selectArg.passwordHash).toBeUndefined();
+
+    // F-05: non-admin user must be denied regardless of NODE_ENV
+    await expect(
+      ctrl.getOverview({ userId: 'u2', email: 'c@d.com', role: 'DRIVER', tenantId: 't1' }),
+    ).rejects.toThrow();
+  });
+
+  it('rejects oversized diagnostic CSV payloads (>512KB) before parsing', () => {
+    const svc = new TroubleshootingService({} as never);
+    const huge = 'imei,timestamp\n' + '1'.repeat(520_000);
+    expect(() => svc.analyzeCsv(huge)).toThrow(/512 KB/);
   });
 });
