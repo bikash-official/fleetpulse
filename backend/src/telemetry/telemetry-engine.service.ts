@@ -24,7 +24,8 @@ export class TelemetryEngineService {
   private readonly logger = new Logger(TelemetryEngineService.name);
   private readonly baseUrl: string;
   private readonly ingestUrl: string;
-  private readonly authHeader: string;
+  private readonly authHeader: string | null;
+  private readonly configured: boolean;
 
   constructor(private readonly prisma: PrismaService) {
     this.baseUrl = (
@@ -34,12 +35,26 @@ export class TelemetryEngineService {
       process.env.TELEMETRY_INGEST_URL ?? 'http://localhost:5055'
     ).replace(/\/+$/, '');
 
-    const username = process.env.TELEMETRY_ENGINE_USER ?? 'admin';
-    const password = process.env.TELEMETRY_ENGINE_PASSWORD ?? 'admin';
-    const encoded = Buffer.from(`${username}:${password}`, 'utf8').toString(
-      'base64',
-    );
-    this.authHeader = `Basic ${encoded}`;
+    const username = process.env.TELEMETRY_ENGINE_USER?.trim() ?? '';
+    const password = process.env.TELEMETRY_ENGINE_PASSWORD?.trim() ?? '';
+    if (username && password) {
+      const encoded = Buffer.from(`${username}:${password}`, 'utf8').toString(
+        'base64',
+      );
+      this.authHeader = `Basic ${encoded}`;
+      this.configured = true;
+    } else {
+      this.authHeader = null;
+      this.configured = false;
+      this.logger.warn(
+        'TELEMETRY_ENGINE_USER/PASSWORD not configured; upstream telemetry bridge calls are disabled until configured via environment variables.',
+      );
+    }
+  }
+
+  private maskTail(val?: string | null): string | null {
+    if (!val || val === 'UNASSIGNED') return null;
+    return val.length > 6 ? `••••${val.slice(-4)}` : '••••';
   }
 
   /**
@@ -50,6 +65,11 @@ export class TelemetryEngineService {
     path: string,
     init: RequestInit = {},
   ): Promise<T> {
+    if (!this.configured || !this.authHeader) {
+      throw new BadGatewayException(
+        'FleetPulse Telemetry Engine credentials are not configured.',
+      );
+    }
     const url = `${this.baseUrl}${path}`;
     const headers = new Headers(init.headers);
     headers.set('Authorization', this.authHeader);
@@ -95,22 +115,41 @@ export class TelemetryEngineService {
   /**
    * Checks connectivity to the telemetry engine server endpoint.
    */
-  async checkHealth(): Promise<{ online: boolean; checkedAt: string }> {
+  async checkHealth(): Promise<{ online: boolean; configured: boolean; authReady: boolean; checkedAt: string }> {
     try {
       const response = await fetch(`${this.baseUrl}/api/server`, {
         headers: {
-          Authorization: this.authHeader,
+          ...(this.authHeader ? { Authorization: this.authHeader } : {}),
           Accept: 'application/json',
         },
         signal: AbortSignal.timeout(4000),
       });
+      let authReady = false;
+      if (response.ok && this.authHeader) {
+        try {
+          const authCheck = await fetch(`${this.baseUrl}/api/devices`, {
+            headers: {
+              Authorization: this.authHeader,
+              Accept: 'application/json',
+            },
+            signal: AbortSignal.timeout(4000),
+          });
+          authReady = authCheck.ok;
+        } catch {
+          authReady = false;
+        }
+      }
       return {
         online: response.ok,
+        configured: this.configured,
+        authReady,
         checkedAt: new Date().toISOString(),
       };
     } catch {
       return {
         online: false,
+        configured: this.configured,
+        authReady: false,
         checkedAt: new Date().toISOString(),
       };
     }
@@ -458,7 +497,7 @@ export class TelemetryEngineService {
       tenantId,
       vehicleId: vehicle.id,
       registrationNumber: vehicle.registrationNumber,
-      imei: vehicle.gpsDevice?.imei ?? null,
+      imei: this.maskTail(vehicle.gpsDevice?.imei),
       commandType,
       teltonikaPayload,
       engineDispatched,
@@ -468,7 +507,7 @@ export class TelemetryEngineService {
   }
 
   async listCommandLogs(tenantId: string) {
-    return this.prisma.commandLog.findMany({
+    const rows = await this.prisma.commandLog.findMany({
       where: { tenantId },
       include: {
         vehicle: { select: { registrationNumber: true, name: true, isImmobilized: true } },
@@ -477,6 +516,17 @@ export class TelemetryEngineService {
       orderBy: { sentAt: 'desc' },
       take: 100,
     });
+    return rows.map((r) => ({
+      ...r,
+      gpsDevice: r.gpsDevice
+        ? {
+            imei: this.maskTail(r.gpsDevice.imei),
+            imeiMasked: this.maskTail(r.gpsDevice.imei),
+            protocol: r.gpsDevice.protocol,
+            model: r.gpsDevice.model,
+          }
+        : null,
+    }));
   }
 
   async getDeviceHealth(tenantId: string) {
@@ -507,7 +557,8 @@ export class TelemetryEngineService {
         const attrs = (d.positions[0]?.attributes ?? {}) as Record<string, unknown>;
         return {
           id: d.id,
-          imei: d.imei,
+          imei: this.maskTail(d.imei) ?? 'UNASSIGNED',
+          imeiMasked: this.maskTail(d.imei),
           registrationNumber: d.vehicle?.registrationNumber ?? 'UNASSIGNED',
           vehicleName: d.vehicle?.name ?? 'Unpaired Hardware',
           branchName: d.vehicle?.branchName ?? '—',
@@ -532,7 +583,7 @@ export class TelemetryEngineService {
           missedHeartbeats: d.heartbeat?.missedHeartbeats ?? 0,
           simStatus: d.simCards[0]?.status ?? 'UNASSIGNED',
           simCarrier: d.simCards[0]?.carrier ?? null,
-          simIccid: d.simCards[0]?.iccid ?? null,
+          simIccid: this.maskTail(d.simCards[0]?.iccid),
           lastErrorCode: d.errorLogs[0]?.errorCode ?? null,
           lastErrorDesc: d.errorLogs[0]?.description ?? null,
         };

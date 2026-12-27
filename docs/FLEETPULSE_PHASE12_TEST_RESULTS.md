@@ -8,22 +8,26 @@
 
 | Suite | Result | Notes |
 |---|---|---|
-| `npx prisma validate` | **PASS** | `104` models, `13` immutable migrations, `Database schema is up to date!` |
+| `npx prisma validate` / `migrate status` | **PASS** | `104` models, `13` immutable migrations, `Database schema is up to date!` |
 | Backend `oxlint --type-aware` | **PASS** | `0` warnings, `0` errors across `146` files |
 | Backend `nest build` | **PASS** | `0` errors |
-| Backend `vitest run` | **PASS** | **`21/21` files, `64/64` tests** (`enterprise-modules.spec.ts` `7/7`) |
+| Backend `vitest run` | **PASS** | **`21/21` files, `65/65` tests** (`enterprise-modules.spec.ts` `8/8`) |
 | Frontend `eslint` | **PASS** | `0` errors |
 | Frontend `next build` | **PASS** | **`98/98` static routes** |
 | Navigation Link Audit | **PASS** | `87` `href`s checked, `0` missing routes |
-| `npm audit` (backend) | **PASS w/ Exception** | `0` critical, `2` unreachable high (`exceljs`/`unzipper`, review due `2027-03-31`), `1` moderate, `2` low |
+| `npm audit` (backend) | **PASS w/ Exception** | `0` critical, `2` unreachable high (`exceljs`/`unzipper`, review due `2027-03-31`), `1` moderate, `2` low (`total: 5`) |
 | `npm audit` (frontend) | **PASS** | `0` vulnerabilities |
 | `gitleaks` (`origin/main..HEAD`) | **PASS** | See final commit run |
 
-## 2. Live Runtime API, RBAC, Multi-Tenant & Gateway Suite (`phase12-runtime-verify.mjs`)
+## 2. Live Runtime API, RBAC, Multi-Tenant & Gateway Suite (`phase13-runtime-verify.mjs`)
 
 - **Backend Mode:** `STRICT_AUTH=true`, `ALLOW_HEADER_TENANT=false`, `DISABLE_POLLER=true`, `GATEWAY_ENABLED=true`, live `fleetdb` + Redis.
-- **Total:** **`55 / 55 PASS` (`0 FAIL`)**
+- **Total:** **`59 / 59 PASS` (`0 FAIL`)**
 - **Exact `fleetdb` Integrity (unchanged):** `vehicles=957` (`144` run / `22` idle / `611` stop / `173` ina / `7` nod, `81.19%`), `migrations=13`, `tenants=1`, `users=2`, `devices=958`, `positions=1238`, `geofences=8`, `trips=240`, `alerts=176`, `assets=20`.
+- **IMEI/SIM Masking Verified Live:** `/api/dashboard/vehicles` (`rawLeaks=0`), `/api/admin/logs?type=device` (`nestedLeak=false`), `/api/telemetry/device-health` (`rawLeak=false`), `/api/gateway/device-statuses` (`rawLeak=false`).
+- **Telemetry Health (F-10):** `online=true configured=true authReady=false`.
+- **Troubleshooting:** `21` categories, `diagnose` read-only (`found=true findings=4 imeiMasked=••••0003`), CSV validation + `413` cap.
+- **Performance (3 samples):** `/api/dashboard/metrics` **`[15.5, 14.2, 11.2] ms`**, `/api/dashboard/vehicles` (`957` rows) **`[396.3, 619.5, 493.5] ms`**, `/api/vehicles?pageSize=25` **`[142, 241.2, 93.5] ms`**.
 - **RBAC:** Anonymous → `401` on protected routes; `DRIVER`/`CUSTOMER`/`COMPANY_ADMIN` → `403` on all 8 `/api/admin/*` endpoints and `DRIVER` → `403` on `POST /api/telemetry/commands`.
 - **Tenant Isolation:** Tenant B JWT with spoofed `x-tenant-id: tenant_fleetpulse_sydney` → `0` dashboard vehicles, `404` on vehicle detail, playback, patch, command, and tyre delete.
 - **New Features Verified Live:**

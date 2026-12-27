@@ -27,7 +27,7 @@
 | **AWS SES / Twilio / Aakash / Sparrow / MSG91** | Yes (`notifications`) | Optional | Mock adapters | `MOCKED` | `UNVERIFIED` |
 | **Carrier APIs (Telstra / Optus / Vodafone / 1NCE)** | Yes (`carrier-integration`) | None | `MOCK` (`providerExecuted: false`) | `MOCKED` | `UNVERIFIED` |
 | **Xero / MYOB** | Yes (`enterprise/tier1`) | None | Scaffold / Mock | `MOCKED` | `UNVERIFIED` |
-| **Traccar 6.18.1 (`:8082`)** | Yes (`telemetry`) | Mismatched | Local container Up | **`BROKEN` (`HTTP 401`)** | `UNVERIFIED` (`registration: false` in fresh 6.x DB) |
+| **Traccar 6.18.1 (`:8082`)** | Yes (`telemetry`) | Matching dup keys (`TRACCAR_*` = `TELEMETRY_ENGINE_*`) | Local container Up (`newServer: true`, H2 DB, `registration: false`) | **`BLOCKED` (`HTTP 401`, `authReady: false`)** | `UNVERIFIED` (first admin init required via `:8082` setup) |
 | **AWS Sydney (`ap-southeast-2`) Terraform** | Yes (`aws v6.75.0` locked) | None | Validate-only in CI | `NOT PERFORMED` | `UNVERIFIED` |
 
 ## 3. Australian Field Readiness Checklist

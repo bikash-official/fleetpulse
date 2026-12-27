@@ -43,7 +43,7 @@ export interface TreeHierarchyGroup {
   }>;
 }
 
-export type TrackingSortBy = "registration" | "lastUpdate" | "speed";
+export type TrackingSortBy = "registration" | "lastUpdate" | "speed" | "distance";
 
 interface TrackingTreeProps {
   loading?: boolean;
@@ -59,6 +59,8 @@ interface TrackingTreeProps {
   checkedIds: Set<string>;
   onToggleChecked: (id: string) => void;
   onToggleGroupChecked: (ids: string[], checked: boolean) => void;
+  onSelectAllFiltered: () => void;
+  onClearAllChecked: () => void;
   statusCounts: {
     RUNNING: number;
     IDLE: number;
@@ -87,6 +89,8 @@ export function TrackingTree({
   checkedIds,
   onToggleChecked,
   onToggleGroupChecked,
+  onSelectAllFiltered,
+  onClearAllChecked,
   statusCounts,
   hierarchy,
   selectedVehicleId,
@@ -94,6 +98,7 @@ export function TrackingTree({
   onInspectCode,
 }: TrackingTreeProps) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
   return (
     <section
@@ -147,7 +152,7 @@ export function TrackingTree({
           ))}
         </div>
 
-        <div className="flex items-center justify-between gap-2 text-[10.5px]">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
           <select
             aria-label="Sort vehicles"
             value={sortBy}
@@ -157,17 +162,36 @@ export function TrackingTree({
             <option value="registration">Sort: Registration</option>
             <option value="lastUpdate">Sort: Last Update</option>
             <option value="speed">Sort: Speed</option>
+            <option value="distance">Sort: Distance (Odo)</option>
           </select>
 
-          <label className="flex items-center gap-1.5 font-medium text-slate-600 dark:text-slate-300 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={showSelectedOnly}
-              onChange={(e) => onShowSelectedOnlyChange(e.target.checked)}
-              className="h-3.5 w-3.5 rounded"
-            />
-            Selected only {checkedIds.size > 0 ? `(${checkedIds.size})` : ""}
-          </label>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onSelectAllFiltered}
+              className="font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+            >
+              Select all
+            </button>
+            {checkedIds.size > 0 && (
+              <button
+                type="button"
+                onClick={onClearAllChecked}
+                className="font-semibold text-slate-500 hover:underline cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
+            <label className="flex items-center gap-1 font-medium text-slate-600 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showSelectedOnly}
+                onChange={(e) => onShowSelectedOnlyChange(e.target.checked)}
+                className="h-3.5 w-3.5 rounded"
+              />
+              Selected {checkedIds.size > 0 ? `(${checkedIds.size})` : ""}
+            </label>
+          </div>
         </div>
       </div>
 
@@ -252,7 +276,7 @@ export function TrackingTree({
 
                                     {!gClosed && (
                                       <ul className="mt-1 space-y-1 pl-1">
-                                        {grp.vehicles.slice(0, 120).map((v) => (
+                                        {(expandedGroups[gKey] ? grp.vehicles : grp.vehicles.slice(0, 120)).map((v) => (
                                           <li
                                             key={v.id}
                                             className={`flex items-start gap-2 rounded-md border px-2 py-2 text-xs ${
@@ -291,10 +315,18 @@ export function TrackingTree({
                                               </div>
                                               <div className="flex items-center justify-between text-[9px] text-slate-500">
                                                 <span className="flex items-center gap-1.5">
-                                                  <KeyRound className={`h-3 w-3 ${v.status === "RUNNING" || v.status === "IDLE" ? "text-[#15803d]" : "text-slate-400"}`} />
-                                                  <Signal className={`h-3 w-3 ${v.status !== "NO_DATA" ? "text-[#1D4ED8]" : "text-slate-400"}`} />
-                                                  <BatteryCharging className="h-3 w-3 text-[#15803d]" />
-                                                  <Zap className="h-3 w-3 text-amber-600" />
+                                                  <span title={v.status === "RUNNING" || v.status === "IDLE" ? "Ignition ON (status)" : v.status === "NO_DATA" ? "Ignition unknown" : "Ignition OFF"}>
+                                                    <KeyRound className={`h-3 w-3 ${v.status === "RUNNING" || v.status === "IDLE" ? "text-[#15803d]" : "text-slate-400"}`} />
+                                                  </span>
+                                                  <span title={v.isOnline ? "Device online" : "Device offline / stale"}>
+                                                    <Signal className={`h-3 w-3 ${v.isOnline && v.status !== "NO_DATA" ? "text-[#1D4ED8]" : "text-slate-400"}`} />
+                                                  </span>
+                                                  <span title="Battery telemetry available in Device drawer">
+                                                    <BatteryCharging className={`h-3 w-3 ${v.isEv ? "text-[#0EA5E9]" : v.isOnline ? "text-slate-500" : "text-slate-300"}`} />
+                                                  </span>
+                                                  <span title={v.isOnline ? "Power connected (online)" : "External power status unavailable"}>
+                                                    <Zap className={`h-3 w-3 ${v.isOnline ? "text-amber-600" : "text-slate-300"}`} />
+                                                  </span>
                                                 </span>
                                                 <span className="flex items-center gap-1.5">
                                                   <Link href={`/playback?vehicleId=${encodeURIComponent(v.id)}`} aria-label={`Playback for ${v.registrationNumber}`} className="text-slate-500 hover:text-[#1D4ED8]">
@@ -313,6 +345,19 @@ export function TrackingTree({
                                             </div>
                                           </li>
                                         ))}
+                                        {grp.vehicles.length > 120 && (
+                                          <li>
+                                            <button
+                                              type="button"
+                                              onClick={() => setExpandedGroups((p) => ({ ...p, [gKey]: !p[gKey] }))}
+                                              className="w-full rounded-md border border-slate-200 bg-slate-50 py-1.5 text-[10.5px] font-semibold text-[#1D4ED8] hover:bg-slate-100 cursor-pointer"
+                                            >
+                                              {expandedGroups[gKey]
+                                                ? "Show first 120 vehicles"
+                                                : `Showing 120 of ${grp.vehicles.length} — Show all`}
+                                            </button>
+                                          </li>
+                                        )}
                                       </ul>
                                     )}
                                   </div>

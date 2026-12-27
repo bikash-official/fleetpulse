@@ -139,8 +139,8 @@ export default function DeviceHealthPage() {
             <tbody className="divide-y divide-slate-100 dark:divide-[#1E3354]">
               {devices.slice(0, 120).map((d) => (
                 <tr key={d.id}>
-                  <td className="px-4 py-2 font-mono font-semibold">{d.imei}</td>
-                  <td className="px-4 py-2 font-mono">{d.registrationNumber}</td>
+                  <td className="px-4 py-2 font-mono font-semibold whitespace-nowrap">{d.imei}</td>
+                  <td className="px-4 py-2 font-mono whitespace-nowrap">{d.registrationNumber}</td>
                   <td className="px-4 py-2 text-slate-500">{d.model} ({d.protocol})</td>
                   <td className="px-4 py-2 font-mono text-[11px] text-slate-500">{d.firmware ?? "N/A"}</td>
                   <td className="px-4 py-2 text-right tabular-nums"><span className="inline-flex items-center gap-1"><Signal className="h-3 w-3 text-[#1D4ED8]" />{d.signalStrength ?? "N/A"}</span></td>

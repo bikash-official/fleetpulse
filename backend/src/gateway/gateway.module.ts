@@ -304,7 +304,8 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
       counts[status.state] = (counts[status.state] ?? 0) + 1;
       return {
         id: d.id,
-        imei: d.imei,
+        imei: d.imei.length > 6 ? `••••${d.imei.slice(-4)}` : '••••',
+        imeiMasked: d.imei.length > 6 ? `••••${d.imei.slice(-4)}` : '••••',
         protocol: d.protocol,
         registrationNumber: d.vehicle?.registrationNumber ?? null,
         lastCommunicationAt: d.lastCommunicationAt,

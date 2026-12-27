@@ -23,16 +23,24 @@ const VALID_CATEGORIES = new Set([
   'DEVICE_OFFLINE',
   'NO_GPS',
   'WEAK_GPS',
+  'NO_HEARTBEAT',
   'SIM_CONNECTIVITY',
+  'LOW_SIGNAL',
   'INCORRECT_APN',
   'SERVER_CONFIG',
+  'INCORRECT_PORT',
   'NO_TELEMETRY',
   'PROTOCOL_ERROR',
   'AUTH_FAILURE',
+  'INVALID_PACKET',
   'DECODER_ERROR',
   'DUPLICATE_TELEMETRY',
   'DEVICE_CONFIG',
+  'IGNITION_ISSUE',
+  'FUEL_SENSOR_ISSUE',
+  'BATTERY_ISSUE',
   'POWER_ISSUE',
+  'TRANSMISSION_DELAY',
 ]);
 
 @Injectable()
@@ -203,6 +211,22 @@ export class TroubleshootingService {
         severity: 'WARN',
         summary: `${outboxFailedCount} tenant telemetry outbox event(s) are in FAILED/dead-letter state.`,
         recommendation: 'Check /gateway outbox stats and review BullMQ worker logs.',
+      });
+    }
+
+    if (!device.heartbeat || !device.heartbeat.lastHeartbeatAt) {
+      findings.push({
+        category: 'NO_HEARTBEAT',
+        severity: 'WARN',
+        summary: 'No heartbeat timestamp recorded for this device.',
+        recommendation: 'Confirm the device sends keepalive packets (e.g., GT06 0x13 or Teltonika Codec 8 ping) and check firewall idle timeout.',
+      });
+    } else if (device.heartbeat.missedHeartbeats >= 3) {
+      findings.push({
+        category: 'TRANSMISSION_DELAY',
+        severity: 'CRITICAL',
+        summary: `Device has missed ${device.heartbeat.missedHeartbeats} expected heartbeat interval(s) (${device.heartbeat.expectedIntervalSec}s cadence).`,
+        recommendation: 'Check cellular signal, SIM data exhaustion, sleep profile, or APN routing stability.',
       });
     }
 

@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { API_BASE_URL, getAuthHeaders, type TrackingVehicle, type VehicleStatus } from "@/lib/api";
+import { maskImei, resolveHeading } from "@/lib/map-markers";
 
 const STATUS_DOT: Record<VehicleStatus, string> = {
   RUNNING: "bg-[#22c55e]",
@@ -76,11 +77,6 @@ const jsonFetcher = async (path: string) => {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 };
-
-function maskTail(val?: string | null): string {
-  if (!val || val === "UNASSIGNED") return "N/A";
-  return val.length > 6 ? `••••${val.slice(-4)}` : "••••";
-}
 
 function Row({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return (
@@ -197,7 +193,7 @@ export function VehicleDetailsDrawer({ vehicle, onClose, onVehicleMutated }: Veh
     <>
       <aside
         aria-label={`Vehicle details for ${vehicle.registrationNumber}`}
-        className="absolute top-3 right-3 bottom-3 z-30 flex w-[calc(100%-1.5rem)] max-w-[400px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white/97 shadow-2xl backdrop-blur-md dark:border-[#1E3354] dark:bg-[#0B182C]/97"
+        className="absolute top-3 right-3 bottom-3 z-40 flex w-[calc(100%-1.5rem)] max-w-[400px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white/97 shadow-2xl backdrop-blur-md dark:border-[#1E3354] dark:bg-[#0B182C]/97"
       >
         <div className="flex items-start justify-between gap-2 border-b border-slate-200 bg-[#0B1E3B] px-4 py-3 text-white dark:border-[#1E3354]">
           <div className="min-w-0">
@@ -260,7 +256,12 @@ export function VehicleDetailsDrawer({ vehicle, onClose, onVehicleMutated }: Veh
                 </div>
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-[#1E3354] dark:bg-[#10213A]">
                   <span className="text-[10px] text-slate-500">Heading</span>
-                  <div className="text-lg font-bold tabular-nums">{Math.round(vehicle.heading)}°</div>
+                  <div className="text-lg font-bold tabular-nums">
+                    {(() => {
+                      const h = resolveHeading(vehicle.heading, vehicle.status, vehicle.speedKmh, vehicle.lastPositionAt);
+                      return h !== null ? `${Math.round(h)}°` : "N/A";
+                    })()}
+                  </div>
                 </div>
               </div>
               <Row label="Company" value={vehicle.companyName} />
@@ -317,7 +318,7 @@ export function VehicleDetailsDrawer({ vehicle, onClose, onVehicleMutated }: Veh
               </p>
               <Row label="Device Model" value={vehicle.deviceModel ?? vMeta?.gpsDevice?.model ?? "N/A"} />
               <Row label="Protocol" value={vehicle.protocol ?? vMeta?.gpsDevice?.protocol ?? "N/A"} mono />
-              <Row label="IMEI (Masked)" value={maskTail(vehicle.imei ?? vMeta?.gpsDevice?.imei)} mono />
+              <Row label="IMEI (Masked)" value={maskImei(vehicle.imei ?? vMeta?.gpsDevice?.imei)} mono />
               <Row label="SIM (Masked)" value={vehicle.simMasked ?? "N/A"} mono />
               <Row label="Connection" value={vehicle.isFaulty ? "FAULTY" : vehicle.isOnline || vMeta?.gpsDevice?.isOnline ? "ONLINE" : "OFFLINE"} />
               <Row label="Last Comm." value={vMeta?.gpsDevice?.lastCommunicationAt ? vMeta.gpsDevice.lastCommunicationAt.slice(0, 19).replace("T", " ") + " UTC" : "N/A"} mono />

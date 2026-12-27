@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   ForbiddenException,
@@ -409,7 +410,16 @@ export class AdminController {
       return {
         type: 'device',
         total: items.length,
-        items: items.map((e) => ({ ...e, imeiMasked: maskTail(e.gpsDevice?.imei) })),
+        items: items.map((e) => ({
+          id: e.id,
+          tenantId: e.tenantId,
+          gpsDeviceId: e.gpsDeviceId,
+          errorCode: e.errorCode,
+          description: e.description,
+          at: e.at,
+          gpsDevice: e.gpsDevice ? { model: e.gpsDevice.model, imeiMasked: maskTail(e.gpsDevice.imei) } : null,
+          imeiMasked: maskTail(e.gpsDevice?.imei),
+        })),
       };
     }
     if (kind === 'mobilizer') {
@@ -487,13 +497,22 @@ export class AdminController {
     @Body() body: { code?: string; name?: string; contactEmail?: string; region?: string; commissionPct?: number },
   ) {
     this.assertAdmin(user);
+    const commission = Number(body.commissionPct ?? 15);
+    if (!Number.isFinite(commission) || commission < 0 || commission > 100) {
+      throw new BadRequestException('commissionPct must be between 0 and 100.');
+    }
+    const name = String(body.name ?? 'Partner Reseller').trim();
+    const contactEmail = String(body.contactEmail ?? 'partner@fleetpulse.com.au').trim();
+    if (!name || !contactEmail.includes('@')) {
+      throw new BadRequestException('Valid reseller name and contactEmail are required.');
+    }
     return this.prisma.reseller.create({
       data: {
-        code: String(body.code ?? `RES-${Date.now().toString(36).toUpperCase()}`).toUpperCase(),
-        name: String(body.name ?? 'Partner Reseller'),
-        contactEmail: String(body.contactEmail ?? 'partner@fleetpulse.com.au'),
+        code: String(body.code ?? `RES-${Date.now().toString(36).toUpperCase()}`).trim().toUpperCase(),
+        name,
+        contactEmail,
         region: body.region ?? 'ap-southeast-2',
-        commissionPct: Number(body.commissionPct ?? 15),
+        commissionPct: commission,
       },
     });
   }

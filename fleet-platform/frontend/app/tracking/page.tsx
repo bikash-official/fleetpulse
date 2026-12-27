@@ -14,7 +14,7 @@ import {
   Share2,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { LiveMap, type GeofenceOverlayItem } from "@/components/LiveMap";
+import { LiveMap, type GeofenceOverlayItem, type LiveMapLayer } from "@/components/LiveMap";
 import { TrackingTree, type TrackingSortBy } from "@/components/TrackingTree";
 import { VehicleDetailsDrawer } from "@/components/VehicleDetailsDrawer";
 import {
@@ -45,7 +45,7 @@ export default function TrackingPage() {
   const [showSelectedOnly, setShowSelectedOnly] = useState(false);
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
   const [fitTrigger, setFitTrigger] = useState(0);
-  const [mapLayer, setMapLayer] = useState<"voyager" | "light" | "dark">("voyager");
+  const [mapLayer, setMapLayer] = useState<LiveMapLayer>("voyager");
   const [showGeofences, setShowGeofences] = useState(true);
   const [wsConnected, setWsConnected] = useState(false);
   const [ticking, setTicking] = useState(false);
@@ -152,6 +152,7 @@ export default function TrackingPage() {
     });
     return [...list].sort((a, b) => {
       if (sortBy === "speed") return b.speedKmh - a.speedKmh;
+      if (sortBy === "distance") return (b.odometerKm ?? 0) - (a.odometerKm ?? 0);
       if (sortBy === "lastUpdate") {
         return new Date(b.lastPositionAt ?? 0).getTime() - new Date(a.lastPositionAt ?? 0).getTime();
       }
@@ -214,6 +215,15 @@ export default function TrackingPage() {
     });
   }, []);
 
+  const handleSelectAllFiltered = useCallback(() => {
+    setCheckedIds(new Set(filtered.map((v) => v.id)));
+  }, [filtered]);
+
+  const handleClearAllChecked = useCallback(() => {
+    setCheckedIds(new Set());
+    setShowSelectedOnly(false);
+  }, []);
+
   const handleSimulate = async () => {
     setTicking(true);
     try {
@@ -270,6 +280,8 @@ export default function TrackingPage() {
           checkedIds={checkedIds}
           onToggleChecked={handleToggleChecked}
           onToggleGroupChecked={handleToggleGroupChecked}
+          onSelectAllFiltered={handleSelectAllFiltered}
+          onClearAllChecked={handleClearAllChecked}
           statusCounts={statusCounts}
           hierarchy={hierarchy}
           selectedVehicleId={selectedVehicleId}
@@ -284,6 +296,7 @@ export default function TrackingPage() {
             showGeofences={showGeofences}
             mapLayer={mapLayer}
             selectedVehicleId={selectedVehicleId}
+            isDrawerOpen={Boolean(selectedVehicle)}
             onSelectVehicle={handleSelectVehicle}
             fitTrigger={fitTrigger}
           />
@@ -292,7 +305,17 @@ export default function TrackingPage() {
             <button type="button" title="Search Vehicles" onClick={() => searchInputRef.current?.focus()} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer">
               <Search className="h-4 w-4" />
             </button>
-            <button type="button" title={`Layer: ${mapLayer}`} onClick={() => setMapLayer((l) => (l === "voyager" ? "light" : l === "light" ? "dark" : "voyager"))} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer">
+            <button
+              type="button"
+              title={`Map Layer: ${mapLayer} (click to cycle street / satellite / light / dark)`}
+              aria-label={`Cycle map layer (current: ${mapLayer})`}
+              onClick={() =>
+                setMapLayer((l) =>
+                  l === "voyager" ? "satellite" : l === "satellite" ? "light" : l === "light" ? "dark" : "voyager",
+                )
+              }
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
               <Layers className="h-4 w-4" />
             </button>
             <button type="button" title="Toggle Geofences" onClick={() => setShowGeofences((s) => !s)} className={`flex h-8 w-8 items-center justify-center rounded-lg cursor-pointer ${showGeofences ? "bg-[#0B1E3B] text-white" : "text-slate-700 hover:bg-slate-100"}`}>

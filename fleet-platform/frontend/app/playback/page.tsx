@@ -8,6 +8,7 @@ import { PlaybackMap, type PlaybackStop, type PlaybackViolation } from "@/compon
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SummaryCardGrid } from "@/components/ui/SummaryCardGrid";
 import { API_BASE_URL, DEFAULT_TENANT_ID, fetchTrackingVehicles, getAuthHeaders, type TrackingVehicle } from "@/lib/api";
+import { normalizeCourse } from "@/lib/map-markers";
 
 interface PlaybackResponse {
   vehicle: { id: string; registrationNumber: string; name: string };
@@ -42,7 +43,7 @@ interface PlaybackResponse {
   };
 }
 
-type Preset = "today" | "24h" | "yesterday" | "week" | "lastWeek" | "month" | "custom";
+type Preset = "today" | "24h" | "yesterday" | "week" | "lastWeek" | "month" | "lastMonth" | "custom";
 
 function computeRange(preset: Preset, customFrom: string, customTo: string) {
   const now = new Date();
@@ -60,6 +61,11 @@ function computeRange(preset: Preset, customFrom: string, customTo: string) {
     return { from: new Date(now.getTime() - 14 * 86_400_000).toISOString(), to: new Date(now.getTime() - 7 * 86_400_000).toISOString() };
   }
   if (preset === "month") return { from: new Date(now.getTime() - 30 * 86_400_000).toISOString(), to: now.toISOString() };
+  if (preset === "lastMonth") {
+    const firstThis = new Date(now.getFullYear(), now.getMonth(), 1);
+    const firstPrev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    return { from: firstPrev.toISOString(), to: new Date(firstThis.getTime() - 1000).toISOString() };
+  }
   return { from: new Date(now.getTime() - 86_400_000).toISOString(), to: now.toISOString() };
 }
 
@@ -157,6 +163,7 @@ export default function PlaybackPage() {
             <option value="week">This Week</option>
             <option value="lastWeek">Last Week</option>
             <option value="month">This Month</option>
+            <option value="lastMonth">Last Month</option>
             <option value="custom">Custom Range</option>
           </select>
         </div>
@@ -251,7 +258,7 @@ export default function PlaybackPage() {
               {isLoading
                 ? "Loading historical positions..."
                 : currentPoint
-                  ? `Point ${safeCursor + 1}/${points.length} · ${currentPoint.fixTime.slice(0, 19).replace("T", " ")} UTC · ${currentPoint.speedKmh.toFixed(1)} km/h · Ign ${currentPoint.ignition ? "ON" : "OFF"} · ${currentPoint.lat.toFixed(5)}, ${currentPoint.lon.toFixed(5)} (${currentPoint.dataSource})`
+                  ? `Point ${safeCursor + 1}/${points.length} · ${currentPoint.fixTime.slice(0, 19).replace("T", " ")} UTC · ${currentPoint.speedKmh.toFixed(1)} km/h · Hdg ${normalizeCourse(currentPoint.course) !== null ? `${Math.round(normalizeCourse(currentPoint.course)!)}°` : "N/A"} · Ign ${currentPoint.ignition ? "ON" : "OFF"} · Total ${data?.summary.totalDistanceKm ?? 0} km · ${currentPoint.lat.toFixed(5)}, ${currentPoint.lon.toFixed(5)} (${currentPoint.dataSource})`
                   : "No persisted GPS points found in the selected time range."}
             </span>
             {(data?.invalidDropped ?? 0) > 0 && (

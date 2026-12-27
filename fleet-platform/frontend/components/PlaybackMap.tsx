@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import * as maplibregl from "maplibre-gl";
+import { normalizeCourse } from "@/lib/map-markers";
 
 const SYDNEY: [number, number] = [151.2093, -33.8688];
 
@@ -155,7 +156,7 @@ export function PlaybackMap({
     }
   }, [startPoint, endPoint, stops, idles, violations, showStops, showIdles, showViolations]);
 
-  // Moving playback cursor marker
+  // Moving playback cursor marker (rotates using validated GPS course only)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -164,20 +165,48 @@ export function PlaybackMap({
       cursorMarkerRef.current = null;
       return;
     }
-    if (!cursorMarkerRef.current) {
-      const el = document.createElement("div");
-      el.style.width = "18px";
-      el.style.height = "18px";
-      el.style.borderRadius = "9999px";
-      el.style.backgroundColor = "#0EA5E9";
-      el.style.border = "3px solid #0B1E3B";
-      el.style.boxShadow = "0 0 0 5px rgba(14,165,233,0.3)";
-      cursorMarkerRef.current = new maplibregl.Marker({ element: el })
-        .setLngLat([currentPoint.lon, currentPoint.lat])
-        .addTo(map);
+    const course = normalizeCourse(currentPoint.course);
+    const el = document.createElement("div");
+    el.style.width = "26px";
+    el.style.height = "26px";
+    el.style.display = "flex";
+    el.style.alignItems = "center";
+    el.style.justifyContent = "center";
+    el.style.borderRadius = "9999px";
+    el.style.backgroundColor = "#FFFFFF";
+    el.style.border = "2.5px solid #0B1E3B";
+    el.style.boxShadow = "0 0 0 5px rgba(14,165,233,0.32)";
+
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "16");
+    svg.setAttribute("height", "16");
+    if (course !== null) {
+      svg.style.transform = `rotate(${course}deg)`;
+      const path = document.createElementNS(svgNS, "path");
+      path.setAttribute("d", "M12 2L20 20L12 16L4 20Z");
+      path.setAttribute("fill", "#0EA5E9");
+      path.setAttribute("stroke", "#0B1E3B");
+      path.setAttribute("stroke-width", "1.2");
+      path.setAttribute("stroke-linejoin", "round");
+      svg.appendChild(path);
     } else {
-      cursorMarkerRef.current.setLngLat([currentPoint.lon, currentPoint.lat]);
+      const circle = document.createElementNS(svgNS, "circle");
+      circle.setAttribute("cx", "12");
+      circle.setAttribute("cy", "12");
+      circle.setAttribute("r", "6");
+      circle.setAttribute("fill", "#0EA5E9");
+      circle.setAttribute("stroke", "#0B1E3B");
+      circle.setAttribute("stroke-width", "1.2");
+      svg.appendChild(circle);
     }
+    el.appendChild(svg);
+
+    cursorMarkerRef.current?.remove();
+    cursorMarkerRef.current = new maplibregl.Marker({ element: el })
+      .setLngLat([currentPoint.lon, currentPoint.lat])
+      .addTo(map);
   }, [currentPoint]);
 
   return <div ref={hostRef} className="h-[460px] w-full rounded-xl border border-slate-200 dark:border-[#1E3354]" />;

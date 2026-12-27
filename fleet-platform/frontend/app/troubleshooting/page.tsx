@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, FileUp, ShieldAlert, Wrench } from "lucide-react";
+import { AlertCircle, CheckCircle2, Download, FileUp, ShieldAlert, Wrench } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
@@ -10,17 +10,43 @@ const CATEGORIES = [
   "DEVICE_OFFLINE",
   "NO_GPS",
   "WEAK_GPS",
+  "NO_HEARTBEAT",
   "SIM_CONNECTIVITY",
+  "LOW_SIGNAL",
   "INCORRECT_APN",
   "SERVER_CONFIG",
+  "INCORRECT_PORT",
   "NO_TELEMETRY",
   "PROTOCOL_ERROR",
   "AUTH_FAILURE",
+  "INVALID_PACKET",
   "DECODER_ERROR",
   "DUPLICATE_TELEMETRY",
   "DEVICE_CONFIG",
+  "IGNITION_ISSUE",
+  "FUEL_SENSOR_ISSUE",
+  "BATTERY_ISSUE",
   "POWER_ISSUE",
+  "TRANSMISSION_DELAY",
 ];
+
+function csvCell(v: unknown): string {
+  const s = String(v ?? "");
+  // Prevent CSV formula injection when opening diagnostic exports in Excel/Sheets
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function downloadCsv(filename: string, rows: Array<Array<unknown>>) {
+  const text = rows.map((r) => r.map(csvCell).join(",")).join("\n");
+  const blob = new Blob([text], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 interface DiagnosticResult {
   found: boolean;
@@ -222,11 +248,25 @@ export default function TroubleshootingPage() {
 
           {csvResult && (
             <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-[#1E3354] dark:bg-[#10213A]">
-              <div className="flex flex-wrap gap-3 font-semibold tabular-nums">
-                <span>Rows: {csvResult.totalRows}</span>
-                <span className="text-emerald-700">Valid: {csvResult.validRows}</span>
-                <span className="text-red-700">Invalid: {csvResult.invalidRowsCount}</span>
-                <span className="text-amber-700">Duplicates: {csvResult.duplicateRows}</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-3 font-semibold tabular-nums">
+                  <span>Rows: {csvResult.totalRows}</span>
+                  <span className="text-emerald-700">Valid: {csvResult.validRows}</span>
+                  <span className="text-red-700">Invalid: {csvResult.invalidRowsCount}</span>
+                  <span className="text-amber-700">Duplicates: {csvResult.duplicateRows}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadCsv("fleetpulse-csv-validation.csv", [
+                      ["Line", "Issues"],
+                      ...csvResult.invalidRows.map((r) => [r.line, r.reasons.join(" ")]),
+                    ])
+                  }
+                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[10.5px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <Download className="h-3 w-3" /> Export Issues
+                </button>
               </div>
               {csvResult.invalidRows.length > 0 && (
                 <ul className="max-h-28 overflow-y-auto space-y-1 text-[10.5px] text-red-700">
@@ -250,11 +290,32 @@ export default function TroubleshootingPage() {
                 Window: {diagResult.range.from.slice(0, 19).replace("T", " ")} → {diagResult.range.to.slice(0, 19).replace("T", " ")} UTC
               </p>
             </div>
-            {diagResult.device && (
-              <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
-                {diagResult.device.vehicle?.registrationNumber ?? "Unassigned"} · {diagResult.device.model} ({diagResult.device.protocol}) · IMEI {diagResult.device.imeiMasked}
-              </div>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {diagResult.device && (
+                <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                  {diagResult.device.vehicle?.registrationNumber ?? "Unassigned"} · {diagResult.device.model} ({diagResult.device.protocol}) · IMEI {diagResult.device.imeiMasked}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  downloadCsv(`fleetpulse-diagnostics-${diagResult.device?.vehicle?.registrationNumber ?? "device"}.csv`, [
+                    ["Category", "Severity", "Summary", "Recommendation", "WindowFrom", "WindowTo"],
+                    ...diagResult.findings.map((f) => [
+                      f.category,
+                      f.severity,
+                      f.summary,
+                      f.recommendation,
+                      diagResult.range.from,
+                      diagResult.range.to,
+                    ]),
+                  ])
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" /> Download CSV
+              </button>
+            </div>
           </div>
 
           {diagResult.telemetryStats && (

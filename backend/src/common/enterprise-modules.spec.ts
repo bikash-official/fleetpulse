@@ -150,4 +150,38 @@ describe('Enterprise Operations & Back-Office Modules', () => {
     const huge = 'imei,timestamp\n' + '1'.repeat(520_000);
     expect(() => svc.analyzeCsv(huge)).toThrow(/512 KB/);
   });
+
+  it('masks nested IMEI inside admin device logs and validates reseller commission bounds', async () => {
+    const prismaMock = {
+      deviceErrorLog: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'log-1',
+            tenantId: 't1',
+            gpsDeviceId: 'd1',
+            errorCode: 400,
+            description: 'CRC mismatch',
+            at: new Date(),
+            gpsDevice: { imei: '352093080009999', model: 'FMC130' },
+          },
+        ]),
+      },
+    };
+    const ctrl = new AdminController(prismaMock as never);
+    const res = await ctrl.listLogs(
+      { userId: 'u1', email: 'a@b.com', role: 'SUPER_ADMIN', tenantId: 't1' },
+      'device',
+    );
+    const first = res.items[0] as { imeiMasked?: string; gpsDevice?: { imei?: string; imeiMasked?: string } };
+    expect(first.imeiMasked).toBe('••••9999');
+    expect(first.gpsDevice?.imeiMasked).toBe('••••9999');
+    expect(first.gpsDevice?.imei).toBeUndefined();
+
+    expect(() =>
+      ctrl.createReseller(
+        { userId: 'u1', email: 'a@b.com', role: 'SUPER_ADMIN', tenantId: 't1' },
+        { name: 'Bad Pct', contactEmail: 'x@y.com', commissionPct: 150 },
+      ),
+    ).toThrow(/commissionPct/);
+  });
 });

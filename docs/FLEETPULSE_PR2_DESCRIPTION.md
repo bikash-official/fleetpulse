@@ -15,16 +15,17 @@ Adds the complete **FleetPulse Enterprise Operations & Global SaaS Back Office**
 - **Read-Only Troubleshooting Centre (`/troubleshooting`):** 5-step diagnostics (`POST /api/troubleshooting/diagnose`, `SimCard.dataLimitMb` verified live) + CSV analyzer (`POST /api/troubleshooting/csv-analyze`, 512 KB cap, validation, duplicate detection).
 - **Geofencing & Tyre Management:** `PATCH /api/settings/geofences/:id`, `GET /api/settings/geofences/events`, `/geofences`; persistent `TyreManagementModule` + `/tyres` reusing existing `assets` (`type='TYRE'`) and `asset_movements` tables.
 - **Global SaaS Back Office (`/admin/*`):** Unconditionally fail-closed `@Roles('SUPER_ADMIN','ADMIN','OWNER')` endpoints + clickable KPI dashboard + `/admin/vehicles`, `/admin/devices`, `/admin/subscriptions`, `/admin/tickets`, `/admin/customers`, `/admin/users` (fixed `User.deletedAt`, zero `passwordHash` leakage), `/admin/resellers`, `/admin/logs` (all 6 streams verified live).
-- **Security Fixes (Phase 12):** Fixed optimistic `isImmobilized` mutation + missing `@Roles` + hardcoded `sentBy` on `POST /api/telemetry/commands`; upgraded `settings.service.ts` `createUser` from `sha256` to `bcrypt` cost 12; passed JWT on WS client; tightened `assertAdmin()`; enforced 512 KB CSV cap; removed fabricated device-health firmware/signal/battery fallbacks.
+- **Security & Map Fixes (Phases 12–13):** Fixed optimistic `isImmobilized` mutation + missing `@Roles` + hardcoded `sentBy` on `POST /api/telemetry/commands`; upgraded `settings.service.ts` `createUser` from `sha256` to `bcrypt` cost 12; passed JWT on WS client; tightened `assertAdmin()`; enforced 512 KB CSV cap + formula-injection neutralization; removed fabricated device-health firmware/signal/battery fallbacks; removed hardcoded `'admin':'admin'` Traccar fallback; **closed F-11 (WebGL directional arrows + satellite layer + decoupled `flyTo`), F-12 (hover-only popup suppressed when `z-40` drawer open + `right: 420` padding), and F-13 (consistent IMEI/SIM masking across APIs, nested admin device logs, health, gateway, popups, and drawers)**.
+- **Live Tracking, Playback & Troubleshooting Polish (Phase 13):** `Select all`/`Clear`, `distance` sort, expandable groups, honest connectivity icons; `Last Month` preset + heading readout + rotated playback cursor; `21` diagnostic categories (real `NO_HEARTBEAT`/`TRANSMISSION_DELAY`) + downloadable CSV results.
 
 ## Verification
 
-- `prisma validate`: **PASS** (`104` models, `13` immutable migrations, up to date)
-- Backend: `oxlint` `0/0` (`146` files), `nest build` `0`, `vitest` **`21/21` (`64/64`)**
+- `prisma validate` & `migrate status`: **PASS** (`104` models, `13` immutable migrations, up to date)
+- Backend: `oxlint` `0/0` (`146` files), `nest build` `0`, `vitest` **`21/21` (`65/65`)**
 - Frontend: `eslint` `0`, `next build` **`98/98` static routes**
-- Live Runtime (`STRICT_AUTH=true`, `fleetdb` `957` vehicles intact): **`55/55` PASS** (RBAC, multi-tenant header-spoof blocking, playback, diagnostics, CSV, tyre CRUD, geofences, WS JWT, native TCP `:6027`/`:6023`)
-- Playwright MCP E2E (`SUPER_ADMIN` JWT): **`18/18` routes**, `8/8` drawer tabs, `0` pageErrors, `0` consoleErrors, `0` httpErrors, `0` overflow on desktop (`1440×900`) and mobile (`390×844`)
-- `npm audit`: Frontend `0` vulns; Backend `0` critical / `2` unreachable high (`exceljs`/`unzipper`, review due `2027-03-31`) / `1` mod / `2` low
+- Live Runtime (`STRICT_AUTH=true`, `fleetdb` `957` vehicles intact): **`59/59` PASS** (RBAC, multi-tenant header-spoof blocking, IMEI masking `rawLeaks=0`/`nestedLeak=false`, playback, 21-category diagnostics, CSV, tyre CRUD, geofences, WS JWT, native TCP `:6027`/`:6023`)
+- Playwright MCP E2E (`http://localhost:3000`, `SUPER_ADMIN` JWT): **`F-11`/`F-12`/`F-13` verified**, `8/8` drawer tabs, `0` pageErrors, `0` consoleErrors, `0` httpErrors, `0` overflow on desktop (`1440×900`), tablet (`768×1024`), and mobile (`390×844`)
+- `npm audit`: Frontend `0` vulns; Backend `0` critical / `2` unreachable high (`exceljs`/`unzipper`, review due `2027-03-31`) / `1` mod / `2` low (`total: 5`)
 
 ## Important Disclaimers
 
@@ -32,6 +33,5 @@ Adds the complete **FleetPulse Enterprise Operations & Global SaaS Back Office**
 - **No production deployment or AWS provisioning** executed.
 - **Physical GPS hardware** (`FTM927-Q5AB0`, `FMC130-ME3/MCIB0`, `JM-LL01`, Naturelink `NL01`/`NL02`) and **AU cellular/IPv6 field tests** remain **`UNVERIFIED`**.
 - **External providers** (Stripe AU, SES/Twilio, Carrier APIs, Xero/MYOB) remain **`MOCKED` / sandbox-only**.
-- **Traccar `:8082` `/api/devices`** remains **`BROKEN` (`HTTP 401`)** because Traccar 6.x has `"registration": false` with no default admin initialized.
-- **Open low/medium follow-ups:** `F-11` (map heading arrows), `F-12` (popup overlaps drawer), `F-13` (mask raw IMEI in MapLibre popup).
+- **Traccar `:8082` `/api/devices`** remains **`BLOCKED` (`HTTP 401`, `authReady: false`)** because Traccar `6.18.1` H2 DB has `newServer: true` and `registration: false` with no first admin initialized.
 - **Previously pasted Vercel token revocation** remains **`UNCONFIRMED`**.

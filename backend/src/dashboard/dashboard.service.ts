@@ -235,11 +235,13 @@ export class DashboardService {
     });
 
     const maskTail = (val?: string | null): string | null => {
-      if (!val) return null;
+      if (!val || val === 'UNASSIGNED') return null;
       return val.length > 6 ? `••••${val.slice(-4)}` : '••••';
     };
 
-    return vehicles.map((v) => ({
+    return vehicles.map((v) => {
+      const maskedImei = maskTail(v.gpsDevice?.imei) ?? 'UNASSIGNED';
+      return {
       id: v.id,
       registrationNumber: v.registrationNumber,
       name: v.name,
@@ -254,7 +256,7 @@ export class DashboardService {
       isEv: v.isEv,
       tankCapacityL: v.tankCapacityL ?? null,
       odometerKm: v.odometerKm,
-      imei: v.gpsDevice?.imei ?? 'UNASSIGNED',
+      imei: maskedImei,
       deviceModel: v.gpsDevice?.model ?? null,
       protocol: v.gpsDevice?.protocol ?? null,
       isOnline: Boolean(v.gpsDevice?.isOnline),
@@ -272,7 +274,8 @@ export class DashboardService {
       latitude: v.lastLatitude ?? -33.8688,
       longitude: v.lastLongitude ?? 151.2093,
       lastPositionAt: v.lastPositionAt?.toISOString() ?? null,
-    }));
+      };
+    });
   }
 
   /**
