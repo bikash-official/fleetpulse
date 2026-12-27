@@ -15,6 +15,63 @@ enum VehicleStatus {
   NO_DATA
 }
 
+enum VehicleCategory {
+  MOVABLE
+  IMMOVABLE
+}
+
+enum PermitType {
+  STANDARD
+  HEAVY_MASS
+  OVER_DIMENSION
+  DANGEROUS_GOODS
+  CROSS_BORDER
+  COLD_CHAIN
+}
+
+enum CostBasedOn {
+  DISTANCE
+  DURATION
+}
+
+enum SensorArrayMode {
+  SINGLE
+  MULTIPLE
+  NONE
+}
+
+enum EngineWorkHourMode {
+  IGNITION
+  MOVEMENT
+  COMBINED
+}
+
+enum SpeedDetectionSource {
+  FROM_DEVICE
+  FROM_SERVER
+}
+
+enum SensorConnectionType {
+  ANALOG
+  DIGITAL
+  CAN
+  IBUTTON
+  RFID
+  BLE
+  WIRELESS
+}
+
+enum SensorReadingType {
+  DIRECT
+  DERIVED
+  ACCUMULATED
+}
+
+enum ViewMode {
+  FULL
+  CUSTOMER_SIMPLE
+}
+
 model Tenant {
   id        String   @id @default(cuid())
   name      String
@@ -48,6 +105,7 @@ model Tenant {
   ipWhitelistEnabled   Boolean   @default(false)
   ipWhitelist          Json?
   resellerId           String?
+  viewMode             ViewMode  @default(FULL)
   createdAt            DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @db.Timestamptz(6)
 
@@ -149,6 +207,9 @@ model Tenant {
   simDataUsages        SimDataUsage[]
   deviceHeartbeats     DeviceHeartbeat[]
   telemetryOutboxes    TelemetryOutbox[]
+  vehicleGroups        VehicleGroup[]
+  shiftGroups          ShiftGroup[]
+  vehicleSensorBindings VehicleSensorBinding[]
 
   @@index([resellerId])
   @@map("tenants")
@@ -170,6 +231,7 @@ model User {
   totpEnabled        Boolean   @default(false)
   backupCodes        Json?
   sessionTimeoutMin  Int       @default(60)
+  viewMode           ViewMode?
   createdAt          DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt          DateTime  @updatedAt @db.Timestamptz(6)
   deletedAt          DateTime? @db.Timestamptz(6)
@@ -214,6 +276,42 @@ model Vehicle {
   lastLongitude      Float?
   lastPositionAt     DateTime?     @db.Timestamptz(6)
   dataSource         String        @default("LIVE")
+  vehicleCategory    VehicleCategory? @default(MOVABLE)
+  color              String?
+  dvirTemplateId     String?
+  manufactureDate    DateTime?     @db.Timestamptz(6)
+  installationDate   DateTime?     @db.Timestamptz(6)
+  disposalDate       DateTime?     @db.Timestamptz(6)
+  purchaseDate       DateTime?     @db.Timestamptz(6)
+  purchaseAmount     Decimal?      @db.Decimal(14, 2)
+  weightCapacityKg   Float?
+  gpsWarrantyYears   Int?
+  measurementTolerancePct Float?
+  companyAverageL100Km Float?
+  permitType         PermitType?
+  externalBatteryVoltage Float?
+  nationalRegistryNumber String?
+  distanceBasedFuelConsumptionKm Float?
+  durationBasedFuelConsumptionMin Float?
+  fuelIdlingConsumptionLph Decimal @default(1.89) @db.Decimal(6, 2)
+  engineNumber       String?
+  consumptionTolerancePct Float?
+  lbsDetectionRadiusM Int?
+  engineHourHrs      Float?
+  passengerSeats     Int?
+  costBasedOn        CostBasedOn   @default(DISTANCE)
+  rfidTimeoutSec     Int           @default(120)
+  sleepModeDurationMin Int?
+  minimumWorkingHours Float?
+  minimumDistanceKm  Float?
+  weightSensorType   SensorArrayMode @default(NONE)
+  fuelSensorType     SensorArrayMode @default(NONE)
+  gSensorEnabled     Boolean       @default(false)
+  engineWorkHourConsideration EngineWorkHourMode @default(IGNITION)
+  unitOfDistance     String        @default("km")
+  deviceTimezone     String        @default("Australia/Sydney")
+  ignBasedOnSpeed    Boolean       @default(false)
+  distanceCounterKm  Float         @default(0)
   createdAt          DateTime      @default(now()) @db.Timestamptz(6)
   updatedAt          DateTime      @updatedAt @db.Timestamptz(6)
   deletedAt          DateTime?     @db.Timestamptz(6)
@@ -262,6 +360,9 @@ model Vehicle {
   iftaRecords         IFTARecord[]
   gateEvents          GateEvent[]
   simCards            SimCard[]
+  groupMemberships    VehicleGroupMember[]
+  sensorBindings      VehicleSensorBinding[]
+  vehicleDocuments    Document[]
 
   @@unique([tenantId, registrationNumber])
   @@index([tenantId, status])
@@ -286,12 +387,20 @@ model GpsDevice {
   isFaulty            Boolean   @default(false)
   hasElock            Boolean   @default(false)
   lastCommunicationAt DateTime? @db.Timestamptz(6)
+  serverAddress       String?
+  deviceAccuracyToleranceM Float?
+  distanceVariationPct Float?
+  speedDetectionSource SpeedDetectionSource @default(FROM_DEVICE)
+  satelliteImei       String?
+  secondarySimNumber  String?
+  shiftGroupId        String?
   createdAt           DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt           DateTime  @updatedAt @db.Timestamptz(6)
 
   tenant        Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   vehicle       Vehicle?             @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
   deviceModel   GpsDeviceModel?      @relation(fields: [modelId], references: [id], onDelete: SetNull)
+  shiftGroup    ShiftGroup?          @relation(fields: [shiftGroupId], references: [id], onDelete: SetNull)
   positions     Position[]
   errorLogs     DeviceErrorLog[]
   commandLogs   CommandLog[]
@@ -1141,6 +1250,7 @@ model Document {
   code       String
   ownerType  String
   ownerId    String
+  vehicleId  String?
   name       String
   docType    String    @default("REGISTRATION")
   number     String
@@ -1151,9 +1261,11 @@ model Document {
   updatedAt  DateTime  @updatedAt @db.Timestamptz(6)
   deletedAt  DateTime? @db.Timestamptz(6)
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
 
   @@unique([tenantId, code])
+  @@index([vehicleId])
   @@index([tenantId, ownerType, ownerId])
   @@index([tenantId, expiryDate])
   @@index([tenantId, deletedAt])
@@ -2682,4 +2794,110 @@ model YardMove {
 
   @@index([tenantId, movedAt(sort: Desc)])
   @@map("yard_moves")
+}
+
+model VehicleGroup {
+  id          String   @id @default(cuid())
+  tenantId    String
+  name        String
+  description String?
+  color       String   @default("#1D4ED8")
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant  Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  members VehicleGroupMember[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+  @@map("vehicle_groups")
+}
+
+model VehicleGroupMember {
+  id        String   @id @default(cuid())
+  groupId   String
+  vehicleId String
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  group   VehicleGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  vehicle Vehicle      @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, vehicleId])
+  @@index([vehicleId])
+  @@map("vehicle_group_members")
+}
+
+model ShiftGroup {
+  id          String   @id @default(cuid())
+  tenantId    String
+  name        String
+  description String?
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(6)
+
+  tenant  Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  shifts  Shift[]
+  devices GpsDevice[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+  @@map("shift_groups")
+}
+
+model Shift {
+  id           String   @id @default(cuid())
+  shiftGroupId String
+  name         String
+  startAt      String
+  endAt        String
+  daysMask     Int      @default(127)
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+
+  shiftGroup ShiftGroup @relation(fields: [shiftGroupId], references: [id], onDelete: Cascade)
+
+  @@unique([shiftGroupId, name])
+  @@map("shifts")
+}
+
+model SensorCatalog {
+  id                  String               @id @default(cuid())
+  code                String               @unique
+  name                String
+  category            String               @default("GENERAL")
+  connectionType      SensorConnectionType
+  readingType         SensorReadingType    @default(DIRECT)
+  workHourCalculable  Boolean              @default(false)
+  calibrationRequired Boolean              @default(false)
+  defaultUnit         String?
+  protocolRef         String?
+  createdAt           DateTime             @default(now()) @db.Timestamptz(6)
+
+  bindings VehicleSensorBinding[]
+
+  @@index([connectionType])
+  @@map("sensor_catalog")
+}
+
+model VehicleSensorBinding {
+  id                  String               @id @default(cuid())
+  tenantId            String
+  vehicleId           String
+  sensorCatalogId     String
+  active              Boolean              @default(true)
+  connectionType      SensorConnectionType
+  readingType         SensorReadingType    @default(DIRECT)
+  workHourCalculation Boolean              @default(false)
+  calibrationJson     Json?
+  channelNo           Int                  @default(1)
+  unit                String?
+  createdAt           DateTime             @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime             @updatedAt @db.Timestamptz(6)
+
+  tenant        Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicle       Vehicle       @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  sensorCatalog SensorCatalog @relation(fields: [sensorCatalogId], references: [id], onDelete: Restrict)
+
+  @@unique([vehicleId, sensorCatalogId, channelNo])
+  @@index([tenantId, vehicleId])
+  @@map("vehicle_sensor_bindings")
 }
