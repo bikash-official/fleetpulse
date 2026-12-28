@@ -574,29 +574,66 @@ export class DeviceOnboardingService {
       Purple: '#9333ea',
       Brown: '#78350f',
       Pink: '#ec4899',
+      'Black-white': '#475569',
     };
     const esc = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-    const rowSvg = wires
-      .map((w, i) => {
-        const y = 110 + i * 52;
+    const hasCableGroups = wires.some((w) => w.wire.startsWith('14-pin ·') || w.wire.startsWith('12-pin ·'));
+    const groups: Array<{ title: string; items: typeof wires }> = hasCableGroups
+      ? [
+          { title: '14-PIN POWER & IO CABLE (14 PINS)', items: wires.filter((w) => w.wire.startsWith('14-pin ·')) },
+          { title: '12-PIN SERIAL PORT CABLE (12 PINS)', items: wires.filter((w) => w.wire.startsWith('12-pin ·')) },
+          { title: 'OTHER CONNECTORS', items: wires.filter((w) => !w.wire.startsWith('14-pin ·') && !w.wire.startsWith('12-pin ·')) },
+        ].filter((g) => g.items.length > 0)
+      : [{ title: 'TRACKER HARNESS', items: wires }];
+
+    const labelX = hasCableGroups ? 265 : 195;
+    const wireStartX = hasCableGroups ? 280 : 210;
+    const wireEndX = hasCableGroups ? 410 : 380;
+    const descX = wireEndX + 16;
+    const width = hasCableGroups ? 1080 : 980;
+
+    let cursorY = 92;
+    const groupParts: string[] = [];
+    for (const g of groups) {
+      const boxH = g.items.length * 40 + 28;
+      groupParts.push(
+        `<rect x="24" y="${cursorY}" width="${wireStartX - 24}" height="${boxH}" fill="#e2e8f0" stroke="#94a3b8" rx="8"/>
+        <text x="${24 + (wireStartX - 24) / 2}" y="${cursorY + 18}" text-anchor="middle" font-size="10" font-weight="700" font-family="Inter,Arial,sans-serif" fill="#0B1E3B">${esc(g.title)}</text>`,
+      );
+      g.items.forEach((w, i) => {
+        const y = cursorY + 42 + i * 40;
         const stroke = colorMap[w.color] ?? '#334155';
-        return `<line x1="210" y1="${y}" x2="380" y2="${y}" stroke="${stroke}" stroke-width="4" stroke-linecap="round"/>
-          <circle cx="210" cy="${y}" r="5" fill="${stroke}"/>
-          <circle cx="380" cy="${y}" r="5" fill="${stroke}"/>
-          <text x="195" y="${y + 4}" text-anchor="end" font-size="12" font-family="Inter,Arial,sans-serif" fill="#0B1E3B" font-weight="600">${esc(w.wire)}</text>
-          <text x="295" y="${y - 8}" text-anchor="middle" font-size="10" font-family="Inter,Arial,sans-serif" fill="#475569">${esc(w.color)}</text>
-          <text x="395" y="${y + 4}" font-size="12" font-family="Inter,Arial,sans-serif" fill="#0f172a">${esc(w.connectTo)} — ${esc(w.note)}</text>`;
-      })
-      .join('');
-    const h = 140 + wires.length * 52;
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="760" height="${h}" viewBox="0 0 760 ${h}">
-      <rect width="760" height="${h}" fill="#f8fafc" rx="12"/>
-      <rect x="24" y="20" width="712" height="52" fill="#0B1E3B" rx="8"/>
+        const displayWire = hasCableGroups ? w.wire.replace(/^(14-pin|12-pin) · /, '') : w.wire;
+        groupParts.push(
+          `<line x1="${wireStartX}" y1="${y}" x2="${wireEndX}" y2="${y}" stroke="${stroke}" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="${wireStartX}" cy="${y}" r="5" fill="${stroke}"/>
+          <circle cx="${wireEndX}" cy="${y}" r="5" fill="${stroke}"/>
+          <text x="${labelX}" y="${y + 4}" text-anchor="end" font-size="12" font-family="Inter,Arial,sans-serif" fill="#0B1E3B" font-weight="600">${esc(displayWire)}</text>
+          <text x="${(wireStartX + wireEndX) / 2}" y="${y - 8}" text-anchor="middle" font-size="10" font-family="Inter,Arial,sans-serif" fill="#475569">${esc(w.color)}</text>
+          <text x="${descX}" y="${y + 4}" font-size="12" font-family="Inter,Arial,sans-serif" fill="#0f172a">${esc(w.connectTo)} — ${esc(w.note)}</text>`,
+        );
+      });
+      cursorY += boxH + 18;
+    }
+
+    const extraNote =
+      model.model.toUpperCase() === 'NL01'
+        ? 'Separate connectors (not harness pins): External GNSS antenna (SMA/MMCX) · 3.5mm audio jack (Cat-1 only)'
+        : '';
+    if (extraNote) {
+      groupParts.push(
+        `<text x="28" y="${cursorY + 12}" font-size="11" font-family="Inter,Arial,sans-serif" fill="#475569">${esc(extraNote)}</text>`,
+      );
+      cursorY += 28;
+    }
+
+    const h = cursorY + 20;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${h}" viewBox="0 0 ${width} ${h}">
+      <rect width="${width}" height="${h}" fill="#f8fafc" rx="12"/>
+      <rect x="24" y="20" width="${width - 48}" height="52" fill="#0B1E3B" rx="8"/>
       <text x="44" y="47" font-size="16" font-weight="700" font-family="Inter,Arial,sans-serif" fill="#ffffff">${esc(model.brand)} ${esc(model.model)} — Wiring Reference</text>
-      <text x="44" y="63" font-size="11" font-family="Inter,Arial,sans-serif" fill="#cbd5e1">Protocol: ${esc(model.protocol.toUpperCase())} · Default Port: ${model.defaultPort} · FleetPulse Field Sheet</text>
-      <rect x="60" y="92" width="150" height="${wires.length * 52 + 8}" fill="#e2e8f0" stroke="#94a3b8" rx="8"/>
-      <text x="135" y="106" text-anchor="middle" font-size="10" font-weight="700" font-family="Inter,Arial,sans-serif" fill="#334155">TRACKER HARNESS</text>
-      ${rowSvg}
+      <text x="44" y="63" font-size="11" font-family="Inter,Arial,sans-serif" fill="#cbd5e1">Protocol: ${esc(model.protocol.toUpperCase())} · Default Port: ${model.defaultPort}${hasCableGroups ? ' · 14-pin Power &amp; IO + 12-pin Serial (26 pins)' : ` · ${wires.length} pins`} · FleetPulse Field Sheet</text>
+      ${groupParts.join('\n      ')}
     </svg>`;
   }
 

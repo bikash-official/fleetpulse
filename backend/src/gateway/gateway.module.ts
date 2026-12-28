@@ -139,7 +139,12 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
           this.metrics.malformedFrames += 1;
           this.logger.warn(`[${adapter.name}] Malformed frame: ${res.error}`);
         }
-        if (res.identifiedImei) sessionImei = res.identifiedImei;
+        if (res.identifiedImei) {
+          if (sessionImei !== res.identifiedImei) {
+            this.logger.log(`[${adapter.name}] IMEI handshake identified: ••••${res.identifiedImei.slice(-4)}`);
+          }
+          sessionImei = res.identifiedImei;
+        }
         if (res.ack) socket.write(res.ack);
 
         for (const pkt of res.packets) {

@@ -281,25 +281,37 @@ const TELTONIKA_FTM927_WIRING = [
 ];
 
 // Verified from Naturelink NL01 User Manual v1.01 (Mar 12, 2025), Sections 3.3 & 3.5.
+// Two physical harnesses: 14-pin Power & IO Cable (pins 1-14) + 12-pin Serial Port Cable (pins 1-12) = 26 pins total.
+// External GNSS antenna (SMA/MMCX) and 3.5mm audio jack (Cat-1 only) are separate connectors (not counted as harness pins).
 const NATURELINK_NL01_WIRING = [
-  { wire: 'Pin 1 · VCC (+)', color: 'Red', connectTo: 'Constant 10–90V DC fused (1A–5A)', note: 'Permanent vehicle battery feed' },
-  { wire: 'Pin 2/4/14 · GND', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Clean bare metal (3 GND pins)' },
-  { wire: 'Pin 3 · DIN1 / AD3', color: 'White', connectTo: 'SOS panic button / door / ACC', note: 'Default negative trigger (SOS); configurable DOUT4' },
-  { wire: 'Pin 5 · DIN2 / AD4', color: 'Gray', connectTo: 'Switched ignition (ACC detection)', note: 'Default positive trigger (ACC); configurable DOUT5' },
-  { wire: 'Pin 6 · DIN3 / AD5', color: 'Brown', connectTo: 'Door / SOS / ACC sensor', note: 'Default negative trigger; configurable DOUT6' },
-  { wire: 'Pin 7 · DIN4 / AD6', color: 'Purple', connectTo: 'Door / SOS / ACC sensor', note: 'Default negative trigger; configurable DOUT7' },
-  { wire: 'Pin 8 · AIN1 / DIN5', color: 'Blue', connectTo: 'Analog input (0–30V)', note: 'Configurable DIN5' },
-  { wire: 'Pin 9 · DOUT1', color: 'Yellow', connectTo: 'Relay coil (12V/24V) / buzzer / LED', note: 'Open collector 0.1–0.5A' },
-  { wire: 'Pin 10 · AIN2 / DIN6', color: 'Orange', connectTo: 'Analog fuel sensor (0–30V)', note: 'Default fuel sensor' },
-  { wire: 'Pin 11 · DOUT2', color: 'Yellow', connectTo: 'Buzzer / relay / LED', note: 'Open collector 0.1–0.5A' },
-  { wire: 'Pin 12 · 1-Wire', color: 'Green', connectTo: 'Temperature sensor / iButton', note: 'Configurable DIN7 (neg trigger) or DOUT3' },
-  { wire: 'Pin 13 · 5V AUX', color: 'Pink', connectTo: 'Sensor power output (5V DC)', note: 'Max load <500mA' },
-  { wire: 'RS232-1 (Pins 1–4)', color: 'Green', connectTo: 'TX-1/RX-1 (5V+GND): RFID reader default', note: 'Also supports camera / ultrasonic fuel' },
-  { wire: 'RS232-2 (Pins 5–8)', color: 'White', connectTo: 'TX-2/RX-2 (5V+GND): Ultrasonic fuel default', note: 'Also supports camera / RFID reader' },
-  { wire: 'RS485-A / CANL', color: 'Green', connectTo: 'CAN Low or RS485-A (hardware SKU variant)', note: 'Pin 11; RS485 supports camera/RFID/fuel' },
-  { wire: 'RS485-B / CANH', color: 'White', connectTo: 'CAN High or RS485-B (hardware SKU variant)', note: 'Pin 12; RS485 supports camera/RFID/fuel' },
-  { wire: 'External GNSS', color: 'Black', connectTo: 'External GPS/GLONASS/BeiDou antenna', note: 'SMA/MMCX external antenna (-167dBm tracking)' },
-  { wire: '3.5mm Audio', color: 'Black', connectTo: 'Microphone & speaker (Cat-1 audio)', note: 'Two-way voice / cabin listen-in' },
+  // Group 1: 14-pin Power & IO Cable
+  { wire: '14-pin · P1 · VCC (+)', color: 'Red', connectTo: 'Constant 10–90V DC fused (1A–5A)', note: 'Power & IO cable: battery +' },
+  { wire: '14-pin · P2 · GND', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Power & IO cable: GND' },
+  { wire: '14-pin · P3 · DIN1', color: 'White', connectTo: 'SOS button / door / ACC', note: 'Default negative trigger (SOS); cfg AD3/DOUT4' },
+  { wire: '14-pin · P4 · GND', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Power & IO cable: GND' },
+  { wire: '14-pin · P5 · DIN2', color: 'Gray', connectTo: 'ACC detection / SOS / door', note: 'Default positive trigger (ACC); cfg AD4/DOUT5' },
+  { wire: '14-pin · P6 · DIN3', color: 'Brown', connectTo: 'SOS / door / ACC sensor', note: 'Default negative trigger; cfg AD5/DOUT6' },
+  { wire: '14-pin · P7 · DIN4', color: 'Purple', connectTo: 'SOS / door / ACC sensor', note: 'Default negative trigger; cfg AD6/DOUT7' },
+  { wire: '14-pin · P8 · AIN1', color: 'Blue', connectTo: 'Analog input (0–30V)', note: 'Configurable DIN5' },
+  { wire: '14-pin · P9 · DOUT1', color: 'Yellow', connectTo: 'Buzzer, Relay (12V/24V) or LED', note: 'Open collector 0.1–0.5A' },
+  { wire: '14-pin · P10 · AIN2', color: 'Orange', connectTo: 'Analog fuel sensor (0–30V)', note: 'Default: fuel sensor; cfg DIN6' },
+  { wire: '14-pin · P11 · DOUT2', color: 'Yellow', connectTo: 'Buzzer, Relay (12V/24V) or LED', note: 'Open collector 0.1–0.5A' },
+  { wire: '14-pin · P12 · 1-WIRE', color: 'Green', connectTo: 'Temperature sensor / iButton', note: 'Cfg DOUT3 or DIN7 (neg trigger only)' },
+  { wire: '14-pin · P13 · 5V AUX', color: 'Pink', connectTo: 'Sensor power output (5V DC)', note: 'Max load <500mA' },
+  { wire: '14-pin · P14 · GND', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Power & IO cable: GND' },
+  // Group 2: 12-pin Serial Port Cable
+  { wire: '12-pin · P1 · 5V+', color: 'Pink', connectTo: 'RS232-1 power (5V <500mA)', note: 'Default: RFID reader' },
+  { wire: '12-pin · P2 · GND', color: 'Black', connectTo: 'RS232-1 ground', note: 'Serial cable GND' },
+  { wire: '12-pin · P3 · TX-1', color: 'Green', connectTo: 'RS232-1 Data Transfer', note: 'RFID / Ultrasonic fuel / Camera' },
+  { wire: '12-pin · P4 · RX-1', color: 'White', connectTo: 'RS232-1 Data Receiver', note: 'RFID / Ultrasonic fuel / Camera' },
+  { wire: '12-pin · P5 · 5V+', color: 'Pink', connectTo: 'RS232-2 power (5V <500mA)', note: 'Default: Ultrasonic fuel sensor' },
+  { wire: '12-pin · P6 · GND', color: 'Black', connectTo: 'RS232-2 ground', note: 'Serial cable GND' },
+  { wire: '12-pin · P7 · TX-2', color: 'Green', connectTo: 'RS232-2 Data Transfer', note: 'Ultrasonic fuel / RFID / Camera' },
+  { wire: '12-pin · P8 · RX-2', color: 'White', connectTo: 'RS232-2 Data Receiver', note: 'Ultrasonic fuel / RFID / Camera' },
+  { wire: '12-pin · P9 · 5V+', color: 'Pink', connectTo: 'Aux 5V power (<500mA)', note: 'Serial cable accessory supply' },
+  { wire: '12-pin · P10 · GND', color: 'Black', connectTo: 'Aux ground', note: 'Serial cable GND' },
+  { wire: '12-pin · P11 · RS485-A/CANL', color: 'Green', connectTo: 'CAN Low or RS485-A', note: 'SKU variant; RS485 supports camera' },
+  { wire: '12-pin · P12 · RS485-B/CANH', color: 'White', connectTo: 'CAN High or RS485-B', note: 'SKU variant; RS485 supports camera' },
 ];
 
 // Verified from Naturelink NL02 User Manual v1.01 (Mar 12, 2025), Section 3.3 pin table.
@@ -313,9 +325,9 @@ const NATURELINK_NL02_WIRING = [
   { wire: 'DIN1 / AIN3', color: 'White', connectTo: 'ACC / door sensor / SOS panic button', note: 'Default negative trigger' },
   { wire: 'DIN2 / AIN4', color: 'Grey', connectTo: 'Switched ignition (ACC detection)', note: 'Default ACC input' },
   { wire: 'DIN3', color: 'Brown', connectTo: 'ACC / door / SOS / rotation sensor', note: 'Default negative trigger' },
-  { wire: 'RS232-RX', color: 'White', connectTo: 'RFID reader TX or ultrasonic fuel TX', note: 'Black-white harness wire; default RFID' },
-  { wire: 'RS232-TX', color: 'Blue', connectTo: 'RFID reader RX or ultrasonic fuel RX', note: 'Purple harness wire; default RFID' },
-  { wire: '5V AUX', color: 'Orange', connectTo: 'Sensor power output (5V DC)', note: 'Pink harness wire; max load <500mA' },
+  { wire: 'RS232-RX', color: 'Black-white', connectTo: 'RFID reader TX or ultrasonic fuel TX', note: 'Default RFID' },
+  { wire: 'RS232-TX', color: 'Purple', connectTo: 'RFID reader RX or ultrasonic fuel RX', note: 'Default RFID' },
+  { wire: '5V AUX', color: 'Pink', connectTo: 'Sensor power output (5V DC)', note: 'Max load <500mA' },
 ];
 
 // 12 existing verified models (8 DB + 4 AU candidates) + 2 Naturelink models = 14 honest rows.
