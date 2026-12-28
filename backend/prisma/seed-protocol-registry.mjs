@@ -247,6 +247,39 @@ const PROTOCOL_FAMILIES = [
   },
 ];
 
+// Verified from Teltonika official Wiki 5-pin power/data harnesses (UNVERIFIED_ON_BENCH on physical FleetPulse units).
+const TELTONIKA_FMC920_WIRING = [
+  { wire: 'Pin 1 · VCC (+)', color: 'Red', connectTo: 'Constant 10–30V DC fused (3A)', note: 'Permanent vehicle battery feed' },
+  { wire: 'Pin 2 · GND (-)', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Clean bare metal' },
+  { wire: 'Pin 3 · DIN1 (IGN)', color: 'Yellow', connectTo: 'Switched ignition (ACC)', note: 'Dedicated ignition input (live while cranking)' },
+  { wire: 'Pin 4 · AIN1', color: 'Grey', connectTo: 'Analog input (0–30V DC)', note: 'Fuel / LLS / temp voltage sensor' },
+  { wire: 'Pin 5 · DOUT1', color: 'White', connectTo: 'Relay coil (max 0.5A open collector)', note: 'External relay / immobilizer or buzzer' },
+];
+
+const TELTONIKA_FMM920_WIRING = [
+  { wire: 'Pin 1 · VCC (+)', color: 'Red', connectTo: 'Constant 10–30V DC fused (3A)', note: 'Permanent vehicle battery feed' },
+  { wire: 'Pin 2 · GND (-)', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Clean bare metal' },
+  { wire: 'Pin 3 · DIN1 (IGN)', color: 'Yellow', connectTo: 'Switched ignition (ACC)', note: 'Dedicated ignition input (live while cranking)' },
+  { wire: 'Pin 4 · AIN1', color: 'Grey', connectTo: 'Analog input (0–30V DC)', note: 'Fuel / LLS / temp voltage sensor' },
+  { wire: 'Pin 5 · DOUT1', color: 'White', connectTo: 'Relay coil (max 0.5A open collector)', note: 'External relay / immobilizer or buzzer' },
+];
+
+const TELTONIKA_FTC961_WIRING = [
+  { wire: 'Pin 1 · VCC (+)', color: 'Red', connectTo: 'Constant 10–90V DC fused', note: 'High-voltage e-mobility / heavy machinery feed' },
+  { wire: 'Pin 2 · GND (-)', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Clean bare metal' },
+  { wire: 'Pin 3 · DIN1 (IGN)', color: 'Yellow', connectTo: 'Switched ignition (7.5–90V DC)', note: 'Dedicated ignition input' },
+  { wire: 'Pin 4 · AIN1', color: 'Grey', connectTo: 'Analog input (0–90V DC)', note: 'High-voltage analog sensor input' },
+  { wire: 'Pin 5 · DOUT1', color: 'White', connectTo: 'Relay coil (max 0.5A open collector)', note: 'External relay / buzzer' },
+];
+
+const TELTONIKA_FTM927_WIRING = [
+  { wire: 'Pin 1 · VCC (+)', color: 'Red', connectTo: 'Constant 10–30V DC fused', note: 'Permanent vehicle battery feed' },
+  { wire: 'Pin 2 · GND (-)', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Clean bare metal' },
+  { wire: 'Pin 3 · DIN1 (IGN)', color: 'Yellow', connectTo: 'Switched ignition (7.5–30V DC)', note: 'Dedicated ignition input' },
+  { wire: 'Pin 4 · DIN2 / AIN1 / DGS', color: 'Grey', connectTo: 'Multi-function input (0–30V DC / DIN2 / Ground Sense)', note: 'Software-configurable via Teltonika Configurator' },
+  { wire: 'Pin 5 · DOUT1', color: 'White', connectTo: 'Relay coil (max 0.5A open collector)', note: 'External relay / buzzer' },
+];
+
 // Verified from Naturelink NL01 User Manual v1.01 (Mar 12, 2025), Sections 3.3 & 3.5.
 const NATURELINK_NL01_WIRING = [
   { wire: 'Pin 1 · VCC (+)', color: 'Red', connectTo: 'Constant 10–90V DC fused (1A–5A)', note: 'Permanent vehicle battery feed' },
@@ -346,10 +379,11 @@ const DEVICE_MODELS = [
     auBand28: true,
     auCompatible: true,
     lifecycleStatus: 'SUPPLY_UNCONFIRMED',
-    verificationNote: 'Quectel BG95-M6, RCM certified; pending AU distributor stock confirmation and bench test.',
-    features: { catM1: true, nb2: true, deadReckoning: true, ble54: true, rcm: true, band28: true },
+    verificationNote: 'Quectel BG95-M6, RCM certified; pending AU distributor stock confirmation. Pinout from Teltonika Wiki (UNVERIFIED_ON_BENCH on physical unit).',
+    features: { catM1: true, nb2: true, deadReckoning: true, ble54: true, rcm: true, band28: true, sourceUrl: 'https://wiki.teltonika-gps.com/view/FTM927' },
     smsTemplates: ['Verify exact FTM927 firmware command syntax via Teltonika Configurator'],
     limitations: ['SUPPLY_UNCONFIRMED until AU distributor confirms stock & order code.', 'No physical bench test completed yet.'],
+    wiringDiagram: TELTONIKA_FTM927_WIRING,
   },
   {
     brand: 'Teltonika',
@@ -362,10 +396,11 @@ const DEVICE_MODELS = [
     auBand28: true,
     auCompatible: true,
     lifecycleStatus: 'UNVERIFIED_ON_BENCH',
-    verificationNote: 'Direct 4G LPWA successor to 2G FMB920; pending physical bench test.',
-    features: { catM1: true, nbIot: true, band28: true },
+    verificationNote: 'Direct 4G LPWA successor to 2G FMB920. Pinout from Teltonika official docs (UNVERIFIED_ON_BENCH on physical unit).',
+    features: { catM1: true, nbIot: true, band28: true, sourceUrl: 'https://wiki.teltonika-gps.com/view/FMM920' },
     smsTemplates: ['  setparam 2001:<APN>;2004:<HOST>;2005:5027;2006:0'],
     limitations: ['Verify exact regional order code and IPv6 PDP behavior on target AU carrier.'],
+    wiringDiagram: TELTONIKA_FMM920_WIRING,
   },
   {
     brand: 'Teltonika',
@@ -377,11 +412,12 @@ const DEVICE_MODELS = [
     bands: 'Regional SKUs differ — verify Band 28 before ordering',
     auBand28: false,
     auCompatible: null,
-    lifecycleStatus: 'SPECIFICATION_ONLY',
-    verificationNote: 'Verify exact regional order code for Band 28 support.',
-    features: { cat1: true, compact: true },
+    lifecycleStatus: 'UNVERIFIED_ON_BENCH',
+    verificationNote: 'Verify exact regional order code for Band 28 support. Pinout from Teltonika official docs (UNVERIFIED_ON_BENCH on physical unit).',
+    features: { cat1: true, compact: true, sourceUrl: 'https://wiki.teltonika-gps.com/view/FMC920' },
     smsTemplates: ['  setparam 2001:<APN>;2004:<HOST>;2005:5027;2006:0'],
     limitations: ['Regional SKUs differ on Band 28 — confirm exact order code before AU order.'],
+    wiringDiagram: TELTONIKA_FMC920_WIRING,
   },
   {
     brand: 'Teltonika',
@@ -394,10 +430,11 @@ const DEVICE_MODELS = [
     auBand28: true,
     auCompatible: true,
     lifecycleStatus: 'SUPPLY_UNCONFIRMED',
-    verificationNote: 'Verify exact regional SKU, firmware Codec mode, and distributor stock.',
-    features: { cat1: true, ip69k: true, highVoltage: true, band28: true },
+    verificationNote: 'Verify exact regional SKU, firmware Codec mode, and distributor stock. Pinout from Teltonika Wiki (UNVERIFIED_ON_BENCH on physical unit).',
+    features: { cat1: true, ip69k: true, highVoltage: true, band28: true, sourceUrl: 'https://wiki.teltonika-gps.com/view/FTC961' },
     smsTemplates: ['Configure via Teltonika Configurator -> <HOST>:5027'],
     limitations: ['Verify exact regional SKU, firmware Codec mode, and distributor stock.'],
+    wiringDiagram: TELTONIKA_FTC961_WIRING,
   },
   {
     brand: 'Concox',
@@ -507,6 +544,8 @@ const DEVICE_MODELS = [
       rfidIbutton: true,
       ble5: true,
       backupBatteryMah: 500,
+      dualCable14And12Pin: true,
+      cableHarness: '14-pin AND 12-pin cables',
       relayDout1: true,
       fuelAnalogRs232: true,
       pendingProtocolConfirmation: true,
@@ -540,6 +579,7 @@ const DEVICE_MODELS = [
       canbus: false,
       audioPort35mm: false,
       camera: false,
+      cameraNote: 'Camera/snapshot not supported on NL02 (NL01 only)',
       dinCount: 3,
       doutCount: 1,
       ainCount: 2,
@@ -549,6 +589,8 @@ const DEVICE_MODELS = [
       backupBatteryMah: 200,
       geofences128: true,
       ip67: true,
+      singleCable12Pin: true,
+      cableHarness: 'Single 12-pin harness',
       accDin2: true,
       relayDout1: true,
       fuelAnalogRs232: true,
@@ -557,7 +599,7 @@ const DEVICE_MODELS = [
     smsTemplates: ['Pending official Naturelink Protocol PDF / raw TCP hex capture'],
     limitations: [
       'PENDING_PROTOCOL_CONFIRMATION: verify whether NL02 emits standard JT/T 808 (0x7e…0x7e) or proprietary framing.',
-      '1x RS232, internal GNSS, NO RS485/CANBUS, NO camera, NO 3.5mm audio (NL01 only). RCM & Telstra IPv6 SS unverified.',
+      '1x RS232, internal GNSS, 200mAh, IP67, single 12-pin harness. Camera/snapshot not supported on NL02 (NL01 only); NO RS485/CANBUS; NO 3.5mm audio. RCM & Telstra IPv6 SS unverified.',
     ],
     wiringDiagram: NATURELINK_NL02_WIRING,
     source: 'NATURELINK_MANUAL_V1_01',

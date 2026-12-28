@@ -569,6 +569,11 @@ export class DeviceOnboardingService {
       Green: '#16a34a',
       White: '#94a3b8',
       Orange: '#f97316',
+      Grey: '#64748b',
+      Gray: '#64748b',
+      Purple: '#9333ea',
+      Brown: '#78350f',
+      Pink: '#ec4899',
     };
     const esc = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
     const rowSvg = wires

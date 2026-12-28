@@ -249,6 +249,7 @@ export const NAVIGATION_MODULES: NavModule[] = [
       { label: "Billing Config", href: "/settings/billing", icon: CreditCard, description: "Tariffs & subscriptions" },
       { label: "Bulk Actions", href: "/settings/bulk", icon: FileText, description: "CSV vehicle import" },
       { label: "API Keys", href: "/settings/developer", icon: Cpu, description: "Developer keys & audit logs" },
+      { label: "Device Integration", href: "/settings/device-integration", icon: Cpu, description: "Protocols, models & endpoints", roles: ["SUPER_ADMIN", "RESELLER"] },
       { label: "Security & 2FA", href: "/security", icon: ShieldCheck, description: "TOTP MFA, sessions & IP allowlist" },
       { label: "Audit Logs", href: "/audit-logs", icon: FileText, description: "7-yr AU audit log & CSV export" },
       { label: "Profile & AU", href: "/settings/profile", icon: ShieldCheck, description: "White-label, ABN & theme" },
