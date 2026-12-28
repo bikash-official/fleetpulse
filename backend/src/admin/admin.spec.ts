@@ -1,0 +1,115 @@
+import { ForbiddenException, InternalServerErrorException } from '@nestjs/common';
+import { describe, expect, it, vi } from 'vitest';
+import type { CarrierIntegrationService } from '../carrier-integration/carrier-integration.module.js';
+import type { GatewayService } from '../gateway/gateway.module.js';
+import type { PrismaService } from '../prisma/prisma.service.js';
+import type { PositionsWsService } from '../realtime/positions-ws.service.js';
+import type { RedisService } from '../redis/redis.service.js';
+import type { TelemetryEngineService } from '../telemetry/telemetry-engine.service.js';
+import { AdminController } from './admin.module.js';
+
+const adminUser = {
+  userId: 'u-admin',
+  tenantId: 'tenant_a',
+  email: 'admin@fleetpulse.local',
+  name: 'Admin',
+  role: 'SUPER_ADMIN',
+};
+
+const viewerUser = {
+  userId: 'u-view',
+  tenantId: 'tenant_a',
+  email: 'viewer@fleetpulse.local',
+  name: 'Viewer',
+  role: 'VIEWER',
+};
+
+function makeController(overrides: Partial<Record<string, unknown>> = {}) {
+  const prisma = {
+    $queryRaw: vi.fn().mockResolvedValue([{ '?column?': 1 }]),
+    telemetryOutbox: { groupBy: vi.fn().mockResolvedValue([]) },
+    tenant: { findMany: vi.fn().mockResolvedValue([{ id: 't1', name: 'Sydney Co', _count: { vehicles: 957, users: 3, customers: 2 } }]) },
+    customer: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(2) },
+    eLogUnlockRequest: { findMany: vi.fn().mockResolvedValue([]) },
+    user: { findMany: vi.fn().mockResolvedValue([{ id: 'u1', tenantId: 't1', name: 'A', email: 'a@b.au', role: 'SUPER_ADMIN', deletedAt: null, createdAt: new Date(), tenant: { name: 'Sydney Co' } }]) },
+    technician: { findMany: vi.fn().mockResolvedValue([]) },
+    reseller: { findMany: vi.fn().mockResolvedValue([{ id: 'r1', code: 'RES-1', name: 'Partner AU', _count: { tenants: 1 } }]) },
+    auditLog: { findMany: vi.fn().mockResolvedValue([]) },
+    tariffPlan: { findMany: vi.fn().mockResolvedValue([]) },
+    invoice: { findMany: vi.fn().mockResolvedValue([]) },
+    ticket: { findMany: vi.fn().mockResolvedValue([{ id: 'tk1', code: 'T-1', subject: 'Help', status: 'OPEN', tenant: { name: 'Sydney Co' } }]) },
+    gpsDevice: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0) },
+    deviceErrorLog: { findMany: vi.fn().mockResolvedValue([]) },
+    ...overrides,
+  } as unknown as PrismaService;
+  const redis = { ping: vi.fn().mockResolvedValue({ ok: true, latencyMs: 1.2 }) } as unknown as RedisService;
+  const gateway = { getMetrics: vi.fn().mockReturnValue({ enabled: true, listeners: [], connectedSockets: 0, packetsReceived: 0, malformedFrames: 0, avgProcessingLatencyMs: 0 }) } as unknown as GatewayService;
+  const ws = { getStats: vi.fn().mockReturnValue({ activeConnections: 0, uniqueTenants: 0, redisAvailable: true }) } as unknown as PositionsWsService;
+  const engine = { checkHealth: vi.fn().mockResolvedValue({ status: 'CONNECTED', version: '6.18.1', authReady: true, latencyMs: 3.1, detail: 'ok' }) } as unknown as TelemetryEngineService;
+  const carriers = { listProviders: vi.fn().mockReturnValue([]) } as unknown as CarrierIntegrationService;
+  return new AdminController(prisma, redis, gateway, ws, engine, carriers);
+}
+
+describe('AdminController Back Office API & Resilience', () => {
+  it('returns /health, /customers, /users, /partners, /logs, /subscriptions, /support, and /troubleshoot cleanly', async () => {
+    const ctrl = makeController();
+    const health = await ctrl.getHealth(adminUser);
+    expect(health.backend).toBe('UP');
+    expect(health.database.status).toBe('HEALTHY');
+    expect(health.redis.status).toBe('HEALTHY');
+
+    expect((await ctrl.listCustomers(adminUser)).tenants).toHaveLength(1);
+    expect((await ctrl.listUsers(adminUser)).backOffice).toHaveLength(1);
+    expect(await ctrl.listPartners(adminUser)).toHaveLength(1);
+    expect((await ctrl.listLogs(adminUser, 'audit')).type).toBe('audit');
+    expect((await ctrl.listSubscriptions(adminUser)).plans).toEqual([]);
+    expect((await ctrl.listSupport(adminUser)).total).toBe(1);
+    expect((await ctrl.getTroubleshoot(adminUser)).summary.faultyCount).toBe(0);
+  });
+
+  it('denies non-admin roles with ForbiddenException', async () => {
+    const ctrl = makeController();
+    await expect(ctrl.listCustomers(viewerUser)).rejects.toThrow(ForbiddenException);
+    await expect(ctrl.listPartners(viewerUser)).rejects.toThrow(ForbiddenException);
+    await expect(ctrl.getTroubleshoot(viewerUser)).rejects.toThrow(ForbiddenException);
+  });
+
+  it('returns structured InternalServerErrorException with actionable message instead of silent crash on DB errors', async () => {
+    const ctrl = makeController({
+      tenant: { findMany: vi.fn().mockRejectedValue(new Error('DB connection refused')) },
+    });
+    await expect(ctrl.listCustomers(adminUser)).rejects.toThrow(InternalServerErrorException);
+  });
+
+  it('keeps overallStatus HEALTHY when telemetry engine is intentionally DISABLED (native-only mode)', async () => {
+    const ctrl = makeController();
+    (ctrl as unknown as { telemetryEngine: { checkHealth: ReturnType<typeof vi.fn> } }).telemetryEngine.checkHealth = vi
+      .fn()
+      .mockResolvedValue({
+        status: 'DISABLED',
+        version: null,
+        authReady: false,
+        latencyMs: null,
+        detail: 'Disabled via DISABLE_TELEMETRY_ENGINE=true.',
+      });
+    const health = await ctrl.getHealth(adminUser);
+    expect(health.dependencies.traccar.status).toBe('NOT_CONFIGURED');
+    expect(health.overallStatus).toBe('HEALTHY');
+  });
+
+  it('marks overallStatus DEGRADED when telemetry engine reports AUTHENTICATION_REQUIRED', async () => {
+    const ctrl = makeController();
+    (ctrl as unknown as { telemetryEngine: { checkHealth: ReturnType<typeof vi.fn> } }).telemetryEngine.checkHealth = vi
+      .fn()
+      .mockResolvedValue({
+        status: 'AUTHENTICATION_REQUIRED',
+        version: '6.18.1',
+        authReady: false,
+        latencyMs: 5.0,
+        detail: 'HTTP 401',
+      });
+    const health = await ctrl.getHealth(adminUser);
+    expect(health.dependencies.traccar.status).toBe('DEGRADED');
+    expect(health.overallStatus).toBe('DEGRADED');
+  });
+});

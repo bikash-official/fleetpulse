@@ -1,8 +1,9 @@
 services:
-  # Open-source telemetry engine (Apache 2.0) used as an infrastructure
-  # dependency, similar to PostgreSQL. All FleetPulse application logic
-  # is original NestJS/Next.js code in /backend and /fleet-platform.
+  # Optional open-source telemetry bridge (Apache 2.0) used only when `--profile bridge` is enabled.
+  # Pilot default is native-only (`DISABLE_POLLER=true`, `DISABLE_TELEMETRY_ENGINE=true`), so the
+  # NestJS backend owns Teltonika (5027), GT06 (5023), and JT/T 808 (5015) directly.
   traccar:
+    profiles: ["bridge"]
     image: traccar/traccar:6.18.1
     container_name: fleetpulse-traccar
     restart: unless-stopped
@@ -10,9 +11,20 @@ services:
     expose:
       - "8082"
     ports:
-      - "5000-5150:5000-5150"
-      - "5000-5150:5000-5150/udp"
+      # Approved non-conflicting bridge ports (5015, 5023, 5027 reserved for native backend gateway)
+      - "5001:5001"
+      - "5004:5004"
+      - "5011:5011"
+      - "5013:5013"
+      - "5013:5013/udp"
+      - "5020:5020"
+      - "5034:5034"
+      - "5046:5046"
       - "5055:5055"
+      - "5064:5064"
+      - "5082:5082/udp"
+      - "5093:5093"
+      - "5094:5094"
     volumes:
       - traccar_logs:/opt/traccar/logs
       - ./traccar.xml:/opt/traccar/conf/traccar.xml:ro
@@ -23,18 +35,31 @@ services:
     image: ${ECR_REGISTRY}/fleetpulse-backend:${IMAGE_TAG:-latest}
     container_name: fleetpulse-backend
     restart: unless-stopped
+    stop_grace_period: 30s
     environment:
       NODE_ENV: production
       PORT: 3011
+      STRICT_AUTH: "true"
       ALLOW_HEADER_TENANT: "false"
+      ALLOW_DEMO_SEED: "false"
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
       JWT_SECRET: ${JWT_SECRET}
-      FRONTEND_ORIGIN: https://${APP_DOMAIN}
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY}
+      PUBLIC_TELEMETRY_HOST: ${PUBLIC_TELEMETRY_HOST:-gps.fleetpulse.com.au}
+      PUBLIC_API_URL: https://${APP_DOMAIN}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-https://fleetpulse-khaki-omega.vercel.app}
+      GATEWAY_ENABLED: ${GATEWAY_ENABLED:-true}
+      GATEWAY_TELTONIKA_PORT: ${GATEWAY_TELTONIKA_PORT:-5027}
+      GATEWAY_GT06_PORT: ${GATEWAY_GT06_PORT:-5023}
+      GATEWAY_JT808_PORT: ${GATEWAY_JT808_PORT:-5015}
+      GATEWAY_OSMAND_TOKEN: ${GATEWAY_OSMAND_TOKEN:-}
+      DISABLE_POLLER: ${DISABLE_POLLER:-true}
+      DISABLE_TELEMETRY_ENGINE: ${DISABLE_TELEMETRY_ENGINE:-true}
       TELEMETRY_ENGINE_URL: http://traccar:8082
       TELEMETRY_INGEST_URL: http://traccar:5055
-      TELEMETRY_ENGINE_USER: ${TELEMETRY_ENGINE_USER}
-      TELEMETRY_ENGINE_PASSWORD: ${TELEMETRY_ENGINE_PASSWORD}
+      TELEMETRY_ENGINE_USER: ${TELEMETRY_ENGINE_USER:-}
+      TELEMETRY_ENGINE_PASSWORD: ${TELEMETRY_ENGINE_PASSWORD:-}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       AWS_SES_REGION: ap-southeast-2
       AWS_SES_FROM: ${AWS_SES_FROM:-noreply@fleetpulse.com.au}
@@ -42,10 +67,12 @@ services:
       TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
       OBSERVE_APP_KEY: ${OBSERVE_APP_KEY:-}
       OBSERVE_APP_SECRET: ${OBSERVE_APP_SECRET:-}
+    ports:
+      - "5027:5027"
+      - "5023:5023"
+      - "5015:5015"
     expose:
       - "3011"
-    depends_on:
-      - traccar
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:3011/api/health || exit 1"]
       interval: 15s
@@ -88,7 +115,6 @@ services:
     depends_on:
       - frontend
       - backend
-      - traccar
     networks:
       - fleetpulse_net
 

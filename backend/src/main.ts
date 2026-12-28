@@ -9,6 +9,7 @@ async function bootstrap() {
     instrument: ObserveInstrument,
   });
 
+  app.enableShutdownHooks();
   app.useGlobalFilters(new HttpExceptionFilter());
   const allowedOrigins = (process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000')
     .split(',')
