@@ -25,15 +25,16 @@ export default function FuelCardsPage() {
   const data = reconRes.data;
   const providers = providersRes.data ?? [];
 
+  const ready = reconRes.data !== undefined && !reconRes.errorMessage && !reconRes.isLoading;
   return (
     <AppShell title="Live Fuel Cards & Reconciliation" subtitle="Ampol, BP, Caltex, Viva, WEX & Fuelman mapping + variance auditing">
-      <PageHeader breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Fuel", href: "/fuel" }, { label: "Fuel Cards" }]} title="Fuel Cards & Reconciliation" badge="Phase 4" description="Compare imported fuel card statements against ledger/sensor consumption and spot unmatched cards or anomalies." />
+      <PageHeader breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Fuel", href: "/fuel" }, { label: "Fuel Cards" }]} title="Fuel Cards & Reconciliation" badge="CSV Import" description="Compare imported fuel card statements against ledger/sensor consumption and spot unmatched cards or anomalies." />
       <ResourceStatusBanner resources={[reconRes, providersRes]} />
       <SummaryCardGrid columns={4} items={[
-        { label: "Card Statement Total", value: `A$${(data?.cardTotalAud ?? 0).toLocaleString()}`, subtext: `${data?.cardTotalL ?? 0} L`, accent: "#0B1E3B", icon: CreditCard },
-        { label: "Ledger Total", value: `A$${(data?.manualLedgerAud ?? 0).toLocaleString()}`, accent: "#1D4ED8" },
-        { label: "Card Mappings", value: data?.mappingsCount ?? 0, subtext: `${data?.unmatchedCount ?? 0} unmatched tx`, accent: "#22c55e" },
-        { label: "Anomalies", value: data?.anomaliesCount ?? 0, accent: "#ef4444" },
+        { label: "Card Statement Total", value: ready && data ? `A$${data.cardTotalAud.toLocaleString()}` : "—", subtext: ready && data ? `${data.cardTotalL} L` : reconRes.errorMessage ? "Unavailable" : "Loading…", accent: "#0B1E3B", icon: CreditCard },
+        { label: "Ledger Total", value: ready && data ? `A$${data.manualLedgerAud.toLocaleString()}` : "—", accent: "#1D4ED8" },
+        { label: "Card Mappings", value: ready && data ? data.mappingsCount : "—", subtext: ready && data ? `${data.unmatchedCount} unmatched tx` : reconRes.errorMessage ? "Unavailable" : "Loading…", accent: "#22c55e" },
+        { label: "Anomalies", value: ready && data ? data.anomaliesCount : "—", accent: "#ef4444" },
       ]} />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">

@@ -1,7 +1,10 @@
-import { Body, Controller, Get, Module, Post } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Module, Post } from '@nestjs/common';
+import { Roles } from '../auth/jwt-auth.guard.js';
+import { maskCardNumber } from '../common/ssrf-guard.js';
 import { TenantId } from '../common/tenant.decorator.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
+@Roles('SUPER_ADMIN', 'RESELLER', 'OWNER', 'MANAGER')
 @Controller('api/fuel-cards')
 export class FuelCardsController {
   constructor(private readonly prisma: PrismaService) {}
@@ -19,20 +22,26 @@ export class FuelCardsController {
   }
 
   @Get('mappings')
-  listMappings(@TenantId() tenantId: string) {
-    return this.prisma.fuelCardMapping.findMany({ where: { tenantId }, orderBy: { cardNumber: 'asc' } });
+  async listMappings(@TenantId() tenantId: string) {
+    const rows = await this.prisma.fuelCardMapping.findMany({ where: { tenantId }, orderBy: { cardNumber: 'asc' }, take: 200 });
+    return rows.map((r) => ({ ...r, cardNumber: maskCardNumber(r.cardNumber) }));
   }
 
+  @Roles('SUPER_ADMIN', 'RESELLER', 'OWNER')
   @Post('mappings')
   async upsertMapping(
     @TenantId() tenantId: string,
     @Body() body: { provider: string; cardNumber: string; registrationNumber: string },
   ) {
-    const veh = await this.prisma.vehicle.findFirst({ where: { tenantId, registrationNumber: body.registrationNumber.trim() } });
+    if (!body?.cardNumber?.trim() || !body?.registrationNumber?.trim() || !body?.provider?.trim()) {
+      throw new BadRequestException('provider, cardNumber, and registrationNumber are required.');
+    }
+    const maskedCard = maskCardNumber(body.cardNumber);
+    const veh = await this.prisma.vehicle.findFirst({ where: { tenantId, registrationNumber: body.registrationNumber.trim(), deletedAt: null } });
     return this.prisma.fuelCardMapping.upsert({
-      where: { tenantId_cardNumber: { tenantId, cardNumber: body.cardNumber.trim() } },
-      update: { provider: body.provider.toUpperCase(), registrationNumber: body.registrationNumber.trim(), vehicleId: veh?.id ?? null },
-      create: { tenantId, provider: body.provider.toUpperCase(), cardNumber: body.cardNumber.trim(), registrationNumber: body.registrationNumber.trim(), vehicleId: veh?.id ?? null },
+      where: { tenantId_cardNumber: { tenantId, cardNumber: maskedCard } },
+      update: { provider: body.provider.trim().toUpperCase(), registrationNumber: body.registrationNumber.trim(), vehicleId: veh?.id ?? null },
+      create: { tenantId, provider: body.provider.trim().toUpperCase(), cardNumber: maskedCard, registrationNumber: body.registrationNumber.trim(), vehicleId: veh?.id ?? null },
     });
   }
 
@@ -60,7 +69,7 @@ export class FuelCardsController {
       mappingsCount: mappings,
       unmatchedCount: unmatched,
       anomaliesCount: anomalies.length,
-      transactions: txs,
+      transactions: txs.map((t) => ({ ...t, cardNumber: maskCardNumber(t.cardNumber) })),
     };
   }
 

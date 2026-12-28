@@ -7,7 +7,7 @@
 // - Background Sync ('sync-fleetpulse'): Flushes IndexedDB offline mutation queue
 // - Web Push + deep-link notificationclick
 
-const SW_VERSION = "fleetpulse-pwa-v5";
+const SW_VERSION = "fleetpulse-pwa-v6";
 const STATIC_CACHE = `${SW_VERSION}-static`;
 const PAGES_CACHE = `${SW_VERSION}-pages`;
 const API_CACHE = `${SW_VERSION}-api`;
@@ -108,9 +108,17 @@ async function cacheFirstAsset(request) {
   return cached || networkPromise;
 }
 
-function isSensitiveAdminApi(pathname) {
+function isNeverCachedApi(pathname) {
   return (
     pathname.startsWith("/api/admin") ||
+    pathname.startsWith("/api/auth") ||
+    pathname.startsWith("/api/billing") ||
+    pathname.startsWith("/api/accounting") ||
+    pathname.startsWith("/api/developer") ||
+    pathname.startsWith("/api/drivers") ||
+    pathname.startsWith("/api/fuel-cards") ||
+    pathname.startsWith("/api/integrations") ||
+    pathname.startsWith("/api/settings") ||
     pathname.startsWith("/api/protocols") ||
     pathname.startsWith("/api/device-models") ||
     pathname.startsWith("/api/device-compatibility") ||
@@ -121,7 +129,7 @@ function isSensitiveAdminApi(pathname) {
 }
 
 async function networkFirstApi(request, pathname) {
-  if (isSensitiveAdminApi(pathname)) {
+  if (isNeverCachedApi(pathname)) {
     try {
       return await fetch(request);
     } catch {
@@ -129,7 +137,7 @@ async function networkFirstApi(request, pathname) {
         JSON.stringify({
           offline: true,
           error: "BACKEND_UNREACHABLE",
-          message: "Backend API unreachable — admin and registry endpoints are never cached offline.",
+          message: "Backend API unreachable. Verify the backend server and NEXT_PUBLIC_API_URL configuration, then retry.",
         }),
         { status: 503, headers: { "Content-Type": "application/json" } },
       );
@@ -147,7 +155,7 @@ async function networkFirstApi(request, pathname) {
       JSON.stringify({
         offline: true,
         error: "BACKEND_UNREACHABLE",
-        message: "Backend API unreachable — showing cached state when available. Verify server status and retry.",
+        message: "Backend API unreachable. Verify the backend server and NEXT_PUBLIC_API_URL configuration, then retry.",
       }),
       {
         status: 503,
