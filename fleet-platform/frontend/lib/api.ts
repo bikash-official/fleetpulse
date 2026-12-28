@@ -69,12 +69,92 @@ export interface TrackingVehicle {
 }
 
 export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
+  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3011";
 
 export const DEFAULT_TENANT_ID =
   process.env.NEXT_PUBLIC_DEFAULT_TENANT_ID ?? "tenant_fleetpulse_sydney";
 
 export const WS_BASE_URL = API_BASE_URL.replace(/^http/, "ws");
+
+export class ApiHttpError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiHttpError";
+    this.status = status;
+  }
+}
+
+let activeRefreshPromise: Promise<string | null> | null = null;
+
+async function refreshAccessToken(): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  if (activeRefreshPromise) return activeRefreshPromise;
+
+  activeRefreshPromise = (async () => {
+    try {
+      const refreshToken = window.localStorage.getItem("fleetpulse_refresh_token");
+      if (!refreshToken) return null;
+      const res = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (!res.ok) {
+        window.localStorage.removeItem("fleetpulse_access_token");
+        window.localStorage.removeItem("fleetpulse_refresh_token");
+        return null;
+      }
+      const data = (await res.json()) as { accessToken?: string; refreshToken?: string };
+      if (!data.accessToken) return null;
+      window.localStorage.setItem("fleetpulse_access_token", data.accessToken);
+      if (data.refreshToken) {
+        window.localStorage.setItem("fleetpulse_refresh_token", data.refreshToken);
+      }
+      return data.accessToken;
+    } catch {
+      return null;
+    } finally {
+      activeRefreshPromise = null;
+    }
+  })();
+
+  return activeRefreshPromise;
+}
+
+export async function fetchWithAuthRetry(
+  path: string,
+  tenantId: string = DEFAULT_TENANT_ID,
+  init: RequestInit = {},
+): Promise<Response> {
+  const buildHeaders = () => {
+    const headers = getAuthHeaders(tenantId);
+    if (init.headers) {
+      new Headers(init.headers).forEach((value, key) => headers.set(key, value));
+    }
+    return headers;
+  };
+
+  let res = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    headers: buildHeaders(),
+    cache: init.cache ?? "no-store",
+  });
+
+  if (res.status === 401 && typeof window !== "undefined") {
+    const renewed = await refreshAccessToken();
+    if (renewed) {
+      res = await fetch(`${API_BASE_URL}${path}`, {
+        ...init,
+        headers: buildHeaders(),
+        cache: init.cache ?? "no-store",
+      });
+    }
+  }
+
+  return res;
+}
 
 export function getAuthHeaders(tenantId: string = DEFAULT_TENANT_ID): Headers {
   const headers = new Headers();
@@ -228,12 +308,12 @@ export const FALLBACK_SYDNEY_VEHICLES: TrackingVehicle[] = [
 export async function fetchDashboardMetrics(
   tenantId: string = DEFAULT_TENANT_ID,
 ): Promise<DashboardMetrics> {
-  const res = await fetch(`${API_BASE_URL}/api/dashboard/metrics`, {
-    headers: getAuthHeaders(tenantId),
-    cache: "no-store",
-  });
+  const res = await fetchWithAuthRetry("/api/dashboard/metrics", tenantId);
   if (!res.ok) {
-    throw new Error(`Dashboard metrics request failed (${res.status})`);
+    throw new ApiHttpError(
+      `Dashboard metrics request failed (${res.status})`,
+      res.status,
+    );
   }
   return (await res.json()) as DashboardMetrics;
 }

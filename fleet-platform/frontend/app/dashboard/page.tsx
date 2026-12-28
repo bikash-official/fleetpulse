@@ -54,11 +54,11 @@ import {
   subscribeViewAs,
 } from "@/lib/roles";
 import {
-  API_BASE_URL,
+  ApiHttpError,
   BENCHMARK_DASHBOARD_METRICS,
   DEFAULT_TENANT_ID,
   fetchDashboardMetrics,
-  getAuthHeaders,
+  fetchWithAuthRetry,
   triggerFullFleetSeed,
   type DashboardMetrics,
 } from "@/lib/api";
@@ -66,11 +66,8 @@ import {
 type DataMode = "benchmark" | "live";
 
 const jsonFetcher = async (path: string) => {
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    headers: getAuthHeaders(),
-    cache: "no-store",
-  });
-  if (!res.ok) throw new Error(`Request failed (${res.status})`);
+  const res = await fetchWithAuthRetry(path, DEFAULT_TENANT_ID);
+  if (!res.ok) throw new ApiHttpError(`Request failed (${res.status})`, res.status);
   return res.json();
 };
 
@@ -125,7 +122,19 @@ export default function DashboardPage() {
   const { data: devProjRes } = useSWR<{ byModel: Array<{ model: string; devices: number }> }>("/api/charts/devices-vs-project", jsonFetcher, { refreshInterval: 30000 });
   const { data: hbSummary, isLoading: hbLoading } = useSWR<{ total: number; ONLINE: number; STALE: number; OFFLINE: number; NEVER_CONNECTED: number }>("/api/device-status/summary", jsonFetcher, { refreshInterval: 30000 });
   const { data: geofencesList } = useSWR<Array<{ id: string }>>("/api/settings/geofences", jsonFetcher, { refreshInterval: 60000 });
-  const chartOfflineError = metricsError ?? freqError ?? brandError ?? groupError ?? usageError ?? ticketsError ?? errorCodesError;
+  const allChartErrors = [
+    metricsError,
+    freqError,
+    brandError,
+    groupError,
+    usageError,
+    ticketsError,
+    errorCodesError,
+  ];
+  const isAuthError = allChartErrors.some(
+    (err) => err instanceof ApiHttpError && err.status === 401,
+  );
+  const chartOfflineError = allChartErrors.find(Boolean);
 
   const handleSeedFullFleet = async () => {
     setSeeding(true);
@@ -253,7 +262,36 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {mode === "live" && chartOfflineError && (
+      {mode === "live" && isAuthError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-100"
+        >
+          <div>
+            <p className="font-bold">Sign in required for live fleet telemetry</p>
+            <p className="mt-0.5 text-amber-900 dark:text-amber-200">
+              Your session is missing or expired. Sign in to load live data from PostgreSQL, or switch to the benchmark snapshot.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMode("benchmark")}
+              className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 font-semibold text-amber-950 hover:bg-amber-100 dark:bg-[#0B1E3B] dark:text-amber-100 cursor-pointer"
+            >
+              View Benchmark (957)
+            </button>
+            <Link
+              href="/login"
+              className="rounded-lg bg-[#0B1E3B] px-3.5 py-1.5 font-semibold text-white hover:bg-[#16335F]"
+            >
+              Sign In
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {mode === "live" && !isAuthError && chartOfflineError && (
         <ErrorState
           title="Live fleet telemetry unavailable"
           message="Some dashboard metrics could not reach the FleetPulse API. Showing the last available snapshot until reconnected."
