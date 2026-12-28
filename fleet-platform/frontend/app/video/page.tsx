@@ -48,7 +48,7 @@ export default function VideoPage() {
       body: JSON.stringify({ eventType: "HARSH_BRAKE", confidence: 0.93 }),
     });
     if (res.ok) {
-      setNotice("AI dashcam webhook event recorded and HIGH priority alert created.");
+      setNotice("AI dashcam webhook event recorded.");
       await mutate();
     } else {
       setNotice("Could not reach FleetPulse video webhook API.");
