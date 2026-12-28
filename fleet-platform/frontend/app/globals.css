@@ -174,3 +174,27 @@ button, a, [role="button"] {
   overscroll-behavior-y: none;
   touch-action: pan-x pan-y;
 }
+
+/* Safe React invoice print surface (no popup HTML injection) */
+.fp-print-only {
+  display: none;
+}
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .fp-print-only,
+  .fp-print-only * {
+    visibility: visible;
+  }
+  .fp-print-only {
+    display: block !important;
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    background: #ffffff;
+    color: #0f172a;
+    padding: 32px;
+  }
+}

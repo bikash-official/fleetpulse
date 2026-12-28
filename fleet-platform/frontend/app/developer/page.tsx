@@ -1,11 +1,12 @@
 "use client";
 
-import useSWR from "swr";
 import { useState } from "react";
 import { Code2, KeyRound, Plus, Send, Trash2, Webhook } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { PrivacyLockBadge } from "@/components/PrivacyLockBadge";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
+import { API_BASE_URL, DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface OpenApiSpec {
   openapi: string;
@@ -32,15 +33,15 @@ interface DeliveryRow {
   deliveredAt: string;
 }
 
-const fetcher = async (p: string) => {
-  const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-  return res.ok ? res.json() : null;
-};
-
 export default function DeveloperPortalPage() {
-  const { data: spec } = useSWR<OpenApiSpec>("/api/developer/openapi.json", fetcher);
-  const { data: webhooks = [], mutate: mutateHooks } = useSWR<WebhookRow[]>("/api/developer/webhooks", fetcher);
-  const { data: deliveries = [], mutate: mutateDeliv } = useSWR<DeliveryRow[]>("/api/developer/webhooks/deliveries", fetcher);
+  const specRes = useApiResource<OpenApiSpec>("/api/developer/openapi.json");
+  const hooksRes = useApiResource<WebhookRow[]>("/api/developer/webhooks");
+  const delivRes = useApiResource<DeliveryRow[]>("/api/developer/webhooks/deliveries");
+  const spec = specRes.data;
+  const webhooks = hooksRes.data ?? [];
+  const deliveries = delivRes.data ?? [];
+  const mutateHooks = hooksRes.mutate;
+  const mutateDeliv = delivRes.mutate;
   const [url, setUrl] = useState("https://example.com/webhooks/fleetpulse");
   const [events, setEvents] = useState<string[]>(["alert.created", "position.updated", "device.offline"]);
   const [notice, setNotice] = useState<string | null>(null);
@@ -48,24 +49,23 @@ export default function DeveloperPortalPage() {
 
   const addWebhook = async (e: React.FormEvent) => {
     e.preventDefault();
-    const headers = getAuthHeaders();
-    headers.set("Content-Type", "application/json");
-    const res = await fetch(`${API_BASE_URL}/api/developer/webhooks`, {
+    const res = await fetchWithAuthRetry("/api/developer/webhooks", DEFAULT_TENANT_ID, {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url, events }),
     });
     if (res.ok) {
       const created = await res.json();
       setNotice(`Registered webhook! Signing secret (shown once): ${created.secret}`);
       await mutateHooks();
+    } else {
+      setNotice(`Failed to register webhook (HTTP ${res.status}).`);
     }
   };
 
   const testHook = async (id: string) => {
-    const res = await fetch(`${API_BASE_URL}/api/developer/webhooks/${id}/test`, {
+    const res = await fetchWithAuthRetry(`/api/developer/webhooks/${id}/test`, DEFAULT_TENANT_ID, {
       method: "POST",
-      headers: getAuthHeaders(),
     });
     if (res.ok) {
       const d = await res.json();
@@ -75,7 +75,7 @@ export default function DeveloperPortalPage() {
   };
 
   const deleteHook = async (id: string) => {
-    await fetch(`${API_BASE_URL}/api/developer/webhooks/${id}`, { method: "DELETE", headers: getAuthHeaders() });
+    await fetchWithAuthRetry(`/api/developer/webhooks/${id}`, DEFAULT_TENANT_ID, { method: "DELETE" });
     await mutateHooks();
   };
 
@@ -94,6 +94,7 @@ export default function DeveloperPortalPage() {
       title="Developer Portal & OpenAPI 3.1"
       subtitle="Interactive REST specification, HMAC-SHA256 webhooks with 3× backoff, and scoped API keys"
     >
+      <ResourceStatusBanner resources={[specRes, hooksRes, delivRes]} />
       {notice && (
         <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 font-mono text-xs text-blue-900 break-all">
           {notice}

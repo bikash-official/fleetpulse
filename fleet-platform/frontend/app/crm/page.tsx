@@ -1,10 +1,12 @@
 "use client";
 
-import useSWR from "swr";
 import { useMemo, useState } from "react";
 import { LifeBuoy, Plus, Search, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
+import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface TicketRow {
   id: string;
@@ -17,19 +19,19 @@ interface TicketRow {
   assignee: string | null;
 }
 
-const fetcher = async (p: string) => {
-  const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-  return res.json();
-};
-
 export default function CrmPage() {
-  const { data: stats, mutate: mutateStats } = useSWR("/api/crm/stats", fetcher);
-  const { data: tickets = [], mutate: mutateTickets } = useSWR<TicketRow[]>("/api/crm/tickets", fetcher);
+  const statsRes = useApiResource<{ open: number; closed: number; total: number; bySource?: { WEB?: number; EMAIL?: number; MOBILE?: number } }>("/api/crm/stats");
+  const ticketsRes = useApiResource<TicketRow[]>("/api/crm/tickets");
+  const stats = statsRes.data;
+  const tickets = useMemo(() => (Array.isArray(ticketsRes.data) ? ticketsRes.data : []), [ticketsRes.data]);
+  const mutateStats = statsRes.mutate;
+  const mutateTickets = ticketsRes.mutate;
   const [statusTab, setStatusTab] = useState<"OPEN" | "CLOSED" | "TOTAL">("CLOSED");
   const [search, setSearch] = useState("");
   const [myOnly, setMyOnly] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState({ subject: "", description: "", source: "WEB", priority: "MEDIUM", assignee: "Marcus Reid" });
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -43,26 +45,32 @@ export default function CrmPage() {
 
   const createTicket = async (e: React.FormEvent) => {
     e.preventDefault();
-    const headers = getAuthHeaders();
-    headers.set("Content-Type", "application/json");
-    await fetch(`${API_BASE_URL}/api/crm/tickets`, {
+    setActionError(null);
+    const res = await fetchWithAuthRetry("/api/crm/tickets", DEFAULT_TENANT_ID, {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(form),
     });
+    if (!res.ok) {
+      setActionError(`Failed to create ticket (HTTP ${res.status}).`);
+      return;
+    }
     setForm({ subject: "", description: "", source: "WEB", priority: "MEDIUM", assignee: "Marcus Reid" });
     setModalOpen(false);
     await Promise.all([mutateStats(), mutateTickets()]);
   };
 
   const toggleStatus = async (id: string, current: string) => {
-    const headers = getAuthHeaders();
-    headers.set("Content-Type", "application/json");
-    await fetch(`${API_BASE_URL}/api/crm/tickets/${id}`, {
+    setActionError(null);
+    const res = await fetchWithAuthRetry(`/api/crm/tickets/${id}`, DEFAULT_TENANT_ID, {
       method: "PATCH",
-      headers,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status: current === "CLOSED" ? "OPEN" : "CLOSED" }),
     });
+    if (!res.ok) {
+      setActionError(`Failed to update ticket status (HTTP ${res.status}).`);
+      return;
+    }
     await Promise.all([mutateStats(), mutateTickets()]);
   };
 
@@ -76,6 +84,8 @@ export default function CrmPage() {
         </button>
       }
     >
+      <ResourceStatusBanner resources={[statsRes, ticketsRes]} title="CRM support queue unavailable" />
+      {actionError && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-800">{actionError}</div>}
       {/* Tabs Open / Close / Total (0 / 94 / 94) + Search + My Tickets */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex gap-2">
@@ -131,7 +141,7 @@ export default function CrmPage() {
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-[#1E3354]">
             {filtered.length === 0 ? (
-              <tr><td colSpan={7} className="py-12 text-center text-slate-400">No Data Found</td></tr>
+              <tr><td colSpan={7} className="p-4"><EmptyState title="No tickets in this queue" description="Adjust filters or create a support ticket above." actionLabel="Add Ticket" onAction={() => setModalOpen(true)} /></td></tr>
             ) : filtered.slice(0, 60).map((t) => (
               <tr key={t.id}>
                 <td className="px-4 py-2 font-mono font-semibold">{t.code}</td>

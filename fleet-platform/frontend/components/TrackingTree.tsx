@@ -265,12 +265,12 @@ export function TrackingTree({
                                 aria-label={`Select branch ${branch.branchName}`}
                                 checked={allBranchChecked}
                                 onChange={(e) => onToggleGroupChecked(branchIds, e.target.checked)}
-                                className="h-3 w-3 rounded cursor-pointer"
+                                className="h-4 w-4 shrink-0 rounded cursor-pointer"
                               />
                               <button
                                 type="button"
                                 onClick={() => setCollapsed((p) => ({ ...p, [bKey]: !bClosed }))}
-                                className="flex min-w-0 items-center gap-1 cursor-pointer"
+                                className="flex min-h-[24px] min-w-[24px] items-center gap-1 cursor-pointer"
                               >
                                 {bClosed ? <ChevronRight className="h-3 w-3 shrink-0" /> : <ChevronDown className="h-3 w-3 shrink-0" />}
                                 <FolderTree className="h-3 w-3 shrink-0" />
@@ -299,12 +299,12 @@ export function TrackingTree({
                                           aria-label={`Select group ${grp.groupName}`}
                                           checked={allGroupChecked}
                                           onChange={(e) => onToggleGroupChecked(groupIds, e.target.checked)}
-                                          className="h-3 w-3 rounded cursor-pointer"
+                                          className="h-4 w-4 shrink-0 rounded cursor-pointer"
                                         />
                                         <button
                                           type="button"
                                           onClick={() => setCollapsed((p) => ({ ...p, [gKey]: !gClosed }))}
-                                          className="flex min-w-0 items-center gap-1 cursor-pointer"
+                                          className="flex min-h-[24px] min-w-[24px] items-center gap-1 cursor-pointer"
                                         >
                                           {gClosed ? <ChevronRight className="h-3 w-3 shrink-0" /> : <ChevronDown className="h-3 w-3 shrink-0" />}
                                           <FolderKanban className="h-3 w-3 shrink-0 text-[#0EA5E9]" />
@@ -407,24 +407,24 @@ export function TrackingTree({
                                                     </span>
                                                   ) : <span />}
                                                   {columnPrefs.showActions && (
-                                                    <span className="flex items-center gap-1.5">
+                                                    <span className="flex items-center gap-0.5">
                                                       <button
                                                         type="button"
                                                         title="History playback inside workspace"
                                                         aria-label={`Playback for ${v.registrationNumber}`}
                                                         onClick={() => onOpenPlayback(v.id)}
-                                                        className="text-slate-500 hover:text-[#1D4ED8] cursor-pointer"
+                                                        className="inline-flex min-h-[24px] min-w-[24px] items-center justify-center rounded text-slate-500 hover:bg-slate-100 hover:text-[#1D4ED8] dark:hover:bg-[#10213A] cursor-pointer"
                                                       >
-                                                        <Calendar className="h-3 w-3" />
+                                                        <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
                                                       </button>
                                                       <button
                                                         type="button"
                                                         title="Inspect vehicle details"
                                                         aria-label={`Device details for ${v.registrationNumber}`}
                                                         onClick={() => onInspectCode?.(v)}
-                                                        className="text-slate-500 hover:text-[#1D4ED8] cursor-pointer"
+                                                        className="inline-flex min-h-[24px] min-w-[24px] items-center justify-center rounded text-slate-500 hover:bg-slate-100 hover:text-[#1D4ED8] dark:hover:bg-[#10213A] cursor-pointer"
                                                       >
-                                                        <Code2 className="h-3 w-3" />
+                                                        <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
                                                       </button>
                                                     </span>
                                                   )}

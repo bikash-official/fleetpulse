@@ -7,27 +7,22 @@ import {
   Bell,
   Building2,
   Check,
-  Code2,
   Copy,
-  CreditCard,
   KeyRound,
-  Layers,
-  MapPin,
-  Palette,
   Plus,
   Send,
   Shield,
   Trash2,
   Upload,
-  Users,
-  Wrench,
 } from "lucide-react";
-import { Sidebar } from "@/components/Sidebar";
+import { AppShell } from "@/components/AppShell";
+import { ErrorState } from "@/components/ErrorState";
+import { LoadingSkeleton } from "@/components/LoadingSkeleton";
 import { PrivacyLockBadge } from "@/components/PrivacyLockBadge";
 import { ScheduleReportPanel } from "@/components/ScheduleReportPanel";
 import { GeofenceMap } from "@/components/GeofenceMap";
 import { useTheme } from "@/components/ThemeProvider";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
 import {
   settingsApi,
   type AlertRuleRecord,
@@ -66,21 +61,48 @@ interface BulkPreviewRow {
   imei: string;
 }
 
-const TABS: Array<{
-  id: SettingsTab;
-  label: string;
-  href: string;
-  icon: React.ComponentType<{ className?: string }>;
-}> = [
-  { id: "general", label: "General", href: "/settings/general", icon: Users },
-  { id: "master", label: "Master", href: "/settings/master", icon: Layers },
-  { id: "geofence", label: "Address & Geofence", href: "/settings/geofences", icon: MapPin },
-  { id: "technical", label: "Technical", href: "/settings/technical", icon: Wrench },
-  { id: "billing", label: "Billing", href: "/settings/billing", icon: CreditCard },
-  { id: "bulk", label: "Bulk Action", href: "/settings/bulk", icon: Upload },
-  { id: "developer", label: "Developer", href: "/settings/developer", icon: Code2 },
-  { id: "profile", label: "Profile & AU", href: "/settings/profile", icon: Palette },
-];
+const TAB_META: Record<SettingsTab, { title: string; subtitle: string; href: string }> = {
+  general: {
+    title: "Settings · General",
+    subtitle: "Portal users, fleet objects, alert rules, and driver roster",
+    href: "/settings/general",
+  },
+  master: {
+    title: "Settings · Master",
+    subtitle: "Announcements, maintenance reminders, expense categories, and command center",
+    href: "/settings/master",
+  },
+  geofence: {
+    title: "Settings · Geofences",
+    subtitle: "Depot polygons, port zones, and arrival/departure radii",
+    href: "/settings/geofences",
+  },
+  technical: {
+    title: "Settings · Technical",
+    subtitle: "Field technicians, installation schedules, and technical tasks",
+    href: "/settings/technical",
+  },
+  billing: {
+    title: "Settings · Billing Config",
+    subtitle: "Tariff plans, telematics parts catalog, and approved vendors",
+    href: "/settings/billing",
+  },
+  bulk: {
+    title: "Settings · Bulk Actions",
+    subtitle: "CSV vehicle import preview and batch tenant upsert",
+    href: "/settings/bulk",
+  },
+  developer: {
+    title: "Settings · API Keys",
+    subtitle: "Scoped REST API keys with SHA-256 hashing and revocation",
+    href: "/settings/developer",
+  },
+  profile: {
+    title: "Settings · Profile & AU",
+    subtitle: "White-label branding, ABN validation, theme, tax invoices, and audit log",
+    href: "/settings/profile",
+  },
+};
 
 const DEFAULT_REMINDER_DATE = "2026-12-31";
 const DEFAULT_TASK_DATE = "2026-12-22";
@@ -218,99 +240,140 @@ export function SettingsWorkspace({ initialTab = "general" }: { initialTab?: Set
   const [copiedKey, setCopiedKey] = useState(false);
 
   const flash = (msg: string) => setNotice(msg);
+  const [tabLoading, setTabLoading] = useState(false);
+  const [tabError, setTabError] = useState<string | null>(null);
 
   const refreshAll = useCallback(async () => {
-    const results = await Promise.allSettled([
-      settingsApi.listUsers(),
-      settingsApi.listObjects(),
-      settingsApi.listAlertRules(),
-      settingsApi.listDrivers(),
-      settingsApi.listAnnouncements(),
-      settingsApi.listReminders(),
-      settingsApi.listExpenseCategories(),
-      settingsApi.listGeofences(),
-      settingsApi.listTechnicians(),
-      settingsApi.listTechnicianTasks(),
-      settingsApi.listTariffPlans(),
-      settingsApi.listParts(),
-      settingsApi.listVendors(),
-      settingsApi.listApiKeys(),
-    ]);
-    if (results[0].status === "fulfilled") setUsers(results[0].value);
-    if (results[1].status === "fulfilled") {
-      const objList = results[1].value;
-      setObjects(objList);
-      if (objList.length > 0) {
-        const firstObjId = objList[0].id;
-        setCmdForm((prev) =>
-          prev.vehicleId ? prev : { ...prev, vehicleId: firstObjId },
-        );
-      }
+    if (activeTab === "bulk") {
+      setTabError(null);
+      setTabLoading(false);
+      return;
     }
-    if (results[2].status === "fulfilled") setAlertRules(results[2].value);
-    if (results[3].status === "fulfilled") setDrivers(results[3].value);
-    if (results[4].status === "fulfilled") setAnnouncements(results[4].value);
-    if (results[5].status === "fulfilled") setReminders(results[5].value);
-    if (results[6].status === "fulfilled") setExpenseCategories(results[6].value);
-    if (results[7].status === "fulfilled") setGeofences(results[7].value);
-    if (results[8].status === "fulfilled") {
-      const techList = results[8].value;
-      setTechnicians(techList);
-      if (techList.length > 0) {
-        const firstTechId = techList[0].id;
-        setNewTask((prev) =>
-          prev.technicianId
-            ? prev
-            : { ...prev, technicianId: firstTechId },
-        );
+    setTabLoading(true);
+    setTabError(null);
+    const errors: string[] = [];
+    const safeRun = async <T,>(label: string, fn: () => Promise<T>, onOk: (val: T) => void) => {
+      try {
+        onOk(await fn());
+      } catch (err) {
+        errors.push(`${label}: ${err instanceof Error ? err.message : "request failed"}`);
       }
+    };
+
+    const tasks: Array<Promise<void>> = [];
+    if (activeTab === "general") {
+      tasks.push(
+        safeRun("Users", () => settingsApi.listUsers(), setUsers),
+        safeRun("Objects", () => settingsApi.listObjects(), (objList) => {
+          setObjects(objList);
+          if (objList.length > 0) {
+            const firstObjId = objList[0].id;
+            setCmdForm((prev) => (prev.vehicleId ? prev : { ...prev, vehicleId: firstObjId }));
+          }
+        }),
+        safeRun("Alert Rules", () => settingsApi.listAlertRules(), setAlertRules),
+        safeRun("Drivers", () => settingsApi.listDrivers(), setDrivers),
+      );
+    } else if (activeTab === "master") {
+      tasks.push(
+        safeRun("Announcements", () => settingsApi.listAnnouncements(), setAnnouncements),
+        safeRun("Reminders", () => settingsApi.listReminders(), setReminders),
+        safeRun("Expense Categories", () => settingsApi.listExpenseCategories(), setExpenseCategories),
+        safeRun("Objects", () => settingsApi.listObjects(), (objList) => {
+          setObjects(objList);
+          if (objList.length > 0) {
+            const firstObjId = objList[0].id;
+            setCmdForm((prev) => (prev.vehicleId ? prev : { ...prev, vehicleId: firstObjId }));
+          }
+        }),
+      );
+    } else if (activeTab === "geofence") {
+      tasks.push(safeRun("Geofences", () => settingsApi.listGeofences(), setGeofences));
+    } else if (activeTab === "technical") {
+      tasks.push(
+        safeRun("Technicians", () => settingsApi.listTechnicians(), (techList) => {
+          setTechnicians(techList);
+          if (techList.length > 0) {
+            const firstTechId = techList[0].id;
+            setNewTask((prev) => (prev.technicianId ? prev : { ...prev, technicianId: firstTechId }));
+          }
+        }),
+        safeRun("Tasks", () => settingsApi.listTechnicianTasks(), setTechTasks),
+      );
+    } else if (activeTab === "billing") {
+      tasks.push(
+        safeRun("Tariff Plans", () => settingsApi.listTariffPlans(), setTariffPlans),
+        safeRun("Parts", () => settingsApi.listParts(), setParts),
+        safeRun("Vendors", () => settingsApi.listVendors(), setVendors),
+      );
+    } else if (activeTab === "developer") {
+      tasks.push(safeRun("API Keys", () => settingsApi.listApiKeys(), setApiKeys));
+    } else if (activeTab === "profile") {
+      tasks.push(
+        safeRun(
+          "Customisation",
+          async () => {
+            const r = await fetchWithAuthRetry("/api/settings/customisation", DEFAULT_TENANT_ID);
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return r.json();
+          },
+          (d) => {
+            if (d) {
+              setCustomForm({
+                name: d.name ?? "",
+                abn: d.abn ?? "",
+                region: d.region ?? "ap-southeast-2",
+                logoUrl: d.logoUrl ?? "",
+                sidebarTitle: d.sidebarTitle ?? "FleetPulse",
+                brandColor: d.brandColor ?? "#0B1E3B",
+                defaultAppTier: d.defaultAppTier ?? "STANDARD",
+              });
+            }
+          },
+        ),
+        safeRun(
+          "Audit Logs",
+          async () => {
+            const r = await fetchWithAuthRetry("/api/settings/audit-logs", DEFAULT_TENANT_ID);
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return r.json();
+          },
+          (d) => setAuditLogs(Array.isArray(d) ? d.slice(0, 20) : []),
+        ),
+        safeRun(
+          "Invoices",
+          async () => {
+            const r = await fetchWithAuthRetry("/api/settings/invoices", DEFAULT_TENANT_ID);
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return r.json();
+          },
+          (d) => setInvoices(Array.isArray(d) ? d : []),
+        ),
+      );
     }
-    if (results[9].status === "fulfilled") setTechTasks(results[9].value);
-    if (results[10].status === "fulfilled") setTariffPlans(results[10].value);
-    if (results[11].status === "fulfilled") setParts(results[11].value);
-    if (results[12].status === "fulfilled") setVendors(results[12].value);
-    if (results[13].status === "fulfilled") setApiKeys(results[13].value);
-  }, []);
+
+    await Promise.all(tasks);
+    if (errors.length > 0 && errors.length === tasks.length) {
+      setTabError("Unable to load this settings section. Verify your session or API connection and retry.");
+    } else if (errors.length > 0) {
+      setTabError(`Some records failed to load (${errors.length}/${tasks.length}).`);
+    }
+    setTabLoading(false);
+  }, [activeTab]);
 
   useEffect(() => {
     let active = true;
-    Promise.resolve()
-      .then(() => (active ? refreshAll() : undefined))
-      .catch(() => undefined);
+    void Promise.resolve().then(() => (active ? refreshAll() : undefined));
     try {
       const sp = new URLSearchParams(window.location.search);
       const t = sp.get("tab") as SettingsTab | null;
-      const target = t ? TABS.find((tab) => tab.id === t) : undefined;
-      if (target && target.id !== activeTab) {
+      const target = t && t in TAB_META ? TAB_META[t] : undefined;
+      if (target && t !== activeTab) {
         router.replace(target.href);
       }
     } catch {
       // Ignore
     }
-    fetch(`${API_BASE_URL}/api/settings/customisation`, { headers: getAuthHeaders() })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (active && d) {
-          setCustomForm({
-            name: d.name ?? "",
-            abn: d.abn ?? "",
-            region: d.region ?? "ap-southeast-2",
-            logoUrl: d.logoUrl ?? "",
-            sidebarTitle: d.sidebarTitle ?? "FleetPulse",
-            brandColor: d.brandColor ?? "#0B1E3B",
-            defaultAppTier: d.defaultAppTier ?? "STANDARD",
-          });
-        }
-      })
-      .catch(() => undefined);
-    fetch(`${API_BASE_URL}/api/settings/audit-logs`, { headers: getAuthHeaders() })
-      .then((r) => (r.ok ? r.json() : []))
-      .then((d) => active && setAuditLogs(Array.isArray(d) ? d.slice(0, 20) : []))
-      .catch(() => undefined);
-    fetch(`${API_BASE_URL}/api/settings/invoices`, { headers: getAuthHeaders() })
-      .then((r) => (r.ok ? r.json() : []))
-      .then((d) => active && setInvoices(Array.isArray(d) ? d : []))
-      .catch(() => undefined);
     return () => {
       active = false;
     };
@@ -352,65 +415,33 @@ export function SettingsWorkspace({ initialTab = "general" }: { initialTab?: Set
   const btnPrimary =
     "inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1E40AF] cursor-pointer disabled:opacity-50";
 
+  const meta = TAB_META[activeTab];
+
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-[#F5F7FA]">
-      <Sidebar />
-
-      <div className="flex flex-1 flex-col overflow-y-auto">
-        <header className="sticky top-0 z-10 border-b border-slate-200 bg-white px-7 py-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h1 className="text-xl font-semibold tracking-tight text-slate-900">
-                FleetPulse Settings &amp; Master Administration
-              </h1>
-              <p className="text-xs text-slate-500">
-                Tenant-scoped workspace configuration, master registers, Sydney
-                geofences, field technicians, billing, bulk CSV updates, and API keys
-              </p>
-            </div>
+    <AppShell title={meta.title} subtitle={meta.subtitle}>
+      <div className="space-y-5">
+        {notice && (
+          <div className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs font-medium text-blue-900 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200">
+            <span>{notice}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="underline cursor-pointer"
+            >
+              Dismiss
+            </button>
           </div>
+        )}
 
-          {/* Primary 7-Tab Navigation */}
-          <div
-            role="tablist"
-            aria-label="Settings sections"
-            className="mt-4 flex flex-wrap gap-1.5"
-          >
-            {TABS.map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <Link
-                  key={tab.id}
-                  href={tab.href}
-                  aria-current={active ? "page" : undefined}
-                  className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors  ${
-                    active
-                      ? "bg-[#0B1E3B] text-white"
-                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {tab.label}
-                </Link>
-              );
-            })}
-          </div>
-        </header>
+        {tabError && (
+          <ErrorState
+            title="Unable to load settings section"
+            message={tabError}
+            onRetry={() => void refreshAll()}
+          />
+        )}
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 space-y-5 p-7">
-          {notice && (
-            <div className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs font-medium text-blue-900">
-              <span>{notice}</span>
-              <button
-                type="button"
-                onClick={() => setNotice(null)}
-                className="underline cursor-pointer"
-              >
-                Dismiss
-              </button>
-            </div>
-          )}
+        {tabLoading && activeTab !== "bulk" && <LoadingSkeleton rows={4} columns={4} />}
 
           {/* ═══ TAB 1: GENERAL ═══════════════════════════════════════════════ */}
           {activeTab === "general" && (
@@ -577,11 +608,9 @@ export function SettingsWorkspace({ initialTab = "general" }: { initialTab?: Set
                       <form
                         onSubmit={async (e) => {
                           e.preventDefault();
-                          const headers = getAuthHeaders();
-                          headers.set("Content-Type", "application/json");
-                          const res = await fetch(`${API_BASE_URL}/api/settings/devices/provision`, {
+                          const res = await fetchWithAuthRetry("/api/settings/devices/provision", DEFAULT_TENANT_ID, {
                             method: "POST",
-                            headers,
+                            headers: { "Content-Type": "application/json" },
                             body: JSON.stringify(deviceForm),
                           });
                           const data = await res.json();
@@ -734,7 +763,7 @@ export function SettingsWorkspace({ initialTab = "general" }: { initialTab?: Set
                           <button
                             type="button"
                             onClick={async () => {
-                              const res = await fetch(`${API_BASE_URL}/api/alerts/rules/${rule.id}/test-send`, { method: "POST", headers: getAuthHeaders() });
+                              const res = await fetchWithAuthRetry(`/api/alerts/rules/${rule.id}/test-send`, DEFAULT_TENANT_ID, { method: "POST" });
                               if (res.ok) flash(`Test alert sent via SES/Twilio mock adapters for ${rule.name}.`);
                             }}
                             className="rounded border border-slate-300 px-2.5 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
@@ -2082,11 +2111,9 @@ export function SettingsWorkspace({ initialTab = "general" }: { initialTab?: Set
                         const raw = window.localStorage.getItem("fleetpulse_user");
                         const parsed = raw ? (JSON.parse(raw) as { email?: string }) : null;
                         window.localStorage.removeItem(`fleetpulse_tour_completed_${parsed?.email ?? "default"}`);
-                        const headers = getAuthHeaders();
-                        headers.set("Content-Type", "application/json");
-                        await fetch(`${API_BASE_URL}/api/onboarding/tour`, {
+                        await fetchWithAuthRetry("/api/onboarding/tour", DEFAULT_TENANT_ID, {
                           method: "PATCH",
-                          headers,
+                          headers: { "Content-Type": "application/json" },
                           body: JSON.stringify({ step: 0, completed: false, skipped: false }),
                         });
                       } catch {
@@ -2130,11 +2157,9 @@ export function SettingsWorkspace({ initialTab = "general" }: { initialTab?: Set
                           try {
                             window.localStorage.setItem("fleetpulse_view_mode", m);
                             window.dispatchEvent(new Event("fleetpulse:viewmode"));
-                            const headers = getAuthHeaders();
-                            headers.set("Content-Type", "application/json");
-                            await fetch(`${API_BASE_URL}/api/view-mode`, {
+                            await fetchWithAuthRetry("/api/view-mode", DEFAULT_TENANT_ID, {
                               method: "PATCH",
-                              headers,
+                              headers: { "Content-Type": "application/json" },
                               body: JSON.stringify({ mode: m }),
                             });
                             flash(`Application view switched to ${m === "FULL" ? "Premium (Full)" : "Standard (Simple)"}.`);
@@ -2153,11 +2178,9 @@ export function SettingsWorkspace({ initialTab = "general" }: { initialTab?: Set
                 <form
                   onSubmit={async (e) => {
                     e.preventDefault();
-                    const headers = getAuthHeaders();
-                    headers.set("Content-Type", "application/json");
-                    const res = await fetch(`${API_BASE_URL}/api/settings/customisation`, {
+                    const res = await fetchWithAuthRetry("/api/settings/customisation", DEFAULT_TENANT_ID, {
                       method: "PATCH",
-                      headers,
+                      headers: { "Content-Type": "application/json" },
                       body: JSON.stringify(customForm),
                     });
                     if (!res.ok) {
@@ -2254,8 +2277,7 @@ export function SettingsWorkspace({ initialTab = "general" }: { initialTab?: Set
               </section>
             </div>
           )}
-        </main>
       </div>
-    </div>
+    </AppShell>
   );
 }

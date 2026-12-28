@@ -1,11 +1,12 @@
 "use client";
 
 import Hls from "hls.js";
-import useSWR from "swr";
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Film, Video, Zap } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
+import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface VideoEventRow {
   id: string;
@@ -17,15 +18,13 @@ interface VideoEventRow {
   dashcam: { serial: string; type: string; streamUrl?: string | null; vehicle: { registrationNumber: string } };
 }
 
-const fetcher = async (p: string) => {
-  const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-  return res.ok ? res.json() : [];
-};
-
 export default function VideoPage() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const { data: events = [], mutate } = useSWR<VideoEventRow[]>("/api/video/events", fetcher);
-  const { data: devices = [] } = useSWR<Array<{ id: string; serial: string; type: string; vehicle: { registrationNumber: string } }>>("/api/video/devices", fetcher);
+  const eventsRes = useApiResource<VideoEventRow[] | { events?: VideoEventRow[] }>("/api/video/events");
+  const devicesRes = useApiResource<Array<{ id: string; serial: string; type: string; vehicle: { registrationNumber: string } }>>("/api/video/devices");
+  const events = Array.isArray(eventsRes.data) ? eventsRes.data : (eventsRes.data?.events ?? []);
+  const devices = Array.isArray(devicesRes.data) ? devicesRes.data : [];
+  const { mutate } = eventsRes;
   const [selected, setSelected] = useState<VideoEventRow | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -43,15 +42,13 @@ export default function VideoPage() {
   }, [selected]);
 
   const simulateWebhook = async () => {
-    const headers = getAuthHeaders();
-    headers.set("Content-Type", "application/json");
-    const res = await fetch(`${API_BASE_URL}/api/video/webhook`, {
+    const res = await fetchWithAuthRetry("/api/video/webhook", DEFAULT_TENANT_ID, {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ eventType: "HARSH_BRAKE", confidence: 0.93 }),
     });
     if (res.ok) {
-      setNotice("AI dashcam webhook event recorded and HIGH priority alert created.");
+      setNotice("AI dashcam webhook event recorded.");
       await mutate();
     } else {
       setNotice("Could not reach FleetPulse video webhook API.");
@@ -59,7 +56,7 @@ export default function VideoPage() {
   };
 
   const review = async (id: string) => {
-    await fetch(`${API_BASE_URL}/api/video/events/${id}/review`, { method: "POST", headers: getAuthHeaders() });
+    await fetchWithAuthRetry(`/api/video/events/${id}/review`, DEFAULT_TENANT_ID, { method: "POST" });
     await mutate();
   };
 
@@ -77,6 +74,7 @@ export default function VideoPage() {
         </button>
       }
     >
+      <ResourceStatusBanner resources={[eventsRes, devicesRes]} />
       {notice && <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-medium text-blue-900">{notice}</div>}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">

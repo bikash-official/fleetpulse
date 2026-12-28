@@ -7,19 +7,10 @@ import {
   NotFoundException,
   Param,
   Post,
-  UploadedFile,
-  UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
-import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
 import { TenantId } from '../common/tenant.decorator.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-
-const VIDEOS_ROOT = resolve(import.meta.dirname, '../../videos');
 
 function haversineKm(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180;
@@ -32,23 +23,14 @@ function haversineKm(a: { lat: number; lon: number }, b: { lat: number; lon: num
   return R * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
-function tryFfmpegThumbnail(inputPath: string, thumbPath: string): Promise<boolean> {
-  return new Promise((resolvePromise) => {
-    try {
-      const proc = spawn('ffmpeg', ['-y', '-i', inputPath, '-ss', '00:00:01', '-vframes', '1', thumbPath]);
-      proc.on('error', () => resolvePromise(false));
-      proc.on('close', (code) => resolvePromise(code === 0));
-    } catch {
-      resolvePromise(false);
-    }
-  });
-}
-
+/**
+ * Legacy Tier 2 companion routes for `/api/video`.
+ * Canonical `GET /api/video/events`, `POST /api/video/upload`, and
+ * `POST /api/video/webhook` are owned exclusively by `VideoTelematicsModule`.
+ */
 @Controller('api/video')
 export class VideoController {
-  constructor(private readonly prisma: PrismaService) {
-    if (!existsSync(VIDEOS_ROOT)) mkdirSync(VIDEOS_ROOT, { recursive: true });
-  }
+  constructor(private readonly prisma: PrismaService) {}
 
   @Get('devices')
   listDevices(@TenantId() tenantId: string) {
@@ -57,93 +39,6 @@ export class VideoController {
       include: { vehicle: { select: { registrationNumber: true, name: true } } },
       orderBy: { createdAt: 'desc' },
     });
-  }
-
-  @Get('events')
-  listEvents(@TenantId() tenantId: string) {
-    return this.prisma.videoEvent.findMany({
-      where: { tenantId },
-      include: {
-        dashcam: {
-          select: {
-            serial: true,
-            type: true,
-            vehicle: { select: { registrationNumber: true } },
-          },
-        },
-      },
-      orderBy: { startAt: 'desc' },
-      take: 60,
-    });
-  }
-
-  @Post('upload')
-  @UseInterceptors(FileInterceptor('file'))
-  async uploadClip(
-    @TenantId() tenantId: string,
-    @UploadedFile() file: { buffer?: Buffer; originalname?: string } | undefined,
-    @Body() body: { dashcamId?: string; type?: string },
-  ) {
-    const cam = body.dashcamId
-      ? await this.prisma.dashcamDevice.findFirst({ where: { id: body.dashcamId, tenantId } })
-      : await this.prisma.dashcamDevice.findFirst({ where: { tenantId } });
-    if (!cam) throw new NotFoundException('Dashcam device not found.');
-
-    const stamp = Date.now();
-    const filename = `clip-${stamp}.mp4`;
-    const filePath = join(VIDEOS_ROOT, filename);
-    writeFileSync(filePath, file?.buffer ?? Buffer.from('FLEETPULSE_MOCK_MP4_PAYLOAD'));
-    const thumbPath = join(VIDEOS_ROOT, `thumb-${stamp}.jpg`);
-    const thumbGenerated = await tryFfmpegThumbnail(filePath, thumbPath);
-
-    const now = new Date();
-    const ev = await this.prisma.videoEvent.create({
-      data: {
-        tenantId,
-        dashcamId: cam.id,
-        type: (body.type ?? 'HARSH_BRAKE').toUpperCase(),
-        startAt: new Date(now.getTime() - 30000),
-        endAt: now,
-        videoUrl: `/videos/${filename}`,
-        thumbnailUrl: thumbGenerated ? `/videos/thumb-${stamp}.jpg` : null,
-        aiConfidence: 0.91,
-      },
-    });
-    return { event: ev, ffmpegThumbnailGenerated: thumbGenerated };
-  }
-
-  @Post('webhook')
-  async vendorWebhook(
-    @TenantId() tenantId: string,
-    @Body() body: { serial?: string; eventType?: string; confidence?: number },
-  ) {
-    const cam = body.serial
-      ? await this.prisma.dashcamDevice.findFirst({ where: { tenantId, serial: body.serial } })
-      : await this.prisma.dashcamDevice.findFirst({ where: { tenantId } });
-    if (!cam) throw new NotFoundException('Dashcam device not found.');
-    const now = new Date();
-    const event = await this.prisma.videoEvent.create({
-      data: {
-        tenantId,
-        dashcamId: cam.id,
-        type: (body.eventType ?? 'COLLISION').toUpperCase(),
-        startAt: new Date(now.getTime() - 15000),
-        endAt: now,
-        aiConfidence: Number(body.confidence ?? 0.94),
-      },
-    });
-    await this.prisma.alert.create({
-      data: {
-        tenantId,
-        code: `ALT-VID-${randomBytes(3).toString('hex').toUpperCase()}`,
-        vehicleId: cam.vehicleId,
-        type: `VIDEO_${event.type}`,
-        priority: 'HIGH',
-        severity: 'CRITICAL',
-        message: `AI Dashcam event (${event.type}, conf ${Math.round(event.aiConfidence * 100)}%) on ${cam.serial}.`,
-      },
-    });
-    return { accepted: true, event };
   }
 
   @Post('events/:id/review')

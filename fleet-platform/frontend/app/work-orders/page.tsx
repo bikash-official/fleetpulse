@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import useSWR from "swr";
 import { CheckCircle2, Wrench } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
 import { fuelFetchJson } from "@/lib/fuel-api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface WoRow {
   id: string;
@@ -29,7 +30,9 @@ const COLS = [
 ];
 
 export default function WorkOrdersPage() {
-  const { data = [], mutate } = useSWR<WoRow[]>("/api/work-orders", fuelFetchJson);
+  const woRes = useApiResource<WoRow[]>("/api/work-orders");
+  const data = woRes.data ?? [];
+  const { mutate } = woRes;
 
   const move = async (id: string, status: string) => {
     await fuelFetchJson(`/api/work-orders/${id}/status`, {
@@ -54,6 +57,7 @@ export default function WorkOrdersPage() {
         description="Track labor costs, part allocations, and high-cost manager approvals."
         actions={<Link href="/parts-inventory" className="rounded-lg bg-[#0B1E3B] px-3.5 py-1.5 text-xs font-semibold text-white">Parts Inventory &amp; POs</Link>}
       />
+      <ResourceStatusBanner resources={[woRes]} />
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
         {COLS.map((c) => {

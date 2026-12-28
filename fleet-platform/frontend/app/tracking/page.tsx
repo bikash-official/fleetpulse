@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { booleanPointInPolygon, point, polygon } from "@turf/turf";
-import useSWR from "swr";
 import {
   ChevronDown,
   Crosshair,
@@ -23,28 +23,61 @@ import {
   VolumeX,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { GeofenceModal } from "@/components/GeofenceModal";
-import { LiveMap, type GeofenceOverlayItem, type LiveMapLayer } from "@/components/LiveMap";
-import { ShareVehicleModal } from "@/components/ShareVehicleModal";
+import type { GeofenceOverlayItem, LiveMapLayer } from "@/components/LiveMap";
 import {
   TrackingPlaybackBar,
   type PlaybackOverlayState,
   type PlaybackPreset,
 } from "@/components/TrackingPlaybackBar";
-import {
-  DEFAULT_TREE_COLS,
-  TrackingPreferencesModal,
-  type TreeColumnPrefs,
-} from "@/components/TrackingPreferencesModal";
+import type { TreeColumnPrefs } from "@/components/TrackingPreferencesModal";
 import { TrackingTree, type TrackingSortBy } from "@/components/TrackingTree";
-import { DEFAULT_RAIL_ORDER, VehicleWidgetRail } from "@/components/VehicleWidgetRail";
+import { DEFAULT_RAIL_ORDER, DEFAULT_TREE_COLS } from "@/lib/tracking-constants";
+
+const LiveMap = dynamic(
+  () => import("@/components/LiveMap").then((m) => m.LiveMap),
+  {
+    ssr: false,
+    loading: () => (
+      <div
+        className="h-full min-h-[380px] w-full animate-pulse bg-slate-100 dark:bg-[#0B182C]"
+        aria-label="Loading live fleet map"
+      />
+    ),
+  },
+);
+
+const VehicleWidgetRail = dynamic(
+  () => import("@/components/VehicleWidgetRail").then((m) => m.VehicleWidgetRail),
+  {
+    ssr: false,
+    loading: () => (
+      <aside
+        aria-label="Loading vehicle telemetry rail"
+        className="hidden h-full w-[300px] shrink-0 animate-pulse border-l border-slate-200 bg-white lg:block dark:border-[#1E3354] dark:bg-[#0B182C]"
+      />
+    ),
+  },
+);
+
+const GeofenceModal = dynamic(
+  () => import("@/components/GeofenceModal").then((m) => m.GeofenceModal),
+  { ssr: false },
+);
+
+const ShareVehicleModal = dynamic(
+  () => import("@/components/ShareVehicleModal").then((m) => m.ShareVehicleModal),
+  { ssr: false },
+);
+
+const TrackingPreferencesModal = dynamic(
+  () => import("@/components/TrackingPreferencesModal").then((m) => m.TrackingPreferencesModal),
+  { ssr: false },
+);
 import {
-  API_BASE_URL,
   DEFAULT_TENANT_ID,
   FALLBACK_SYDNEY_VEHICLES,
   WS_BASE_URL,
-  fetchTrackingVehicles,
-  getAuthHeaders,
+  fetchWithAuthRetry,
   triggerMovementTick,
   type TrackingVehicle,
   type VehicleStatus,
@@ -55,12 +88,7 @@ import {
   getViewModeSnapshot,
   subscribeViewMode,
 } from "@/lib/navigation";
-
-const jsonFetcher = async (path: string) => {
-  const res = await fetch(`${API_BASE_URL}${path}`, { headers: getAuthHeaders(), cache: "no-store" });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
-};
+import { useApiResource } from "@/lib/use-api-resource";
 
 function sanitizeCsvCell(val: unknown): string {
   const s = String(val ?? "");
@@ -192,30 +220,33 @@ export default function TrackingPage() {
     }
   }, []);
 
-  const { data: liveVehicles, isLoading: loadingVehicles, isValidating, mutate } = useSWR<TrackingVehicle[]>(
-    ["/api/dashboard/vehicles", DEFAULT_TENANT_ID],
-    () => fetchTrackingVehicles(DEFAULT_TENANT_ID),
+  const liveVehiclesRes = useApiResource<{ vehicles: TrackingVehicle[] }>(
+    "/api/dashboard/vehicles",
     { refreshInterval: 10000, revalidateOnFocus: false },
   );
+  const liveVehicles = liveVehiclesRes.data?.vehicles;
+  const loadingVehicles = liveVehiclesRes.isLoading;
+  const isValidating = liveVehiclesRes.isValidating;
+  const mutate = liveVehiclesRes.mutate;
 
-  const { data: geofences = [], mutate: mutateGeofences } = useSWR<GeofenceOverlayItem[]>(
-    "/api/settings/geofences",
-    jsonFetcher,
-  );
+  const geofencesRes = useApiResource<GeofenceOverlayItem[]>("/api/settings/geofences");
+  const geofences = useMemo(() => geofencesRes.data ?? [], [geofencesRes.data]);
+  const mutateGeofences = geofencesRes.mutate;
 
-  const { data: prefs, mutate: mutatePrefs } = useSWR<TrackingPrefsPayload>(
+  const prefsRes = useApiResource<TrackingPrefsPayload>(
     "/api/tracking/preferences",
-    jsonFetcher,
     { revalidateOnFocus: false },
   );
+  const prefs = prefsRes.data;
+  const mutatePrefs = prefsRes.mutate;
 
-  const { data: trailData } = useSWR<{ coordinates?: Array<[number, number]> }>(
+  const trailRes = useApiResource<{ coordinates?: Array<[number, number]> }>(
     selectedVehicleId && !selectedVehicleId.startsWith("fallback-") && !playbackOpen
       ? `/api/tracking/vehicles/${selectedVehicleId}/trail?limit=40`
       : null,
-    jsonFetcher,
     { revalidateOnFocus: false },
   );
+  const trailData = trailRes.data;
 
   // Tenant-scoped WebSocket subscription with clean teardown
   useEffect(() => {
@@ -250,8 +281,8 @@ export default function TrackingPage() {
           if (msg.type === "position" && msg.payload) {
             const p = msg.payload;
             void mutate(
-              (prev) =>
-                (prev ?? []).map((v) =>
+              (prev) => ({
+                vehicles: (prev?.vehicles ?? []).map((v) =>
                   v.id === p.vehicleId
                     ? {
                         ...v,
@@ -264,6 +295,7 @@ export default function TrackingPage() {
                       }
                     : v,
                 ),
+              }),
               false,
             );
           }
@@ -465,11 +497,9 @@ export default function TrackingPage() {
   }, []);
 
   const savePrefs = async (patch: Partial<TrackingPrefsPayload>) => {
-    const headers = getAuthHeaders();
-    headers.set("Content-Type", "application/json");
-    const res = await fetch(`${API_BASE_URL}/api/tracking/preferences`, {
+    const res = await fetchWithAuthRetry("/api/tracking/preferences", DEFAULT_TENANT_ID, {
       method: "PATCH",
-      headers,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch),
     });
     if (res.ok) {

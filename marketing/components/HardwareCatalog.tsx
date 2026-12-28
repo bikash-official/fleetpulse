@@ -130,9 +130,9 @@ export function HardwareCatalog() {
 
             <div className="flex flex-1 flex-col p-6">
               <div className="flex items-baseline justify-between gap-2">
-                <h3 className="text-xl font-bold text-[#0F172A]">
+                <h2 className="text-xl font-bold text-[#0F172A]">
                   {item.brand} {item.model}
-                </h3>
+                </h2>
               </div>
               <p className="mt-2 text-sm leading-relaxed text-[#334155]">{item.summary}</p>
               <ul className="mt-4 space-y-1.5 text-sm text-[#0F172A]">

@@ -247,42 +247,88 @@ const PROTOCOL_FAMILIES = [
   },
 ];
 
-// Verified from Naturelink NL01 User Manual v1.01 (Mar 12, 2025), Sections 3.3 & 3.5.
-const NATURELINK_NL01_WIRING = [
-  { wire: 'Pin 1 · VCC (+)', color: 'Red', connectTo: 'Constant 10–90V DC fused (1A–5A)', note: 'Permanent vehicle battery feed' },
-  { wire: 'Pin 2/4/14 · GND', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Clean bare metal (3 GND pins)' },
-  { wire: 'Pin 3 · DIN1 / AD3', color: 'White', connectTo: 'SOS panic button / door / ACC', note: 'Default negative trigger (SOS); configurable DOUT4' },
-  { wire: 'Pin 5 · DIN2 / AD4', color: 'Gray', connectTo: 'Switched ignition (ACC detection)', note: 'Default positive trigger (ACC); configurable DOUT5' },
-  { wire: 'Pin 6 · DIN3 / AD5', color: 'Brown', connectTo: 'Door / SOS / ACC sensor', note: 'Default negative trigger; configurable DOUT6' },
-  { wire: 'Pin 7 · DIN4 / AD6', color: 'Purple', connectTo: 'Door / SOS / ACC sensor', note: 'Default negative trigger; configurable DOUT7' },
-  { wire: 'Pin 8 · AIN1 / DIN5', color: 'Blue', connectTo: 'Analog input (0–30V)', note: 'Configurable DIN5' },
-  { wire: 'Pin 9 · DOUT1', color: 'Yellow', connectTo: 'Relay coil (12V/24V) / buzzer / LED', note: 'Open collector 0.1–0.5A' },
-  { wire: 'Pin 10 · AIN2 / DIN6', color: 'Orange', connectTo: 'Analog fuel sensor (0–30V)', note: 'Default fuel sensor' },
-  { wire: 'Pin 11 · DOUT2', color: 'Yellow', connectTo: 'Buzzer / relay / LED', note: 'Open collector 0.1–0.5A' },
-  { wire: 'Pin 12 · 1-Wire', color: 'Green', connectTo: 'Temperature sensor / iButton', note: 'Configurable DIN7 (neg trigger) or DOUT3' },
-  { wire: 'Pin 13 · 5V AUX', color: 'Pink', connectTo: 'Sensor power output (5V DC)', note: 'Max load <500mA' },
-  { wire: 'RS232-1 (Pins 1–4)', color: 'Green', connectTo: 'TX-1/RX-1 (5V+GND): RFID reader default', note: 'Also supports camera / ultrasonic fuel' },
-  { wire: 'RS232-2 (Pins 5–8)', color: 'White', connectTo: 'TX-2/RX-2 (5V+GND): Ultrasonic fuel default', note: 'Also supports camera / RFID reader' },
-  { wire: 'RS485-A / CANL', color: 'Green', connectTo: 'CAN Low or RS485-A (hardware SKU variant)', note: 'Pin 11; RS485 supports camera/RFID/fuel' },
-  { wire: 'RS485-B / CANH', color: 'White', connectTo: 'CAN High or RS485-B (hardware SKU variant)', note: 'Pin 12; RS485 supports camera/RFID/fuel' },
-  { wire: 'External GNSS', color: 'Black', connectTo: 'External GPS/GLONASS/BeiDou antenna', note: 'SMA/MMCX external antenna (-167dBm tracking)' },
-  { wire: '3.5mm Audio', color: 'Black', connectTo: 'Microphone & speaker (Cat-1 audio)', note: 'Two-way voice / cabin listen-in' },
+// Verified from Teltonika official Wiki 5-pin power/data harnesses (UNVERIFIED_ON_BENCH on physical FleetPulse units).
+const TELTONIKA_FMC920_WIRING = [
+  { wire: 'Pin 1 · VCC (+)', color: 'Red', connectTo: 'Constant 10–30V DC fused (3A)', note: 'Permanent vehicle battery feed' },
+  { wire: 'Pin 2 · GND (-)', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Clean bare metal' },
+  { wire: 'Pin 3 · DIN1 (IGN)', color: 'Yellow', connectTo: 'Switched ignition (ACC)', note: 'Dedicated ignition input (live while cranking)' },
+  { wire: 'Pin 4 · AIN1', color: 'Grey', connectTo: 'Analog input (0–30V DC)', note: 'Fuel / LLS / temp voltage sensor' },
+  { wire: 'Pin 5 · DOUT1', color: 'White', connectTo: 'Relay coil (max 0.5A open collector)', note: 'External relay / immobilizer or buzzer' },
 ];
 
-// Verified from Naturelink NL02 User Manual v1.01 (Mar 12, 2025), Section 3.3 pin table.
+const TELTONIKA_FMM920_WIRING = [
+  { wire: 'Pin 1 · VCC (+)', color: 'Red', connectTo: 'Constant 10–30V DC fused (3A)', note: 'Permanent vehicle battery feed' },
+  { wire: 'Pin 2 · GND (-)', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Clean bare metal' },
+  { wire: 'Pin 3 · DIN1 (IGN)', color: 'Yellow', connectTo: 'Switched ignition (ACC)', note: 'Dedicated ignition input (live while cranking)' },
+  { wire: 'Pin 4 · AIN1', color: 'Grey', connectTo: 'Analog input (0–30V DC)', note: 'Fuel / LLS / temp voltage sensor' },
+  { wire: 'Pin 5 · DOUT1', color: 'White', connectTo: 'Relay coil (max 0.5A open collector)', note: 'External relay / immobilizer or buzzer' },
+];
+
+const TELTONIKA_FTC961_WIRING = [
+  { wire: 'Pin 1 · VCC (+)', color: 'Red', connectTo: 'Constant 10–90V DC fused', note: 'High-voltage e-mobility / heavy machinery feed' },
+  { wire: 'Pin 2 · GND (-)', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Clean bare metal' },
+  { wire: 'Pin 3 · DIN1 (IGN)', color: 'Yellow', connectTo: 'Switched ignition (7.5–90V DC)', note: 'Dedicated ignition input' },
+  { wire: 'Pin 4 · AIN1', color: 'Grey', connectTo: 'Analog input (0–90V DC)', note: 'High-voltage analog sensor input' },
+  { wire: 'Pin 5 · DOUT1', color: 'White', connectTo: 'Relay coil (max 0.5A open collector)', note: 'External relay / buzzer' },
+];
+
+const TELTONIKA_FTM927_WIRING = [
+  { wire: 'Pin 1 · VCC (+)', color: 'Red', connectTo: 'Constant 10–30V DC fused', note: 'Permanent vehicle battery feed' },
+  { wire: 'Pin 2 · GND (-)', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Clean bare metal' },
+  { wire: 'Pin 3 · DIN1 (IGN)', color: 'Yellow', connectTo: 'Switched ignition (7.5–30V DC)', note: 'Dedicated ignition input' },
+  { wire: 'Pin 4 · DIN2 / AIN1 / DGS', color: 'Grey', connectTo: 'Multi-function input (0–30V DC / DIN2 / Ground Sense)', note: 'Software-configurable via Teltonika Configurator' },
+  { wire: 'Pin 5 · DOUT1', color: 'White', connectTo: 'Relay coil (max 0.5A open collector)', note: 'External relay / buzzer' },
+];
+
+// Verified from Naturelink NL01 User Manual v1.01 (Mar 12, 2025), Sections 3.3 & 3.5.
+// Two physical harnesses: 14-pin Power & IO Cable (pins 1-14) + 12-pin Serial Port Cable (pins 1-12) = 26 pins total.
+// External GNSS antenna (SMA/MMCX) and 3.5mm audio jack (Cat-1 only) are separate connectors (not counted as harness pins).
+const NATURELINK_NL01_WIRING = [
+  // Group 1: 14-pin Power & IO Cable
+  { wire: '14-pin · P1 · VCC (+)', color: 'Red', connectTo: 'Constant 10–90V DC fused (1A–5A)', note: 'Power & IO cable: battery +' },
+  { wire: '14-pin · P2 · GND', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Power & IO cable: GND' },
+  { wire: '14-pin · P3 · DIN1', color: 'White', connectTo: 'SOS button / door / ACC', note: 'Default negative trigger (SOS); cfg AD3/DOUT4' },
+  { wire: '14-pin · P4 · GND', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Power & IO cable: GND' },
+  { wire: '14-pin · P5 · DIN2', color: 'Gray', connectTo: 'ACC detection / SOS / door', note: 'Default positive trigger (ACC); cfg AD4/DOUT5' },
+  { wire: '14-pin · P6 · DIN3', color: 'Brown', connectTo: 'SOS / door / ACC sensor', note: 'Default negative trigger; cfg AD5/DOUT6' },
+  { wire: '14-pin · P7 · DIN4', color: 'Purple', connectTo: 'SOS / door / ACC sensor', note: 'Default negative trigger; cfg AD6/DOUT7' },
+  { wire: '14-pin · P8 · AIN1', color: 'Blue', connectTo: 'Analog input (0–30V)', note: 'Configurable DIN5' },
+  { wire: '14-pin · P9 · DOUT1', color: 'Yellow', connectTo: 'Buzzer, Relay (12V/24V) or LED', note: 'Open collector 0.1–0.5A' },
+  { wire: '14-pin · P10 · AIN2', color: 'Orange', connectTo: 'Analog fuel sensor (0–30V)', note: 'Default: fuel sensor; cfg DIN6' },
+  { wire: '14-pin · P11 · DOUT2', color: 'Yellow', connectTo: 'Buzzer, Relay (12V/24V) or LED', note: 'Open collector 0.1–0.5A' },
+  { wire: '14-pin · P12 · 1-WIRE', color: 'Green', connectTo: 'Temperature sensor / iButton', note: 'Cfg DOUT3 or DIN7 (neg trigger only)' },
+  { wire: '14-pin · P13 · 5V AUX', color: 'Pink', connectTo: 'Sensor power output (5V DC)', note: 'Max load <500mA' },
+  { wire: '14-pin · P14 · GND', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Power & IO cable: GND' },
+  // Group 2: 12-pin Serial Port Cable
+  { wire: '12-pin · P1 · 5V+', color: 'Pink', connectTo: 'RS232-1 power (5V <500mA)', note: 'Default: RFID reader' },
+  { wire: '12-pin · P2 · GND', color: 'Black', connectTo: 'RS232-1 ground', note: 'Serial cable GND' },
+  { wire: '12-pin · P3 · TX-1', color: 'Green', connectTo: 'RS232-1 Data Transfer', note: 'RFID / Ultrasonic fuel / Camera' },
+  { wire: '12-pin · P4 · RX-1', color: 'White', connectTo: 'RS232-1 Data Receiver', note: 'RFID / Ultrasonic fuel / Camera' },
+  { wire: '12-pin · P5 · 5V+', color: 'Pink', connectTo: 'RS232-2 power (5V <500mA)', note: 'Default: Ultrasonic fuel sensor' },
+  { wire: '12-pin · P6 · GND', color: 'Black', connectTo: 'RS232-2 ground', note: 'Serial cable GND' },
+  { wire: '12-pin · P7 · TX-2', color: 'Green', connectTo: 'RS232-2 Data Transfer', note: 'Ultrasonic fuel / RFID / Camera' },
+  { wire: '12-pin · P8 · RX-2', color: 'White', connectTo: 'RS232-2 Data Receiver', note: 'Ultrasonic fuel / RFID / Camera' },
+  { wire: '12-pin · P9 · 5V+', color: 'Pink', connectTo: 'Aux 5V power (<500mA)', note: 'Serial cable accessory supply' },
+  { wire: '12-pin · P10 · GND', color: 'Black', connectTo: 'Aux ground', note: 'Serial cable GND' },
+  { wire: '12-pin · P11 · RS485-A/CANL', color: 'Green', connectTo: 'CAN Low or RS485-A', note: 'SKU variant; RS485 supports camera' },
+  { wire: '12-pin · P12 · RS485-B/CANH', color: 'White', connectTo: 'CAN High or RS485-B', note: 'SKU variant; RS485 supports camera' },
+];
+
+// Verified from Naturelink NL02 User Manual v1.01 (Mar 12, 2025), Section 3.3 pin table — all 13 physical wires preserved (2 separate GND wires).
 const NATURELINK_NL02_WIRING = [
-  { wire: 'VCC (+)', color: 'Red', connectTo: 'Constant 10–90V DC fused (1A–5A)', note: 'Permanent vehicle battery feed' },
-  { wire: 'GND (-)', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Clean bare metal (2 GND pins on harness)' },
-  { wire: '1-Wire / DIN6', color: 'Green', connectTo: 'DS18B20 temp (max 8) / iButton / door / buzzer', note: 'Configurable 1-Wire, DIN6 or DOUT2' },
-  { wire: 'DOUT1', color: 'Yellow', connectTo: 'Relay coil (12V/24V) / buzzer / LED', note: 'Open collector 0.1–0.5A; safe fuel cut-off' },
-  { wire: 'AIN1 / DIN4', color: 'Blue', connectTo: 'Analog fuel sensor (0–30V) or door sensor', note: 'Configurable DIN4' },
-  { wire: 'AIN2 / DIN5', color: 'Orange', connectTo: 'Analog fuel sensor (0–30V) or door sensor', note: 'Configurable DIN5' },
-  { wire: 'DIN1 / AIN3', color: 'White', connectTo: 'ACC / door sensor / SOS panic button', note: 'Default negative trigger' },
-  { wire: 'DIN2 / AIN4', color: 'Grey', connectTo: 'Switched ignition (ACC detection)', note: 'Default ACC input' },
-  { wire: 'DIN3', color: 'Brown', connectTo: 'ACC / door / SOS / rotation sensor', note: 'Default negative trigger' },
-  { wire: 'RS232-RX', color: 'White', connectTo: 'RFID reader TX or ultrasonic fuel TX', note: 'Black-white harness wire; default RFID' },
-  { wire: 'RS232-TX', color: 'Blue', connectTo: 'RFID reader RX or ultrasonic fuel RX', note: 'Purple harness wire; default RFID' },
-  { wire: '5V AUX', color: 'Orange', connectTo: 'Sensor power output (5V DC)', note: 'Pink harness wire; max load <500mA' },
+  { wire: 'P1 · VCC (+)', color: 'Red', connectTo: 'Constant 10–90V DC fused (1A–5A)', note: 'Permanent vehicle battery feed' },
+  { wire: 'P2 · GND', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Clean bare metal (GND #1)' },
+  { wire: 'P3 · 1-Wire / DIN6', color: 'Green', connectTo: 'DS18B20 temp (max 8) / iButton / door / buzzer', note: 'Configurable 1-Wire, DIN6 or DOUT2' },
+  { wire: 'P4 · DOUT1', color: 'Yellow', connectTo: 'Relay coil (12V/24V) / buzzer / LED', note: 'Open collector 0.1–0.5A; safe fuel cut-off' },
+  { wire: 'P5 · AIN1 / DIN4', color: 'Blue', connectTo: 'Analog fuel sensor (0–30V) or door sensor', note: 'Configurable DIN4' },
+  { wire: 'P6 · AIN2 / DIN5', color: 'Orange', connectTo: 'Analog fuel sensor (0–30V) or door sensor', note: 'Configurable DIN5' },
+  { wire: 'P7 · DIN1 / AIN3', color: 'White', connectTo: 'ACC / door sensor / SOS panic button', note: 'Default negative trigger' },
+  { wire: 'P8 · DIN2 / AIN4', color: 'Grey', connectTo: 'Switched ignition (ACC detection)', note: 'Default ACC input' },
+  { wire: 'P9 · DIN3', color: 'Brown', connectTo: 'ACC / door / SOS / rotation sensor', note: 'Default negative trigger' },
+  { wire: 'P10 · GND', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Clean bare metal (GND #2)' },
+  { wire: 'P11 · RS232-RX', color: 'Black-white', connectTo: 'RFID reader TX or ultrasonic fuel TX', note: 'Default RFID' },
+  { wire: 'P12 · RS232-TX', color: 'Purple', connectTo: 'RFID reader RX or ultrasonic fuel RX', note: 'Default RFID' },
+  { wire: 'P13 · 5V AUX', color: 'Pink', connectTo: 'Sensor power output (5V DC)', note: 'Max load <500mA' },
 ];
 
 // 12 existing verified models (8 DB + 4 AU candidates) + 2 Naturelink models = 14 honest rows.
@@ -346,10 +392,11 @@ const DEVICE_MODELS = [
     auBand28: true,
     auCompatible: true,
     lifecycleStatus: 'SUPPLY_UNCONFIRMED',
-    verificationNote: 'Quectel BG95-M6, RCM certified; pending AU distributor stock confirmation and bench test.',
-    features: { catM1: true, nb2: true, deadReckoning: true, ble54: true, rcm: true, band28: true },
+    verificationNote: 'Quectel BG95-M6, RCM certified; pending AU distributor stock confirmation. Pinout from Teltonika Wiki (UNVERIFIED_ON_BENCH on physical unit).',
+    features: { catM1: true, nb2: true, deadReckoning: true, ble54: true, rcm: true, band28: true, sourceUrl: 'https://wiki.teltonika-gps.com/view/FTM927' },
     smsTemplates: ['Verify exact FTM927 firmware command syntax via Teltonika Configurator'],
     limitations: ['SUPPLY_UNCONFIRMED until AU distributor confirms stock & order code.', 'No physical bench test completed yet.'],
+    wiringDiagram: TELTONIKA_FTM927_WIRING,
   },
   {
     brand: 'Teltonika',
@@ -362,10 +409,11 @@ const DEVICE_MODELS = [
     auBand28: true,
     auCompatible: true,
     lifecycleStatus: 'UNVERIFIED_ON_BENCH',
-    verificationNote: 'Direct 4G LPWA successor to 2G FMB920; pending physical bench test.',
-    features: { catM1: true, nbIot: true, band28: true },
+    verificationNote: 'Direct 4G LPWA successor to 2G FMB920. Pinout from Teltonika official docs (UNVERIFIED_ON_BENCH on physical unit).',
+    features: { catM1: true, nbIot: true, band28: true, sourceUrl: 'https://wiki.teltonika-gps.com/view/FMM920' },
     smsTemplates: ['  setparam 2001:<APN>;2004:<HOST>;2005:5027;2006:0'],
     limitations: ['Verify exact regional order code and IPv6 PDP behavior on target AU carrier.'],
+    wiringDiagram: TELTONIKA_FMM920_WIRING,
   },
   {
     brand: 'Teltonika',
@@ -377,11 +425,12 @@ const DEVICE_MODELS = [
     bands: 'Regional SKUs differ — verify Band 28 before ordering',
     auBand28: false,
     auCompatible: null,
-    lifecycleStatus: 'SPECIFICATION_ONLY',
-    verificationNote: 'Verify exact regional order code for Band 28 support.',
-    features: { cat1: true, compact: true },
+    lifecycleStatus: 'UNVERIFIED_ON_BENCH',
+    verificationNote: 'Verify exact regional order code for Band 28 support. Pinout from Teltonika official docs (UNVERIFIED_ON_BENCH on physical unit).',
+    features: { cat1: true, compact: true, sourceUrl: 'https://wiki.teltonika-gps.com/view/FMC920' },
     smsTemplates: ['  setparam 2001:<APN>;2004:<HOST>;2005:5027;2006:0'],
     limitations: ['Regional SKUs differ on Band 28 — confirm exact order code before AU order.'],
+    wiringDiagram: TELTONIKA_FMC920_WIRING,
   },
   {
     brand: 'Teltonika',
@@ -394,10 +443,11 @@ const DEVICE_MODELS = [
     auBand28: true,
     auCompatible: true,
     lifecycleStatus: 'SUPPLY_UNCONFIRMED',
-    verificationNote: 'Verify exact regional SKU, firmware Codec mode, and distributor stock.',
-    features: { cat1: true, ip69k: true, highVoltage: true, band28: true },
+    verificationNote: 'Verify exact regional SKU, firmware Codec mode, and distributor stock. Pinout from Teltonika Wiki (UNVERIFIED_ON_BENCH on physical unit).',
+    features: { cat1: true, ip69k: true, highVoltage: true, band28: true, sourceUrl: 'https://wiki.teltonika-gps.com/view/FTC961' },
     smsTemplates: ['Configure via Teltonika Configurator -> <HOST>:5027'],
     limitations: ['Verify exact regional SKU, firmware Codec mode, and distributor stock.'],
+    wiringDiagram: TELTONIKA_FTC961_WIRING,
   },
   {
     brand: 'Concox',
@@ -507,6 +557,8 @@ const DEVICE_MODELS = [
       rfidIbutton: true,
       ble5: true,
       backupBatteryMah: 500,
+      dualCable14And12Pin: true,
+      cableHarness: '14-pin AND 12-pin cables',
       relayDout1: true,
       fuelAnalogRs232: true,
       pendingProtocolConfirmation: true,
@@ -540,6 +592,7 @@ const DEVICE_MODELS = [
       canbus: false,
       audioPort35mm: false,
       camera: false,
+      cameraNote: 'Camera/snapshot not supported on NL02 (NL01 only)',
       dinCount: 3,
       doutCount: 1,
       ainCount: 2,
@@ -549,6 +602,8 @@ const DEVICE_MODELS = [
       backupBatteryMah: 200,
       geofences128: true,
       ip67: true,
+      singleCable12Pin: true,
+      cableHarness: 'Single extension harness (13 wire rows, 2× GND)',
       accDin2: true,
       relayDout1: true,
       fuelAnalogRs232: true,
@@ -557,7 +612,7 @@ const DEVICE_MODELS = [
     smsTemplates: ['Pending official Naturelink Protocol PDF / raw TCP hex capture'],
     limitations: [
       'PENDING_PROTOCOL_CONFIRMATION: verify whether NL02 emits standard JT/T 808 (0x7e…0x7e) or proprietary framing.',
-      '1x RS232, internal GNSS, NO RS485/CANBUS, NO camera, NO 3.5mm audio (NL01 only). RCM & Telstra IPv6 SS unverified.',
+      '1x RS232, internal GNSS, 200mAh, IP67, 13-wire harness (2× GND). Camera/snapshot not supported on NL02 (NL01 only); NO RS485/CANBUS; NO 3.5mm audio. RCM & Telstra IPv6 SS unverified.',
     ],
     wiringDiagram: NATURELINK_NL02_WIRING,
     source: 'NATURELINK_MANUAL_V1_01',

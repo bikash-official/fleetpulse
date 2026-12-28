@@ -1,4 +1,4 @@
-import { API_BASE_URL, getAuthHeaders } from "./api";
+import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "./api";
 
 export interface FuelOptionVehicle {
   id: string;
@@ -58,15 +58,7 @@ export interface FuelRecordItem {
 }
 
 export async function fuelFetchJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const headers = getAuthHeaders();
-  if (init?.headers) {
-    new Headers(init.headers).forEach((v, k) => headers.set(k, v));
-  }
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    ...init,
-    headers,
-    cache: "no-store",
-  });
+  const res = await fetchWithAuthRetry(path, DEFAULT_TENANT_ID, init);
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
     try {
@@ -92,9 +84,10 @@ export async function downloadFuelExport(
       if (v) qs.set(k, v);
     }
   }
-  const res = await fetch(`${API_BASE_URL}/api/fuel/reports/${reportType}/export?${qs.toString()}`, {
-    headers: getAuthHeaders(),
-  });
+  const res = await fetchWithAuthRetry(
+    `/api/fuel/reports/${reportType}/export?${qs.toString()}`,
+    DEFAULT_TENANT_ID,
+  );
   if (!res.ok) throw new Error(`Export failed (${res.status})`);
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);

@@ -486,7 +486,7 @@ export default function PairDevicePage() {
 
             <div className="flex flex-wrap items-center gap-5 rounded-xl border border-slate-200 p-4 dark:border-[#1E3354]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={result.qrDataUrl} alt="Device pairing QR" className="h-36 w-36 rounded-lg border bg-white p-1.5" />
+              <img src={result.qrDataUrl} alt="Device pairing QR" width={144} height={144} className="h-36 w-36 rounded-lg border bg-white p-1.5" />
               <div className="space-y-2">
                 <div className="flex items-center gap-2 font-bold">
                   {onlineState ? (

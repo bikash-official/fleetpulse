@@ -1,19 +1,23 @@
 "use client";
 
-import useSWR from "swr";
 import { Award } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
 import { SummaryCardGrid } from "@/components/ui/SummaryCardGrid";
 import { fuelFetchJson } from "@/lib/fuel-api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface ProgramRow { id: string; name: string; description: string; durationDays: number; _count: { assignments: number }; }
 interface AssignRow { id: string; status: string; dueDate: string; managerFeedback: string | null; driver: { name: string; safetyScore: number; ragStatus: string }; program: { name: string }; feedbacks: Array<{ id: string; type: string; message: string }>; }
 
 export default function CoachingPage() {
-  const { data: programs = [] } = useSWR<ProgramRow[]>("/api/coaching/programs", fuelFetchJson);
-  const { data: assignments = [], mutate } = useSWR<AssignRow[]>("/api/coaching/assignments", fuelFetchJson);
+  const programsRes = useApiResource<ProgramRow[]>("/api/coaching/programs");
+  const assignRes = useApiResource<AssignRow[]>("/api/coaching/assignments");
+  const programs = programsRes.data ?? [];
+  const assignments = assignRes.data ?? [];
+  const { mutate } = assignRes;
 
   const complete = async (id: string) => {
     await fuelFetchJson(`/api/coaching/assignments/${id}`, {
@@ -27,6 +31,7 @@ export default function CoachingPage() {
   return (
     <AppShell title="Driver Coaching Workflows" subtitle="Automated programs, assignments, manager feedback & RAG improvement tracking">
       <PageHeader breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Coaching" }]} title="Driver Coaching Programs" badge="Phase 5" description="Assign structured coaching tracks triggered by harsh braking, speed events, or RAG score drops." />
+      <ResourceStatusBanner resources={[programsRes, assignRes]} />
       <SummaryCardGrid columns={3} items={[
         { label: "Active Programs", value: programs.length, accent: "#0B1E3B", icon: Award },
         { label: "Active Assignments", value: assignments.filter((a) => a.status !== "COMPLETED").length, accent: "#f59e0b" },
@@ -43,7 +48,7 @@ export default function CoachingPage() {
         ))}
       </div>
 
-      <DataTable title="Coaching Assignments" rows={assignments} columns={[
+      <DataTable title="Coaching Assignments" loading={assignRes.isLoading} error={assignRes.errorMessage} onRetry={() => void assignRes.retry()} rows={assignments} columns={[
         { key: "d", header: "Driver", render: (r) => <span className="font-semibold">{r.driver.name}</span> },
         { key: "p", header: "Program", render: (r) => r.program.name },
         { key: "rag", header: "RAG / Score", render: (r) => `${r.driver.ragStatus} (${r.driver.safetyScore})` },

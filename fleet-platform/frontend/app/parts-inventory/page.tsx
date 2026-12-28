@@ -1,19 +1,24 @@
 "use client";
 
-import useSWR from "swr";
 import { Package } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
 import { SummaryCardGrid } from "@/components/ui/SummaryCardGrid";
 import { fuelFetchJson } from "@/lib/fuel-api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface PartRow { id: string; sku: string; name: string; category: string; unitPriceAud: number; stockQuantity: number; reorderLevel: number; belowReorder: boolean; location: string | null; supplier: { name: string } | null; }
 interface PoRow { id: string; code: string; totalCost: number; status: string; orderedAt: string | null; supplier: { name: string }; }
 
 export default function PartsInventoryPage() {
-  const { data: parts = [], mutate: mutateParts } = useSWR<PartRow[]>("/api/work-orders/parts", fuelFetchJson);
-  const { data: pos = [], mutate: mutatePos } = useSWR<PoRow[]>("/api/work-orders/purchase-orders", fuelFetchJson);
+  const partsRes = useApiResource<PartRow[]>("/api/work-orders/parts");
+  const posRes = useApiResource<PoRow[]>("/api/work-orders/purchase-orders");
+  const parts = partsRes.data ?? [];
+  const pos = posRes.data ?? [];
+  const mutateParts = partsRes.mutate;
+  const mutatePos = posRes.mutate;
 
   const reorder = async (partId: string) => {
     await fuelFetchJson("/api/work-orders/purchase-orders", {
@@ -38,13 +43,14 @@ export default function PartsInventoryPage() {
   return (
     <AppShell title="Parts Inventory & Purchase Orders" subtitle="Stock levels, reorder threshold alerts & supplier POs">
       <PageHeader breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Parts Inventory" }]} title="Parts Inventory & POs" badge="Workshop" description="Monitor stock levels, flag low-stock SKUs, and issue purchase orders directly to suppliers." />
+      <ResourceStatusBanner resources={[partsRes, posRes]} />
       <SummaryCardGrid columns={3} items={[
         { label: "Tracked SKUs", value: parts.length, accent: "#0B1E3B", icon: Package },
         { label: "Low-Stock Alerts", value: lowStock, accent: "#ef4444" },
         { label: "Purchase Orders", value: pos.length, accent: "#1D4ED8" },
       ]} />
 
-      <DataTable title="Parts Stock Levels" rows={parts} columns={[
+      <DataTable title="Parts Stock Levels" loading={partsRes.isLoading} error={partsRes.errorMessage} onRetry={() => void partsRes.retry()} rows={parts} columns={[
         { key: "sku", header: "SKU", render: (r) => <span className="font-mono font-semibold">{r.sku}</span> },
         { key: "name", header: "Part", render: (r) => r.name },
         { key: "stk", header: "Stock", align: "right", render: (r) => <span className={r.belowReorder ? "font-bold text-red-600" : ""}>{r.stockQuantity} / {r.reorderLevel}</span> },
@@ -57,7 +63,7 @@ export default function PartsInventoryPage() {
         )},
       ]} />
 
-      <DataTable title="Purchase Orders" rows={pos} columns={[
+      <DataTable title="Purchase Orders" loading={posRes.isLoading} error={posRes.errorMessage} onRetry={() => void posRes.retry()} rows={pos} columns={[
         { key: "c", header: "PO #", render: (r) => <span className="font-mono font-bold">{r.code}</span> },
         { key: "s", header: "Supplier", render: (r) => r.supplier.name },
         { key: "t", header: "Total", align: "right", render: (r) => `A$${r.totalCost.toFixed(2)}` },

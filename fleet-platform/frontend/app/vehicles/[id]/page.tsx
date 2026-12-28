@@ -1,10 +1,18 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import { Suspense, useMemo, useState } from "react";
-import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import useSWR from "swr";
+
+const VehicleCalibrationChart = dynamic(
+  () => import("@/components/VehicleCalibrationChart").then((m) => m.VehicleCalibrationChart),
+  {
+    ssr: false,
+    loading: () => <div className="h-full w-full animate-pulse rounded bg-slate-100 dark:bg-[#10213A]" />,
+  },
+);
 import {
   ArrowLeft,
   Check,
@@ -259,7 +267,7 @@ function VehicleWorkspaceInner() {
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={data.qrDataUrl} alt={`QR code for ${plate}`} className="h-20 w-20 rounded-xl border-2 border-white/30 bg-white p-1" />
+            <img src={data.qrDataUrl} alt={`QR code for ${plate}`} width={80} height={80} className="h-20 w-20 rounded-xl border-2 border-white/30 bg-white p-1" />
             <div>
               <div className="text-[10.5px] font-semibold uppercase tracking-wider text-sky-200">
                 GPS Server Endpoint · {data.serverAddress.protocol.toUpperCase()}
@@ -660,14 +668,7 @@ function VehicleWorkspaceInner() {
               ))}
             </div>
             <div className="h-44 rounded-lg border p-2 dark:border-[#1E3354]">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={calibrationChart}>
-                  <XAxis dataKey="v" fontSize={10} />
-                  <YAxis fontSize={10} />
-                  <Tooltip />
-                  <Line type="monotone" dataKey="out" stroke="#1D4ED8" strokeWidth={2.5} dot={{ r: 3 }} isAnimationActive={false} />
-                </LineChart>
-              </ResponsiveContainer>
+              <VehicleCalibrationChart data={calibrationChart} />
             </div>
             <div className="flex justify-end"><button type="button" onClick={() => setCalModal(null)} className="rounded-lg bg-[#0B1E3B] px-4 py-2 font-semibold text-white cursor-pointer">Done</button></div>
           </div>

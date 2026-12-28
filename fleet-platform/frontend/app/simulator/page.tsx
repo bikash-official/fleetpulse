@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import useSWR from "swr";
 import { AlertTriangle, Play, Square, Zap } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
 import { fuelFetchJson } from "@/lib/fuel-api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface SimSession {
   id: string;
@@ -31,11 +32,11 @@ export default function SimulatorPage() {
   const [gpxXml, setGpxXml] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  const { data, error, mutate } = useSWR<{ devOnly: boolean; simulations: SimSession[] }>(
+  const simRes = useApiResource<{ devOnly: boolean; simulations: SimSession[] }>(
     "/api/simulator/active",
-    fuelFetchJson,
     { refreshInterval: 3000 },
   );
+  const { data, mutate } = simRes;
 
   const onProtoChange = (p: "teltonika" | "gt06" | "osmand") => {
     setProtocol(p);
@@ -94,11 +95,7 @@ export default function SimulatorPage() {
         </div>
       </div>
 
-      {error && (
-        <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-900">
-          Simulator unavailable: {error.message}
-        </div>
-      )}
+      <ResourceStatusBanner resources={[simRes]} title="Simulator unavailable" />
       {feedback && (
         <div className="rounded-xl border border-sky-300 bg-sky-50 px-4 py-2.5 text-xs text-sky-950">
           {feedback}

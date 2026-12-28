@@ -84,3 +84,23 @@ Added on branch `feat/enterprise-operations-and-backoffice` (additive migration 
 ### Multi-Device Verdict
 - **Software / Pre-Pilot Platform Readiness:** **`GO`**
 - **Commercial Field Rollout / Naturelink Deployment:** **`NO-GO`** (blocked pending weak dev credential rotation, official Naturelink Protocol PDF / hex capture, physical bench tests, and AU cellular/RCM confirmation).
+
+---
+
+## Final Hardening Status Matrix (PR #5 — 2026-12-29)
+
+Branch: `feat/final-hardening-pr5` (branched from merged PR #4 `4bf9be6`; PR #5 open, **not merged**). Full evidence in `docs/FINAL_HARDENING_REPORT.md`.
+
+| Domain | Status | Evidence / Honest Caveat |
+| --- | :---: | --- |
+| **Software** | **`GO`** | All 6 hardening phases complete; `104/104` SaaS + `12/12` marketing routes; `32/32` `vitest` files (`115/115` tests); `oxlint` `0/0`; `nest build` `0`; `eslint` `0`; `gitleaks` `0` leaks (`4bf9be6..HEAD`); `15` migrations (`0` new); `957` benchmark exact (`144/22/611/173/7`). |
+| **Role matrix** | **`GO`** | 5-rung ladder (`SUPER_ADMIN` / `RESELLER` / `OWNER` / `MANAGER` / `DRIVER`), default-deny guards, port-injection blocked. Verified live: `OWNER` and `DRIVER` return `HTTP 403` on all 6 admin/registry endpoints (`12/12`). |
+| **Customer experience** | **`GO`** | 4-step setup tour (`OnboardingWizard.tsx`), friendly 5-step `/pair-device` wizard, `/ledger` → `/invoices` redirect, safe declarative print + real `pdfmake` PDF, `/help` domain/tour fixes, `useApiResource` + `ResourceStatusBanner` across 34+ routes, empty-state CTAs. |
+| **Enterprise trust UI** | **`GO`** | Contextual colored icons, Topbar live system status pill, `PrivacyLockBadge` chips, explicit decoder-boundary honesty badge, `document.write` count = `0` across code. |
+| **Marketing site** | **`GO`** | 4 audited routes (`/` `99/100/100/100`, `/features` `100/100/100/100`, `/pricing` `99/100/100/100`, `/hardware` `98/100/100/100` — Perf `98` measured honestly, `1` point below `99`); `7/7` marketing routes passed `axe-core` with `0` violations and `0` errors. |
+| **Device integration** | **`GO`** | `15` protocols, `26` endpoints, `14` models, `/settings/device-integration` admin CRUD (`RESELLER` read-only), decoder-boundary amber badge, Teltonika 5-pin official wiring JSON, NL01 `26`-pin (`14+12`) grouped SVG, NL02 `13`-wire (`2× GND`) SVG, `docs/add-new-device.md`. |
+| **Tunnel testing** | **`GO`** | `docs/LOCAL_DEVICE_TESTING.md`: `ngrok tcp 6015` (free TCP, ephemeral caveat) & `cloudflared` (`2026.12.2` verified locally, paid TCP caveat), exact NL02 NCT §5.6.2.1/2/3, §3.3, §3.4, §6.1, masked `[jt808] IMEI handshake identified: ••••1234` log line, `fleetdb` SQL query, honest data path. |
+| **Accessibility (`axe-core`)** | **`PARTIAL`** | **`/tracking` Lighthouse A11y = `100`** (`CLS 0`), `7/7` marketing + `/share/[token]` + `72/100` SaaS routes = **`0` violations**; **`28` pre-existing SaaS routes** retain `color-contrast` / `select-name` / `label` / `button-name` / `scrollable-region-focusable` findings tracked in `docs/FINAL_HARDENING_REPORT.md` for a follow-up PR. |
+| **Physical hardware** | **`UNVERIFIED`** | Waiting on physical Naturelink `NL02` / `FTM927-Q5AB0` + AU Band 28 IoT SIM order and raw hex capture. |
+| **Cloud hosting** | **`READY`** | AWS Sydney Terraform validated (dual-stack NLB); awaiting explicit approval for `terraform apply` and live deployment. |
+| **Vercel token** | **`REVOKED`** | Confirmed revoked by user (not independently probed via Vercel API). |

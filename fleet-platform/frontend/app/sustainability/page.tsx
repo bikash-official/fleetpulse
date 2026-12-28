@@ -1,15 +1,15 @@
 "use client";
 
-import useSWR from "swr";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Download, Leaf } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { GlassChartTooltip } from "@/components/ChartTooltip";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
 import { SummaryCardGrid } from "@/components/ui/SummaryCardGrid";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
-import { fuelFetchJson } from "@/lib/fuel-api";
+import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface EsgRes {
   totalCo2Tonnes: number;
@@ -22,10 +22,11 @@ interface EsgRes {
 }
 
 export default function SustainabilityPage() {
-  const { data } = useSWR<EsgRes>("/api/esg/overview", fuelFetchJson);
+  const esgRes = useApiResource<EsgRes>("/api/esg/overview");
+  const data = esgRes.data;
 
   const exportCsv = async () => {
-    const res = await fetch(`${API_BASE_URL}/api/esg/export`, { headers: getAuthHeaders() });
+    const res = await fetchWithAuthRetry("/api/esg/export", DEFAULT_TENANT_ID);
     if (!res.ok) return;
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
@@ -45,6 +46,7 @@ export default function SustainabilityPage() {
         description={data?.factorsNote ?? "Tracks diesel, petrol, and NSW electricity grid emissions across your fleet."}
         actions={<button type="button" onClick={() => void exportCsv()} className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B1E3B] px-3.5 py-1.5 text-xs font-semibold text-white cursor-pointer"><Download className="h-3.5 w-3.5" /> Export CSV</button>}
       />
+      <ResourceStatusBanner resources={[esgRes]} />
 
       <SummaryCardGrid columns={4} items={[
         { label: "Total CO₂ Emitted", value: `${data?.totalCo2Tonnes ?? 0} t`, accent: "#22c55e", icon: Leaf },
@@ -74,7 +76,7 @@ export default function SustainabilityPage() {
         </div>
       </section>
 
-      <DataTable title="Quarterly Sustainability Reports" rows={data?.reports ?? []} columns={[
+      <DataTable title="Quarterly Sustainability Reports" loading={esgRes.isLoading} error={esgRes.errorMessage} onRetry={() => void esgRes.retry()} rows={data?.reports ?? []} columns={[
         { key: "p", header: "Period", render: (r) => `${r.periodStart.slice(0, 10)} → ${r.periodEnd.slice(0, 10)}` },
         { key: "c", header: "Total CO₂", align: "right", render: (r) => `${r.totalCo2Kg.toLocaleString()} kg` },
         { key: "k", header: "kg/km", align: "right", render: (r) => r.co2PerKm },

@@ -1,15 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import useSWR from "swr";
 import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { AlertTriangle, DollarSign, Radar, ShieldCheck } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { GlassChartTooltip } from "@/components/ChartTooltip";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
 import { SummaryCardGrid } from "@/components/ui/SummaryCardGrid";
 import { fuelFetchJson } from "@/lib/fuel-api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface FleetHealthRes {
   overall: number;
@@ -42,9 +43,13 @@ interface CostPerKmRes {
 }
 
 export default function AnalyticsPlusPage() {
-  const { data: fh } = useSWR<FleetHealthRes>("/api/analytics/fleet-health", fuelFetchJson);
-  const { data: theft = [], mutate: mutateTheft } = useSWR<TheftRow[]>("/api/analytics/fuel-theft", fuelFetchJson);
-  const { data: cpk } = useSWR<CostPerKmRes>("/api/analytics/cost-per-km", fuelFetchJson);
+  const fhRes = useApiResource<FleetHealthRes>("/api/analytics/fleet-health");
+  const theftRes = useApiResource<TheftRow[]>("/api/analytics/fuel-theft");
+  const cpkRes = useApiResource<CostPerKmRes>("/api/analytics/cost-per-km");
+  const fh = fhRes.data;
+  const theft = theftRes.data ?? [];
+  const cpk = cpkRes.data;
+  const mutateTheft = theftRes.mutate;
   const [scanMsg, setScanMsg] = useState<string | null>(null);
 
   const scan = async () => {
@@ -67,6 +72,7 @@ export default function AnalyticsPlusPage() {
         }
       />
 
+      <ResourceStatusBanner resources={[fhRes, theftRes, cpkRes]} />
       {scanMsg && <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-xs text-blue-900">{scanMsg}</div>}
 
       <SummaryCardGrid
@@ -118,6 +124,9 @@ export default function AnalyticsPlusPage() {
 
       <DataTable
         title="Potential Fuel Theft Events (>15% sudden drop)"
+        loading={theftRes.isLoading}
+        error={theftRes.errorMessage}
+        onRetry={() => void theftRes.retry()}
         rows={theft}
         columns={[
           { key: "at", header: "Detected", render: (r) => <span className="font-mono text-[11px]">{r.detectedAt.slice(0, 16).replace("T", " ")}</span> },

@@ -1,10 +1,11 @@
 "use client";
 
-import useSWR from "swr";
 import { useState } from "react";
 import { Route, Send, Sparkles } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
+import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface RouteRow {
   id: string;
@@ -18,22 +19,17 @@ interface RouteRow {
   driver: { name: string } | null;
 }
 
-const fetcher = async (p: string) => {
-  const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-  return res.ok ? res.json() : [];
-};
-
 export default function RoutesPage() {
-  const { data: routes = [], mutate } = useSWR<RouteRow[]>("/api/routes", fetcher);
+  const routesRes = useApiResource<RouteRow[]>("/api/routes");
+  const routes = routesRes.data ?? [];
+  const { mutate } = routesRes;
   const [name, setName] = useState("Sydney Metro Express");
   const [resultMsg, setResultMsg] = useState<string | null>(null);
 
   const runOptimize = async () => {
-    const headers = getAuthHeaders();
-    headers.set("Content-Type", "application/json");
-    const res = await fetch(`${API_BASE_URL}/api/routes/optimize`, {
+    const res = await fetchWithAuthRetry("/api/routes/optimize", DEFAULT_TENANT_ID, {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name,
         stops: [
@@ -53,12 +49,13 @@ export default function RoutesPage() {
   };
 
   const dispatch = async (id: string) => {
-    await fetch(`${API_BASE_URL}/api/routes/${id}/dispatch`, { method: "POST", headers: getAuthHeaders() });
+    await fetchWithAuthRetry(`/api/routes/${id}/dispatch`, DEFAULT_TENANT_ID, { method: "POST" });
     await mutate();
   };
 
   return (
     <AppShell title="Route Optimization" subtitle="Nearest-neighbor haversine stop sequencing (road-factor 1.28×) with before/after fuel savings comparison">
+      <ResourceStatusBanner resources={[routesRes]} />
       {resultMsg && <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs font-medium text-emerald-900">{resultMsg}</div>}
 
       <section className="fp-card flex flex-wrap items-center gap-3 p-5 text-xs">

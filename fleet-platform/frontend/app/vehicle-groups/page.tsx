@@ -1,11 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import useSWR from "swr";
 import { FolderKanban, Plus, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
+import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface GroupRow {
   id: string;
@@ -17,10 +19,9 @@ interface GroupRow {
 }
 
 export default function VehicleGroupsPage() {
-  const { data: groups = [], mutate } = useSWR<GroupRow[]>("/api/vehicle-groups", async (p: string) => {
-    const r = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-    return r.ok ? r.json() : [];
-  });
+  const groupsRes = useApiResource<GroupRow[]>("/api/vehicle-groups");
+  const groups = groupsRes.data ?? [];
+  const { mutate } = groupsRes;
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [color, setColor] = useState("#1D4ED8");
@@ -28,11 +29,9 @@ export default function VehicleGroupsPage() {
   const createGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    const headers = getAuthHeaders();
-    headers.set("Content-Type", "application/json");
-    await fetch(`${API_BASE_URL}/api/vehicle-groups`, {
+    await fetchWithAuthRetry("/api/vehicle-groups", DEFAULT_TENANT_ID, {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: name.trim(), description: description.trim() || undefined, color }),
     });
     setName("");
@@ -41,13 +40,14 @@ export default function VehicleGroupsPage() {
   };
 
   const removeGroup = async (id: string) => {
-    await fetch(`${API_BASE_URL}/api/vehicle-groups/${id}`, { method: "DELETE", headers: getAuthHeaders() });
+    await fetchWithAuthRetry(`/api/vehicle-groups/${id}`, DEFAULT_TENANT_ID, { method: "DELETE" });
     await mutate();
   };
 
   return (
     <AppShell title="Vehicle Groups" subtitle="Organize fleet assets by operational division with color tags">
       <PageHeader breadcrumbs={[{ label: "Vehicles", href: "/vehicles" }, { label: "Groups" }]} title="Vehicle Groups" />
+      <ResourceStatusBanner resources={[groupsRes]} />
 
       <form onSubmit={(e) => void createGroup(e)} className="fp-card flex flex-wrap items-end gap-3 p-4 text-xs">
         <label className="block font-semibold">
@@ -67,6 +67,9 @@ export default function VehicleGroupsPage() {
         </button>
       </form>
 
+      {groupsRes.isEmpty ? (
+        <EmptyState title="No vehicle groups yet" description="Create your first operational division group above." />
+      ) : (
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         {groups.map((g) => (
           <div key={g.id} className="fp-card space-y-2 p-4 text-xs" style={{ borderTopWidth: "3px", borderTopColor: g.color }}>
@@ -84,6 +87,7 @@ export default function VehicleGroupsPage() {
           </div>
         ))}
       </div>
+      )}
     </AppShell>
   );
 }

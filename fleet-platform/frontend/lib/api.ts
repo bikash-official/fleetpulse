@@ -325,12 +325,9 @@ export async function fetchTrackingVehicles(
   const query = search?.trim()
     ? `?search=${encodeURIComponent(search.trim())}`
     : "";
-  const res = await fetch(`${API_BASE_URL}/api/dashboard/vehicles${query}`, {
-    headers: getAuthHeaders(tenantId),
-    cache: "no-store",
-  });
+  const res = await fetchWithAuthRetry(`/api/dashboard/vehicles${query}`, tenantId);
   if (!res.ok) {
-    throw new Error(`Tracking vehicles request failed (${res.status})`);
+    throw new ApiHttpError(`Tracking vehicles request failed (${res.status})`, res.status);
   }
   const data = (await res.json()) as { vehicles: TrackingVehicle[] };
   return data.vehicles;
