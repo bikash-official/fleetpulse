@@ -26,6 +26,8 @@ import type {
 } from '@prisma/client';
 import type { Response } from 'express';
 import QRCode from 'qrcode';
+import { Roles } from '../auth/jwt-auth.guard.js';
+import { isResellerOrAbove } from '../auth/roles.js';
 import { CurrentUser, TenantId, type AuthenticatedUser } from '../common/tenant.decorator.js';
 import {
   assertNonEmptyString,
@@ -881,6 +883,7 @@ export class VehiclesController {
   }
 
   /** Atomic Pair Device flow: binds GpsDevice + SimCard + Vehicle and returns installer server endpoint + QR. */
+  @Roles('SUPER_ADMIN', 'RESELLER', 'OWNER')
   @Post(':id/pair-device')
   async pairDevice(
     @TenantId() tenantId: string,
@@ -905,7 +908,31 @@ export class VehiclesController {
     });
     if (!vehicle) throw new NotFoundException('Vehicle not found.');
 
-    const endpoint = await this.resolveEndpointFor(body?.protocol ?? 'teltonika', body?.port ?? null);
+    // Security (Phase 2.0.1): Only SUPER_ADMIN / RESELLER may supply protocol/port overrides.
+    // Customers (OWNER / legacy ADMIN / MANAGER / DRIVER) always resolve strictly from
+    // GpsDeviceModel -> ProtocolFamily -> IngestionEndpoint (PROD env) on the server.
+    const modelName = body?.model?.trim();
+    const modelRow =
+      modelName && typeof this.prisma.gpsDeviceModel?.findFirst === 'function'
+        ? await this.prisma.gpsDeviceModel.findFirst({
+            where: { model: { equals: modelName, mode: 'insensitive' } },
+            include: {
+              protocolFamily: {
+                include: { endpoints: { where: { isActive: true, environment: 'PROD' } } },
+              },
+            },
+          })
+        : null;
+
+    const allowOverride = isResellerOrAbove(user?.role);
+    const resolvedProtocol = allowOverride
+      ? (body?.protocol?.trim() || modelRow?.protocolFamily?.code || modelRow?.protocol || 'teltonika')
+      : (modelRow?.protocolFamily?.code || modelRow?.protocol || 'teltonika');
+    const resolvedPortOverride = allowOverride
+      ? (body?.port ?? null)
+      : (modelRow?.protocolFamily?.endpoints?.[0]?.port ?? modelRow?.defaultPort ?? null);
+
+    const endpoint = await this.resolveEndpointFor(resolvedProtocol, resolvedPortOverride);
     const conflictDev = await this.prisma.gpsDevice.findUnique({
       where: { tenantId_imei: { tenantId, imei: cleanImei } },
     });
@@ -982,8 +1009,10 @@ export class VehiclesController {
     return {
       ...result,
       vehicleId,
+      modelId: modelRow?.id ?? null,
       registrationNumber: vehicle.registrationNumber,
       serverAddress: endpoint,
+      friendlySetupText: `Point your device to ${endpoint.host} port ${endpoint.tcpPort}`,
       qrDataUrl,
       message: 'Device paired. Device will appear online within 60s once connected to the server endpoint.',
     };

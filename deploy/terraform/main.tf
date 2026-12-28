@@ -14,6 +14,12 @@ provider "aws" {
   region = var.aws_region
 }
 
+data "aws_caller_identity" "current" {}
+
+data "aws_ssm_parameter" "al2023_arm64" {
+  name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64"
+}
+
 variable "aws_region" { default = "ap-southeast-2" }
 variable "app_domain" { default = "app.fleetpulse.com.au" }
 variable "admin_ip_cidr" { description = "Your office/home IP CIDR for SSH (e.g. 203.0.113.10/32)" }
@@ -99,8 +105,11 @@ resource "aws_security_group" "app_ec2" {
     cidr_blocks      = ["0.0.0.0/0"]
     ipv6_cidr_blocks = ["::/0"]
   }
-  # Hardware GPS Device Protocol Ingest Ports (Teltonika 5027/6027, Concox 5023/6023, Queclink 5004, etc.)
+  # Hardware GPS Device Protocol Ingest Ports
+  # Native gateway production ports: Teltonika 5027, GT06 5023, JT/T 808 5015, OsmAnd 5055
+  # Plus approved bridge range 5000-5150 TCP/UDP and legacy dev listener ports 6015/6023-6027.
   ingress {
+    description      = "GPS bridge & native protocol range (TCP)"
     from_port        = 5000
     to_port          = 5150
     protocol         = "tcp"
@@ -108,6 +117,7 @@ resource "aws_security_group" "app_ec2" {
     ipv6_cidr_blocks = ["::/0"]
   }
   ingress {
+    description      = "GPS bridge & native protocol range (UDP)"
     from_port        = 5000
     to_port          = 5150
     protocol         = "udp"
@@ -115,6 +125,23 @@ resource "aws_security_group" "app_ec2" {
     ipv6_cidr_blocks = ["::/0"]
   }
   ingress {
+    description      = "Native JT/T 808 port (explicit)"
+    from_port        = 5015
+    to_port          = 5015
+    protocol         = "tcp"
+    cidr_blocks      = ["0.0.0.0/0"]
+    ipv6_cidr_blocks = ["::/0"]
+  }
+  ingress {
+    description      = "Native GT06 port (explicit)"
+    from_port        = 5023
+    to_port          = 5023
+    protocol         = "tcp"
+    cidr_blocks      = ["0.0.0.0/0"]
+    ipv6_cidr_blocks = ["::/0"]
+  }
+  ingress {
+    description      = "OsmAnd HTTP ingest port (explicit)"
     from_port        = 5055
     to_port          = 5055
     protocol         = "tcp"
@@ -122,6 +149,15 @@ resource "aws_security_group" "app_ec2" {
     ipv6_cidr_blocks = ["::/0"]
   }
   ingress {
+    description      = "Native JT/T 808 internal/legacy listener port"
+    from_port        = 6015
+    to_port          = 6015
+    protocol         = "tcp"
+    cidr_blocks      = ["0.0.0.0/0"]
+    ipv6_cidr_blocks = ["::/0"]
+  }
+  ingress {
+    description      = "Native GT06/Teltonika internal/legacy listener ports"
     from_port        = 6023
     to_port          = 6027
     protocol         = "tcp"
@@ -200,12 +236,12 @@ resource "aws_elasticache_cluster" "redis" {
   security_group_ids = [aws_security_group.redis.id]
 }
 
-# 5. S3 Buckets (SSE, Versioning, Block Public Access)
+# 5. S3 Buckets (SSE, Versioning, Block Public Access, account-ID suffixed for global uniqueness)
 resource "aws_s3_bucket" "docs" {
-  bucket = "fleetpulse-docs-ap-southeast-2"
+  bucket = "fleetpulse-docs-ap-southeast-2-${data.aws_caller_identity.current.account_id}"
 }
 resource "aws_s3_bucket" "backups" {
-  bucket = "fleetpulse-backups-ap-southeast-2"
+  bucket = "fleetpulse-backups-ap-southeast-2-${data.aws_caller_identity.current.account_id}"
 }
 
 resource "aws_s3_bucket_public_access_block" "docs" {
@@ -276,9 +312,9 @@ resource "aws_iam_instance_profile" "ec2_profile" {
   role = aws_iam_role.ec2_role.name
 }
 
-# 7. EC2 App Host (t4g.large + Elastic IP)
+# 7. EC2 App Host (t4g.large + Elastic IP, latest AL2023 ARM64 AMI via SSM)
 resource "aws_instance" "app" {
-  ami                    = "ami-0d6560f3176dc9ec0" # Amazon Linux 2023 ARM64 (verify latest in ap-southeast-2)
+  ami                    = data.aws_ssm_parameter.al2023_arm64.value
   instance_type          = "t4g.large"
   subnet_id              = aws_subnet.public_a.id
   vpc_security_group_ids = [aws_security_group.app_ec2.id]

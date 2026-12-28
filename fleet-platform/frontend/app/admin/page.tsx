@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import useSWR from "swr";
-import { AlertCircle, Building2, Cpu, DollarSign, FileText, LifeBuoy, ShieldAlert, Truck, Users } from "lucide-react";
+import { Building2, Cpu, DollarSign, FileText, LifeBuoy, ShieldAlert, Truck, Users } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { EmptyState } from "@/components/ui/EmptyState";
-import { SkeletonTableRows } from "@/components/ui/Skeleton";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { EmptyState } from "@/components/EmptyState";
+import { ErrorState } from "@/components/ErrorState";
+import { LoadingSkeleton } from "@/components/LoadingSkeleton";
+import { adminFetchJson } from "@/lib/admin-api";
 
 interface AdminOverview {
   totalTenants: number;
@@ -49,17 +50,8 @@ interface SystemHealthPayload {
   externalProviders: Array<{ name: string; status: string; mode: string }>;
 }
 
-const fetcher = async (p: string): Promise<AdminOverview> => {
-  const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-  if (!res.ok) throw new Error(`Unable to reach admin API (HTTP ${res.status})`);
-  return res.json();
-};
-
-const healthFetcher = async (p: string): Promise<SystemHealthPayload> => {
-  const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
-};
+const fetcher = (p: string): Promise<AdminOverview> => adminFetchJson<AdminOverview>(p);
+const healthFetcher = (p: string): Promise<SystemHealthPayload> => adminFetchJson<SystemHealthPayload>(p);
 
 function badgeClass(status: string): string {
   if (status === "HEALTHY" || status === "CONNECTED") return "bg-emerald-100 text-emerald-800";
@@ -70,20 +62,17 @@ function badgeClass(status: string): string {
 
 export default function AdminPage() {
   const { data, error, isLoading, mutate } = useSWR<AdminOverview>("/api/admin/overview", fetcher, { refreshInterval: 20000 });
-  const { data: sysHealth } = useSWR<SystemHealthPayload>("/api/admin/system-health", healthFetcher, { refreshInterval: 15000 });
+  const { data: sysHealth } = useSWR<SystemHealthPayload>("/api/admin/health", healthFetcher, { refreshInterval: 15000 });
   const tenants = Array.isArray(data?.tenants) ? data.tenants : [];
   const auditLogs = Array.isArray(data?.auditLogs) ? data.auditLogs : [];
 
   const toggleTenant = async (id: string, isActive: boolean) => {
     try {
-      const headers = getAuthHeaders();
-      headers.set("Content-Type", "application/json");
-      const res = await fetch(`${API_BASE_URL}/api/admin/tenants/${id}/status`, {
+      await adminFetchJson(`/api/admin/tenants/${id}/status`, {
         method: "PATCH",
-        headers,
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ isActive }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       await mutate();
     } catch {
       // Keep UI safe
@@ -95,20 +84,20 @@ export default function AdminPage() {
   return (
     <AppShell title="Global SaaS Back Office" subtitle="Cross-tenant KPIs, MRR, device connectivity, tickets, invoices & administrative audit trail">
       {error && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
-          <span className="inline-flex items-center gap-1.5">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            Unable to load platform admin data: {error instanceof Error ? error.message : "Backend unreachable."}
-          </span>
-          <button type="button" onClick={() => void mutate()} className="rounded-lg bg-[#0B1E3B] px-3 py-1 text-[11px] font-semibold text-white cursor-pointer">Retry</button>
-        </div>
+        <ErrorState
+          title="Unable to load platform admin data"
+          message={error instanceof Error ? error.message : "Backend API unreachable."}
+          onRetry={() => void mutate()}
+          supportHref="/admin/tickets"
+          supportLabel="Open Support Queue"
+        />
       )}
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Link href="/admin/customers" className="fp-card block p-5 hover:border-[#1D4ED8] transition-colors" style={{ borderTopWidth: "3px", borderTopColor: "#0B1E3B" }}>
           <div className="flex items-center justify-between text-xs text-slate-500"><span>Companies / Customers</span><Building2 className="h-4 w-4 text-[#0B1E3B]" /></div>
           <div className="mt-2 text-3xl font-bold tabular-nums">{data?.totalTenants ?? 0}</div>
-          <div className="text-[11px] text-emerald-600">{data?.activeTenants ?? 0} active · {data?.totalCustomers ?? 0} portal customers</div>
+          <div className="text-[11px] text-emerald-700 dark:text-emerald-400">{data?.activeTenants ?? 0} active · {data?.totalCustomers ?? 0} portal customers</div>
         </Link>
         <Link href="/admin/vehicles" className="fp-card block p-5 hover:border-[#1D4ED8] transition-colors" style={{ borderTopWidth: "3px", borderTopColor: "#1D4ED8" }}>
           <div className="flex items-center justify-between text-xs text-slate-500"><span>Total Vehicles</span><Truck className="h-4 w-4 text-[#1D4ED8]" /></div>
@@ -202,7 +191,7 @@ export default function AdminPage() {
       <section className="fp-card overflow-hidden">
         <div className="border-b border-slate-200 px-5 py-3 text-xs font-bold dark:border-[#1E3354]">Tenant Workspaces</div>
         {isLoading ? (
-          <SkeletonTableRows rows={4} />
+          <LoadingSkeleton rows={4} columns={6} />
         ) : tenants.length === 0 ? (
           <div className="p-4"><EmptyState title="No tenant workspaces loaded" description={error ? "Connect the backend API and click Retry." : "No tenant workspaces exist yet."} /></div>
         ) : (
@@ -222,7 +211,7 @@ export default function AdminPage() {
               <tbody className="divide-y divide-slate-100 dark:divide-[#1E3354]">
                 {tenants.map((t) => (
                   <tr key={t.id}>
-                    <td className="px-4 py-2.5"><div className="font-semibold">{t.name}</div><div className="font-mono text-[10px] text-slate-400">{t.id} · ABN {t.abn ?? "—"}</div></td>
+                    <td className="px-4 py-2.5"><div className="font-semibold">{t.name}</div><div className="font-mono text-[10px] text-slate-600 dark:text-slate-300">{t.id} · ABN {t.abn ?? "—"}</div></td>
                     <td className="px-4 py-2.5">{t.region} ({t.currency})</td>
                     <td className="px-4 py-2.5">{t.planCode.replace("PLAN-", "")}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{t.vehicles}</td>
@@ -245,11 +234,11 @@ export default function AdminPage() {
         {auditLogs.length === 0 ? (
           <p className="text-xs text-slate-500">No audit entries available yet.</p>
         ) : (
-          <div className="max-h-64 space-y-1 overflow-y-auto text-[11px]">
+          <div tabIndex={0} role="region" aria-label="Recent administrative activity" className="max-h-64 space-y-1 overflow-y-auto text-[11px]">
             {auditLogs.map((a) => (
               <div key={a.id} className="flex items-center justify-between rounded bg-slate-50 px-3 py-1.5 dark:bg-[#10213A]">
                 <span><strong>{a.action}</strong> · {a.entity} · {a.userEmail ?? "system"} ({a.tenantId})</span>
-                <span className="font-mono text-slate-400">{a.at.slice(0, 16).replace("T", " ")}</span>
+                <span className="font-mono text-slate-600 dark:text-slate-300">{a.at.slice(0, 16).replace("T", " ")}</span>
               </div>
             ))}
           </div>

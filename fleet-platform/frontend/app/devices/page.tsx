@@ -5,6 +5,7 @@ import { useState } from "react";
 import useSWR from "swr";
 import { Download, FileDown, Plus, Upload } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { PrivacyLockBadge } from "@/components/PrivacyLockBadge";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SummaryCardGrid } from "@/components/ui/SummaryCardGrid";
@@ -138,9 +139,9 @@ export default function DevicesInventoryPage() {
         onRetry={() => mutate()}
         rows={data}
         columns={[
-          { key: "imei", header: "IMEI", render: (r) => <span className="font-mono font-semibold">{r.imei}</span> },
+          { key: "imei", header: "IMEI", render: (r) => <span className="inline-flex items-center gap-1.5 font-mono font-semibold">{r.imei}<PrivacyLockBadge /></span> },
           { key: "model", header: "Model", render: (r) => r.model },
-          { key: "sim", header: "SIM ICCID", render: (r) => <span className="font-mono text-[11px]">{r.sim ? `${r.sim.iccid} (${r.sim.carrier})` : "—"}</span> },
+          { key: "sim", header: "SIM ICCID", render: (r) => <span className="inline-flex items-center gap-1.5 font-mono text-[11px]">{r.sim ? <>{r.sim.iccid} ({r.sim.carrier})<PrivacyLockBadge /></> : "—"}</span> },
           { key: "veh", header: "Vehicle", render: (r) => r.vehicle?.registrationNumber ?? "Unassigned" },
           {
             key: "st",

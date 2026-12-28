@@ -35,7 +35,7 @@ export function FleetHealthCard() {
   if (!data) return null;
 
   const accent =
-    data.band === "EXCELLENT" ? "#10B981" : data.band === "GOOD" ? "#3B82F6" : "#F59E0B";
+    data.band === "EXCELLENT" ? "#047857" : data.band === "GOOD" ? "#1D4ED8" : "#B45309";
 
   return (
     <section

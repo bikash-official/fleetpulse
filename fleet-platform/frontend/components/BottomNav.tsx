@@ -18,7 +18,7 @@ export function BottomNav() {
   return (
     <nav
       aria-label="Mobile navigation"
-      className="fixed inset-x-0 bottom-0 z-40 flex border-t border-slate-200 bg-white/95 backdrop-blur-md select-none lg:hidden dark:border-[#1E3354] dark:bg-[#0B182C]/95"
+      className="fixed inset-x-0 bottom-0 z-40 flex border-t border-slate-200 bg-white/95 backdrop-blur-md select-none md:hidden dark:border-[#1E3354] dark:bg-[#0B182C]/95"
       style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
     >
       {TABS.map((tab) => {
@@ -31,6 +31,7 @@ export function BottomNav() {
           <Link
             key={tab.href}
             href={tab.href}
+            scroll={false}
             aria-current={active ? "page" : undefined}
             className={`flex min-h-[56px] flex-1 flex-col items-center justify-center gap-0.5 px-1 text-[10px] font-semibold transition-colors ${
               active

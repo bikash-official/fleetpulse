@@ -6,19 +6,19 @@ import { Plus } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { fuelFetchJson } from "@/lib/fuel-api";
+import { adminFetchJson } from "@/lib/admin-api";
 
 interface ResellerRow { id: string; code: string; name: string; contactEmail: string; region: string; commissionPct: number; isActive: boolean; _count: { tenants: number }; }
 
 export default function ResellersPage() {
-  const { data, isLoading, error, mutate } = useSWR<ResellerRow[]>("/api/admin/resellers", (p: string) => fuelFetchJson<ResellerRow[]>(p));
+  const { data, isLoading, error, mutate } = useSWR<ResellerRow[]>("/api/admin/partners", (p: string) => adminFetchJson<ResellerRow[]>(p));
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [comm, setComm] = useState("15");
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
-    await fuelFetchJson("/api/admin/resellers", {
+    await adminFetchJson("/api/admin/resellers", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, contactEmail: email, commissionPct: Number(comm) }),

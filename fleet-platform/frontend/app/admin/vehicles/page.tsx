@@ -5,7 +5,7 @@ import useSWR from "swr";
 import { AppShell } from "@/components/AppShell";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { adminFetchJson } from "@/lib/admin-api";
 
 interface AdminVehicleRow {
   id: string;
@@ -32,19 +32,15 @@ export default function AdminVehiclesPage() {
 
   const { data, isLoading, error, mutate } = useSWR<{ total: number; vehicles: AdminVehicleRow[] }>(
     `/api/admin/vehicles?${qs.toString()}`,
-    async (p: string) => {
-      const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.json();
-    },
+    (p: string) => adminFetchJson<{ total: number; vehicles: AdminVehicleRow[] }>(p),
   );
 
   return (
     <AppShell title="Back Office · All Vehicles" subtitle="Cross-tenant vehicle registry, groups & live operational status">
       <PageHeader breadcrumbs={[{ label: "Back Office", href: "/admin" }, { label: "Vehicles" }]} title="All Vehicles (Global)" />
       <div className="flex flex-wrap gap-2 text-xs">
-        <input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Search plate, name, company..." className="w-64 rounded-lg border px-3 py-1.5 dark:border-[#1E3354] dark:bg-[#10213A]" />
-        <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} className="rounded-lg border px-3 py-1.5 dark:border-[#1E3354] dark:bg-[#10213A]">
+        <input aria-label="Search vehicles" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Search plate, name, company..." className="w-64 rounded-lg border px-3 py-1.5 dark:border-[#1E3354] dark:bg-[#10213A]" />
+        <select aria-label="Filter vehicles by status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} className="rounded-lg border px-3 py-1.5 dark:border-[#1E3354] dark:bg-[#10213A]">
           <option value="">All Status</option>
           <option value="RUNNING">Running</option>
           <option value="IDLE">Idle</option>

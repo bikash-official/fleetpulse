@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   UnauthorizedException,
@@ -184,6 +185,13 @@ export class AuthService {
       throw new UnauthorizedException('Invalid email or password.');
     }
 
+    if (!user.tenant.isActive || user.tenant.billingStatus === 'SUSPENDED') {
+      throw new ForbiddenException({
+        error: 'ACCOUNT_SUSPENDED',
+        message: 'Account Suspended — Contact Support',
+      });
+    }
+
     const device = /mobile|android|iphone/i.test(userAgent ?? '') ? 'MOBILE' : 'WEB';
     await this.prisma.userAccessLog.create({
       data: {
@@ -227,10 +235,18 @@ export class AuthService {
       }
       const user = await this.prisma.user.findFirst({
         where: { id: decoded.sub, tenantId: decoded.tenantId, deletedAt: null },
+        include: { tenant: true },
       });
       if (!user) throw new UnauthorizedException('Account no longer active.');
+      if (!user.tenant.isActive || user.tenant.billingStatus === 'SUSPENDED') {
+        throw new ForbiddenException({
+          error: 'ACCOUNT_SUSPENDED',
+          message: 'Account Suspended — Contact Support',
+        });
+      }
       return this.signTokens(user);
-    } catch {
+    } catch (err) {
+      if (err instanceof ForbiddenException) throw err;
       throw new UnauthorizedException('Refresh token expired or invalid.');
     }
   }

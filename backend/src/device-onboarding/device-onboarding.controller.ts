@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, Patch, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
+import { Roles } from '../auth/jwt-auth.guard.js';
 import { CurrentUser, TenantId, type AuthenticatedUser } from '../common/tenant.decorator.js';
 import { DeviceOnboardingService } from './device-onboarding.service.js';
 
@@ -7,9 +8,16 @@ import { DeviceOnboardingService } from './device-onboarding.service.js';
 export class DeviceOnboardingController {
   constructor(private readonly service: DeviceOnboardingService) {}
 
+  @Roles('SUPER_ADMIN', 'RESELLER')
   @Get('device-models')
   listDeviceModels() {
     return this.service.listDeviceModels();
+  }
+
+  @Roles('SUPER_ADMIN', 'RESELLER', 'OWNER')
+  @Get('device-choices')
+  listDeviceChoices() {
+    return this.service.listCustomerDeviceChoices();
   }
 
   @Get('carriers')

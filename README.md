@@ -42,6 +42,8 @@ flowchart LR
 | Module | Status | Highlights |
 |---|---|---|
 | **Dashboard** | ✅ | 957-vehicle benchmark, Fleet Health Score (`0–100`), 15 draggable widgets (`@dnd-kit`), count-up KPIs |
+| **Compact Navigation** | ✅ | `70px` `#0B1E3B` icon rail (`IconSidebar.tsx`) with hover tooltips, zero-CLS `220px` slide-out submenus (pin persisted), auto-breadcrumbs, mobile `BottomNav` + drawer, scroll-safe Super Admin |
+| **Back Office / Admin** | ✅ | Tenant/user/partner/device/vehicle/subscription/support/troubleshoot/log console (`GET /api/admin/health` + structured `AdminAPI` request logging + resilient `ErrorState`/`LoadingSkeleton` UX) |
 | **Vehicle Workspace** | ✅ | 18-col `/vehicles` grid, 4-tab `/vehicles/[id]` editor (`General`/`Profile`/`Sensors`/`Document`), 60-sensor catalog + calibration curve, `/pair-device`, `/vehicle-groups`, `CUSTOMER_SIMPLE` mode |
 | **Tracking** | ✅ | 3-pane `/tracking` command centre: clickable status cards w/ %, multi-filter toolbar (`@turf/turf` geofence + CSV), 4-level checkbox tree + Choose Columns, MapLibre badges/follow-camera/trail, **19-widget collapsible rail** (`5` in `CUSTOMER_SIMPLE`), top-center `1x–16x` playback dropdown, signed Share QR modal, 26-field Tooltip Widget configurator, OTP security |
 | **Reports** | ✅ | 17 categories, PDF/XLSX/CSV exports, BullMQ scheduled digests, Custom Report Builder |
@@ -125,4 +127,4 @@ Infrastructure dependencies are licensed separately by their respective authors;
 
 - **Author:** Bikash Kumar Yadav / FleetPulse
 - **Email:** `ops@fleetpulse.com.au`
-- **Documentation:** [docs/architecture.md](docs/architecture.md) · [docs/api.md](docs/api.md) · [docs/tracking-workspace.md](docs/tracking-workspace.md) · [docs/tooltip-widget.md](docs/tooltip-widget.md) · [docs/playback.md](docs/playback.md) · [docs/vehicle-workspace.md](docs/vehicle-workspace.md) · [docs/view-modes.md](docs/view-modes.md) · [docs/sensor-catalog.md](docs/sensor-catalog.md) · [docs/pair-device-guide.md](docs/pair-device-guide.md) · [docs/deployment-aws-sydney.md](docs/deployment-aws-sydney.md)
+- **Documentation:** [docs/architecture.md](docs/architecture.md) · [docs/api.md](docs/api.md) · [docs/navigation-redesign.md](docs/navigation-redesign.md) · [docs/admin-api-fixes.md](docs/admin-api-fixes.md) · [docs/tracking-workspace.md](docs/tracking-workspace.md) · [docs/tooltip-widget.md](docs/tooltip-widget.md) · [docs/playback.md](docs/playback.md) · [docs/vehicle-workspace.md](docs/vehicle-workspace.md) · [docs/view-modes.md](docs/view-modes.md) · [docs/sensor-catalog.md](docs/sensor-catalog.md) · [docs/pair-device-guide.md](docs/pair-device-guide.md) · [docs/deployment-aws-sydney.md](docs/deployment-aws-sydney.md)

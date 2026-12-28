@@ -11,7 +11,7 @@ import {
   Post,
 } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
-import { TenantId } from '../common/tenant.decorator.js';
+import { CurrentUser, TenantId, type AuthenticatedUser } from '../common/tenant.decorator.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 @Controller('api/auth/sso')
@@ -190,6 +190,56 @@ export class OnboardingController {
       },
       select: { onboardingStep: true, onboardingCompleted: true },
     });
+  }
+
+  /** First-login 4-step tour progress persisted per user in users.preferences.tour (zero migrations). */
+  @Get('tour')
+  async getTour(@TenantId() tenantId: string, @CurrentUser() user?: AuthenticatedUser) {
+    if (!user?.userId || user.userId.startsWith('qa-')) {
+      return { step: 0, completed: false, skipped: false, persisted: false };
+    }
+    const dbUser = await this.prisma.user.findFirst({
+      where: { id: user.userId, tenantId },
+      select: { preferences: true },
+    });
+    const prefs = (dbUser?.preferences ?? {}) as Record<string, unknown>;
+    const tour = (prefs.tour ?? {}) as { step?: number; completed?: boolean; skipped?: boolean; updatedAt?: string };
+    return {
+      step: Number.isFinite(Number(tour.step)) ? Number(tour.step) : 0,
+      completed: Boolean(tour.completed),
+      skipped: Boolean(tour.skipped),
+      updatedAt: tour.updatedAt ?? null,
+      persisted: Boolean(dbUser),
+    };
+  }
+
+  @Patch('tour')
+  async saveTour(
+    @TenantId() tenantId: string,
+    @Body() body: { step?: number; completed?: boolean; skipped?: boolean },
+    @CurrentUser() user?: AuthenticatedUser,
+  ) {
+    const step = Math.max(0, Math.min(3, Math.floor(Number(body?.step ?? 0) || 0)));
+    const completed = Boolean(body?.completed);
+    const skipped = Boolean(body?.skipped);
+    const tourState = { step, completed, skipped, updatedAt: new Date().toISOString() };
+
+    if (!user?.userId) {
+      return { ...tourState, persisted: false };
+    }
+    const dbUser = await this.prisma.user.findFirst({
+      where: { id: user.userId, tenantId },
+      select: { id: true, preferences: true },
+    });
+    if (!dbUser) {
+      return { ...tourState, persisted: false };
+    }
+    const current = (dbUser.preferences ?? {}) as Record<string, unknown>;
+    await this.prisma.user.update({
+      where: { id: dbUser.id },
+      data: { preferences: { ...current, tour: tourState } as never },
+    });
+    return { ...tourState, persisted: true };
   }
 }
 

@@ -3,8 +3,11 @@
 import { useState } from "react";
 import useSWR from "swr";
 import { AppShell } from "@/components/AppShell";
+import { EmptyState } from "@/components/EmptyState";
+import { ErrorState } from "@/components/ErrorState";
+import { LoadingSkeleton } from "@/components/LoadingSkeleton";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { adminFetchJson } from "@/lib/admin-api";
 
 const LOG_TYPES = [
   { id: "audit", label: "Audit Logs" },
@@ -17,13 +20,9 @@ const LOG_TYPES = [
 
 export default function AdminLogsPage() {
   const [type, setType] = useState<string>("audit");
-  const { data, isLoading, error } = useSWR<{ type: string; total: number; items: Array<Record<string, unknown>> }>(
+  const { data, isLoading, error, mutate } = useSWR<{ type: string; total: number; items: Array<Record<string, unknown>> }>(
     `/api/admin/logs?type=${type}`,
-    async (p: string) => {
-      const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.json();
-    },
+    (p: string) => adminFetchJson<{ type: string; total: number; items: Array<Record<string, unknown>> }>(p),
   );
 
   return (
@@ -37,14 +36,27 @@ export default function AdminLogsPage() {
         ))}
       </div>
 
-      {error && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs text-red-800">Unable to load logs: {error.message}</div>}
+      {error && (
+        <ErrorState
+          title="Unable to load platform logs"
+          message={error instanceof Error ? error.message : "Backend API unreachable."}
+          onRetry={() => void mutate()}
+          supportHref="/admin/tickets"
+          supportLabel="Open Support Queue"
+        />
+      )}
 
       <div className="fp-card overflow-hidden">
         <div className="border-b px-4 py-2.5 text-xs font-bold dark:border-[#1E3354]">{type.toUpperCase()} ({data?.total ?? 0})</div>
         {isLoading ? (
-          <div className="p-8 text-center text-xs text-slate-500">Loading logs...</div>
+          <LoadingSkeleton rows={6} columns={3} />
         ) : (data?.items?.length ?? 0) === 0 ? (
-          <div className="p-8 text-center text-xs text-slate-500">No entries recorded for this log stream yet.</div>
+          <div className="p-4">
+            <EmptyState
+              title="No log entries yet"
+              description={`No events have been recorded in the ${type} log stream yet.`}
+            />
+          </div>
         ) : (
           <div className="divide-y divide-slate-100 text-[11px] dark:divide-[#1E3354]">
             {data!.items.map((item, idx) => (
@@ -54,7 +66,7 @@ export default function AdminLogsPage() {
                   {String(item.entity ?? item.imeiMasked ?? item.status ?? item.userEmail ?? item.ip ?? "")}
                   {item.description ? ` — ${String(item.description)}` : ""}
                 </div>
-                <span className="shrink-0 font-mono text-[10px] text-slate-400">
+                <span className="shrink-0 font-mono text-[10px] text-slate-600 dark:text-slate-300">
                   {String(item.at ?? item.sentAt ?? item.createdAt ?? "").slice(0, 19).replace("T", " ")}
                 </span>
               </div>

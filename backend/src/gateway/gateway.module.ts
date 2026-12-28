@@ -369,17 +369,19 @@ export class GatewayController {
     return { status: 'ok', timestamp: new Date().toISOString(), ...this.gateway.getMetrics() };
   }
 
+  @Roles('SUPER_ADMIN', 'RESELLER')
   @Get('metrics')
   metrics() {
     return this.gateway.getMetrics();
   }
 
+  @Roles('SUPER_ADMIN', 'RESELLER')
   @Get('outbox/stats')
   outboxStats(@TenantId() tenantId: string) {
     return this.outboxWorker.getStats(tenantId);
   }
 
-  @Roles('SUPER_ADMIN', 'OWNER', 'ADMIN')
+  @Roles('SUPER_ADMIN')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('outbox/replay-failed')
   replayFailed(
@@ -390,11 +392,13 @@ export class GatewayController {
     return this.outboxWorker.replayFailed(tenantId, user?.email ?? 'operator', body?.limit ?? 50);
   }
 
+  @Roles('SUPER_ADMIN', 'RESELLER')
   @Get('protocols')
   protocols() {
     return this.gateway.getProtocols();
   }
 
+  @Roles('SUPER_ADMIN', 'RESELLER')
   @Get('device-statuses')
   deviceStatuses(@TenantId() tenantId: string) {
     return this.gateway.getDeviceStatuses(tenantId);

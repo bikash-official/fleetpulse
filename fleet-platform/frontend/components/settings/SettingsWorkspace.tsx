@@ -23,6 +23,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
+import { PrivacyLockBadge } from "@/components/PrivacyLockBadge";
 import { ScheduleReportPanel } from "@/components/ScheduleReportPanel";
 import { GeofenceMap } from "@/components/GeofenceMap";
 import { useTheme } from "@/components/ThemeProvider";
@@ -1920,8 +1921,9 @@ export function SettingsWorkspace({ initialTab = "general" }: { initialTab?: Set
           {activeTab === "developer" && (
             <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
               <div>
-                <h2 className="text-sm font-semibold text-slate-900">
+                <h2 className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900">
                   Developer REST API Keys
+                  <PrivacyLockBadge label="End-to-end encrypted & SHA-256 hashed" />
                 </h2>
                 <p className="text-xs text-slate-500">
                   Keys are hashed with SHA-256 before storage in PostgreSQL. Plain-text
@@ -2005,7 +2007,10 @@ export function SettingsWorkspace({ initialTab = "general" }: { initialTab?: Set
                           {k.name}
                         </td>
                         <td className="py-2.5 font-mono text-slate-600">
-                          {k.keyPrefix}••••••••
+                          <span className="inline-flex items-center gap-1.5">
+                            {k.keyPrefix}••••••••
+                            <PrivacyLockBadge />
+                          </span>
                         </td>
                         <td className="py-2.5 text-slate-500">
                           {k.scopes.join(", ")}
@@ -2062,6 +2067,37 @@ export function SettingsWorkspace({ initialTab = "general" }: { initialTab?: Set
                     className="rounded-lg bg-[#0B1E3B] px-3.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
                   >
                     {theme === "dark" ? "Switch to Light" : "Switch to Dark"}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+                  <div>
+                    <div className="font-semibold text-slate-900">Guided Setup Tour</div>
+                    <div className="text-slate-600">Replay the 4-step walkthrough (Vehicles, Pair Device, Geofence, Alerts)</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const raw = window.localStorage.getItem("fleetpulse_user");
+                        const parsed = raw ? (JSON.parse(raw) as { email?: string }) : null;
+                        window.localStorage.removeItem(`fleetpulse_tour_completed_${parsed?.email ?? "default"}`);
+                        const headers = getAuthHeaders();
+                        headers.set("Content-Type", "application/json");
+                        await fetch(`${API_BASE_URL}/api/onboarding/tour`, {
+                          method: "PATCH",
+                          headers,
+                          body: JSON.stringify({ step: 0, completed: false, skipped: false }),
+                        });
+                      } catch {
+                        // Continue opening tour even if offline
+                      }
+                      window.dispatchEvent(new Event("fleetpulse:start-tour"));
+                      router.push("/dashboard");
+                    }}
+                    className="rounded-lg border border-[#1D4ED8] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1D4ED8] hover:bg-blue-50 cursor-pointer"
+                  >
+                    Take tour again
                   </button>
                 </div>
 

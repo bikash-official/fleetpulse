@@ -75,6 +75,40 @@ export class DeviceOnboardingService {
     return this.prisma.gpsDeviceModel.findMany({ orderBy: [{ brand: 'asc' }, { model: 'asc' }] });
   }
 
+  /** Stripped customer-safe projection: zero ports, zero protocols, zero engines, zero transports. */
+  async listCustomerDeviceChoices() {
+    const models = await this.prisma.gpsDeviceModel.findMany({
+      select: {
+        id: true,
+        brand: true,
+        model: true,
+        cellular: true,
+        auBand28: true,
+        lifecycleStatus: true,
+      },
+      orderBy: [{ brand: 'asc' }, { model: 'asc' }],
+    });
+    return models.map((m) => {
+      const cell = (m.cellular ?? '').toLowerCase();
+      const friendlyHint =
+        m.lifecycleStatus === 'END_OF_LIFE'
+          ? 'Legacy 2G tracker (not recommended for AU)'
+          : cell.includes('cat-m1') || cell.includes('nb')
+            ? 'Low-power 4G IoT tracker'
+            : cell.includes('4g') || cell.includes('lte') || cell.includes('cat-1')
+              ? '4G vehicle GPS tracker'
+              : 'GPS fleet tracker';
+      return {
+        id: m.id,
+        brand: m.brand,
+        model: m.model,
+        friendlyLabel: `${m.brand} ${m.model} — ${friendlyHint}`,
+        hasBand28: m.auBand28,
+        lifecycleStatus: m.lifecycleStatus,
+      };
+    });
+  }
+
   listCarriers() {
     return AU_CARRIERS;
   }

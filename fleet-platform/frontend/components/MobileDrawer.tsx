@@ -6,9 +6,17 @@ import { ChevronDown, ChevronRight, Menu, X } from "lucide-react";
 import {
   getStoredUserRoleServerSnapshot,
   getStoredUserRoleSnapshot,
+  getViewModeServerSnapshot,
+  getViewModeSnapshot,
   getVisibleNavigationModules,
   subscribeStoredUserRole,
+  subscribeViewMode,
 } from "@/lib/navigation";
+import {
+  getViewAsServerSnapshot,
+  getViewAsSnapshot,
+  subscribeViewAs,
+} from "@/lib/roles";
 
 export function MobileDrawer() {
   const [open, setOpen] = useState(false);
@@ -18,8 +26,18 @@ export function MobileDrawer() {
     getStoredUserRoleSnapshot,
     getStoredUserRoleServerSnapshot,
   );
+  const viewMode = useSyncExternalStore(
+    subscribeViewMode,
+    getViewModeSnapshot,
+    getViewModeServerSnapshot,
+  );
+  const viewAsCustomer = useSyncExternalStore(
+    subscribeViewAs,
+    getViewAsSnapshot,
+    getViewAsServerSnapshot,
+  );
 
-  const modules = getVisibleNavigationModules(role);
+  const modules = getVisibleNavigationModules(role, viewMode, viewAsCustomer);
 
   return (
     <>
@@ -27,14 +45,14 @@ export function MobileDrawer() {
         type="button"
         onClick={() => setOpen(true)}
         aria-label="Open FleetPulse menu"
-        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 select-none lg:hidden dark:border-[#1E3354] dark:bg-[#10213A] dark:text-slate-200 cursor-pointer"
+        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 select-none md:hidden dark:border-[#1E3354] dark:bg-[#10213A] dark:text-slate-200 cursor-pointer"
       >
         <Menu className="h-5 w-5" />
       </button>
 
       {open && (
         <div
-          className="fixed inset-0 z-50 flex bg-slate-900/60 backdrop-blur-xs lg:hidden"
+          className="fixed inset-0 z-50 flex bg-slate-900/60 backdrop-blur-xs md:hidden"
           role="dialog"
           aria-modal="true"
           aria-label="FleetPulse navigation drawer"
