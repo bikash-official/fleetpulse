@@ -4,7 +4,7 @@ import useSWR from "swr";
 import { AppShell } from "@/components/AppShell";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { adminFetchJson } from "@/lib/admin-api";
 
 interface UsersResponse {
   backOffice: Array<{ id: string; name: string; email: string; role: string; isActive: boolean; tenant: { name: string } }>;
@@ -16,11 +16,7 @@ interface UsersResponse {
 export default function AdminUsersPage() {
   const { data, isLoading, error, mutate } = useSWR<UsersResponse>(
     "/api/admin/users",
-    async (p: string) => {
-      const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.json();
-    },
+    (p: string) => adminFetchJson<UsersResponse>(p),
   );
 
   return (
@@ -49,6 +45,8 @@ export default function AdminUsersPage() {
       <DataTable
         title="Customer Users"
         loading={isLoading}
+        error={error?.message ?? null}
+        onRetry={() => mutate()}
         rows={data?.customerUsers ?? []}
         columns={[
           { key: "name", header: "Name", render: (u) => u.name },
@@ -60,6 +58,8 @@ export default function AdminUsersPage() {
       <DataTable
         title="Field Installers / Technicians"
         loading={isLoading}
+        error={error?.message ?? null}
+        onRetry={() => mutate()}
         rows={data?.installers ?? []}
         columns={[
           { key: "name", header: "Name", render: (i) => i.name },

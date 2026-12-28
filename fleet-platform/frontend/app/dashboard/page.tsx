@@ -424,21 +424,28 @@ export default function DashboardPage() {
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Data Frequency</h3>
           <p className="text-[11px] text-slate-500">Reporting interval distribution</p>
           <div className="mt-3 h-56">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={freqRes?.data ?? []}>
-                <defs>
-                  <linearGradient id="fpFreqGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#1D4ED8" stopOpacity={0.95} />
-                    <stop offset="100%" stopColor="#38BDF8" stopOpacity={0.55} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" strokeOpacity={0.5} />
-                <XAxis dataKey="interval" tick={{ fontSize: 11 }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                <Tooltip content={<GlassChartTooltip />} />
-                <Bar dataKey="devices" name="Devices" fill="url(#fpFreqGrad)" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            {freqError || (freqRes && freqRes.data.length === 0) ? (
+              <div className="flex h-full flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-center text-xs text-slate-600 dark:border-[#1E3354] dark:bg-[#10213A]/60 dark:text-slate-300">
+                <span>{freqError ? "Live telemetry unavailable — reconnect API to load chart." : "No reporting interval data yet."}</span>
+                {freqError && <button type="button" onClick={() => void mutateFreq()} className="mt-2 rounded-md bg-[#0B1E3B] px-3 py-1 text-[11px] font-semibold text-white cursor-pointer">Retry</button>}
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={freqRes?.data ?? []}>
+                  <defs>
+                    <linearGradient id="fpFreqGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#1D4ED8" stopOpacity={0.95} />
+                      <stop offset="100%" stopColor="#38BDF8" stopOpacity={0.55} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" strokeOpacity={0.5} />
+                  <XAxis dataKey="interval" tick={{ fontSize: 11 }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                  <Tooltip content={<GlassChartTooltip />} />
+                  <Bar dataKey="devices" name="Devices" fill="url(#fpFreqGrad)" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
 
@@ -447,21 +454,32 @@ export default function DashboardPage() {
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Object Brand / Model</h3>
           <p className="text-[11px] text-slate-500">Manufacturer mix including EV fleet</p>
           <div className="relative mt-3 h-56">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie data={(brandRes?.data ?? []).slice(0, 7)} dataKey="count" nameKey="brand" innerRadius={48} outerRadius={78} paddingAngle={2}>
-                  {(brandRes?.data ?? []).slice(0, 7).map((entry, idx) => (
-                    <Cell key={entry.brand} fill={DONUT_COLORS[idx % DONUT_COLORS.length]} />
-                  ))}
-                </Pie>
-                <Tooltip content={<GlassChartTooltip />} />
-                <Legend wrapperStyle={{ fontSize: "10px" }} />
-              </PieChart>
-            </ResponsiveContainer>
-            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-7">
-              <span className="text-xl font-bold text-slate-900 tabular-nums dark:text-white">{metrics.totalVehicles}</span>
-              <span className="text-[9px] font-semibold uppercase text-slate-400">Objects</span>
-            </div>
+            {brandError || (brandRes && brandRes.data.length === 0) ? (
+              <div className="flex h-full flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-center text-xs text-slate-600 dark:border-[#1E3354] dark:bg-[#10213A]/60 dark:text-slate-300">
+                <span>{brandError ? "Live brand breakdown unavailable — reconnect API to load chart." : "No vehicle brand records yet."}</span>
+                {brandError && <button type="button" onClick={() => void mutateBrand()} className="mt-2 rounded-md bg-[#0B1E3B] px-3 py-1 text-[11px] font-semibold text-white cursor-pointer">Retry</button>}
+              </div>
+            ) : (
+              <>
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie data={(brandRes?.data ?? []).slice(0, 7)} dataKey="count" nameKey="brand" innerRadius={48} outerRadius={78} paddingAngle={2}>
+                      {(brandRes?.data ?? []).slice(0, 7).map((entry, idx) => (
+                        <Cell key={entry.brand} fill={DONUT_COLORS[idx % DONUT_COLORS.length]} />
+                      ))}
+                    </Pie>
+                    <Tooltip content={<GlassChartTooltip />} />
+                    <Legend wrapperStyle={{ fontSize: "10px" }} />
+                  </PieChart>
+                </ResponsiveContainer>
+                {(brandRes?.data ?? []).length > 0 && (
+                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-7">
+                    <span className="text-xl font-bold text-slate-900 tabular-nums dark:text-white">{metrics.totalVehicles}</span>
+                    <span className="text-[9px] font-semibold uppercase text-slate-400">Objects</span>
+                  </div>
+                )}
+              </>
+            )}
           </div>
         </div>
 
@@ -470,15 +488,22 @@ export default function DashboardPage() {
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Object Group</h3>
           <p className="text-[11px] text-slate-500">Operational division allocation</p>
           <div className="mt-3 h-56">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={groupRes?.data ?? []} layout="vertical" margin={{ left: 24 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" strokeOpacity={0.5} />
-                <XAxis type="number" tick={{ fontSize: 10 }} />
-                <YAxis type="category" dataKey="group" width={95} tick={{ fontSize: 10 }} />
-                <Tooltip content={<GlassChartTooltip />} />
-                <Bar dataKey="count" name="Objects" fill="#0B1E3B" radius={[0, 6, 6, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            {groupError || (groupRes && groupRes.data.length === 0) ? (
+              <div className="flex h-full flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-center text-xs text-slate-600 dark:border-[#1E3354] dark:bg-[#10213A]/60 dark:text-slate-300">
+                <span>{groupError ? "Live group breakdown unavailable — reconnect API to load chart." : "No vehicle groups yet."}</span>
+                {groupError && <button type="button" onClick={() => void mutateGroup()} className="mt-2 rounded-md bg-[#0B1E3B] px-3 py-1 text-[11px] font-semibold text-white cursor-pointer">Retry</button>}
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={groupRes?.data ?? []} layout="vertical" margin={{ left: 24 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" strokeOpacity={0.5} />
+                  <XAxis type="number" tick={{ fontSize: 10 }} />
+                  <YAxis type="category" dataKey="group" width={95} tick={{ fontSize: 10 }} />
+                  <Tooltip content={<GlassChartTooltip />} />
+                  <Bar dataKey="count" name="Objects" fill="#0B1E3B" radius={[0, 6, 6, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
 
@@ -487,17 +512,24 @@ export default function DashboardPage() {
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Application Usage</h3>
           <p className="text-[11px] text-slate-500">Active &lt;24h vs inactive by company</p>
           <div className="mt-3 h-56">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={usageRes?.data ?? []}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" strokeOpacity={0.5} />
-                <XAxis dataKey="company" tick={{ fontSize: 9 }} />
-                <YAxis tick={{ fontSize: 10 }} />
-                <Tooltip content={<GlassChartTooltip />} />
-                <Legend wrapperStyle={{ fontSize: "10px" }} />
-                <Bar dataKey="loggedIn" name="Active 24h" stackId="a" fill="#22c55e" />
-                <Bar dataKey="notLoggedIn" name="Inactive" stackId="a" fill="#cbd5e1" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            {usageError || (usageRes && usageRes.data.length === 0) ? (
+              <div className="flex h-full flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-center text-xs text-slate-600 dark:border-[#1E3354] dark:bg-[#10213A]/60 dark:text-slate-300">
+                <span>{usageError ? "Live usage metrics unavailable — reconnect API to load chart." : "No usage records yet."}</span>
+                {usageError && <button type="button" onClick={() => void mutateUsage()} className="mt-2 rounded-md bg-[#0B1E3B] px-3 py-1 text-[11px] font-semibold text-white cursor-pointer">Retry</button>}
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={usageRes?.data ?? []}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" strokeOpacity={0.5} />
+                  <XAxis dataKey="company" tick={{ fontSize: 9 }} />
+                  <YAxis tick={{ fontSize: 10 }} />
+                  <Tooltip content={<GlassChartTooltip />} />
+                  <Legend wrapperStyle={{ fontSize: "10px" }} />
+                  <Bar dataKey="loggedIn" name="Active 24h" stackId="a" fill="#22c55e" />
+                  <Bar dataKey="notLoggedIn" name="Inactive" stackId="a" fill="#cbd5e1" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
 
@@ -513,19 +545,26 @@ export default function DashboardPage() {
             <Link href="/crm" className="text-[11px] font-semibold text-[#1D4ED8] hover:underline">View</Link>
           </div>
           <div className="mt-3 h-56">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={ticketsRes?.data ?? []}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" strokeOpacity={0.5} />
-                <XAxis dataKey="status" tick={{ fontSize: 11 }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                <Tooltip content={<GlassChartTooltip />} />
-                <Bar dataKey="count" name="Tickets" radius={[6, 6, 0, 0]}>
-                  {(ticketsRes?.data ?? []).map((e) => (
-                    <Cell key={e.status} fill={e.color} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
+            {ticketsError || (ticketsRes && ticketsRes.data.length === 0) ? (
+              <div className="flex h-full flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-center text-xs text-slate-600 dark:border-[#1E3354] dark:bg-[#10213A]/60 dark:text-slate-300">
+                <span>{ticketsError ? "Live CRM status unavailable — reconnect API to load chart." : "No support tickets yet."}</span>
+                {ticketsError && <button type="button" onClick={() => void mutateTickets()} className="mt-2 rounded-md bg-[#0B1E3B] px-3 py-1 text-[11px] font-semibold text-white cursor-pointer">Retry</button>}
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={ticketsRes?.data ?? []}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" strokeOpacity={0.5} />
+                  <XAxis dataKey="status" tick={{ fontSize: 11 }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                  <Tooltip content={<GlassChartTooltip />} />
+                  <Bar dataKey="count" name="Tickets" radius={[6, 6, 0, 0]}>
+                    {(ticketsRes?.data ?? []).map((e) => (
+                      <Cell key={e.status} fill={e.color} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
 
@@ -534,15 +573,22 @@ export default function DashboardPage() {
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Faulty Device Error Codes</h3>
           <p className="text-[11px] text-slate-500">Hardware error buckets (x = 1, 4, 7, 10)</p>
           <div className="mt-3 h-56">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={errorRes?.data ?? []}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" strokeOpacity={0.5} />
-                <XAxis dataKey="errorCode" tick={{ fontSize: 11 }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                <Tooltip content={<GlassChartTooltip />} />
-                <Bar dataKey="count" name="Events" fill="#b91c1c" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            {errorCodesError || (errorRes && errorRes.data.length === 0) ? (
+              <div className="flex h-full flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-center text-xs text-slate-600 dark:border-[#1E3354] dark:bg-[#10213A]/60 dark:text-slate-300">
+                <span>{errorCodesError ? "Live error code breakdown unavailable — reconnect API to load chart." : "No device error events logged."}</span>
+                {errorCodesError && <button type="button" onClick={() => void mutateErrors()} className="mt-2 rounded-md bg-[#0B1E3B] px-3 py-1 text-[11px] font-semibold text-white cursor-pointer">Retry</button>}
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={errorRes?.data ?? []}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" strokeOpacity={0.5} />
+                  <XAxis dataKey="errorCode" tick={{ fontSize: 11 }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                  <Tooltip content={<GlassChartTooltip />} />
+                  <Bar dataKey="count" name="Events" fill="#b91c1c" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
 

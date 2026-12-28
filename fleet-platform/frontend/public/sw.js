@@ -7,7 +7,7 @@
 // - Background Sync ('sync-fleetpulse'): Flushes IndexedDB offline mutation queue
 // - Web Push + deep-link notificationclick
 
-const SW_VERSION = "fleetpulse-pwa-v3";
+const SW_VERSION = "fleetpulse-pwa-v4";
 const STATIC_CACHE = `${SW_VERSION}-static`;
 const PAGES_CACHE = `${SW_VERSION}-pages`;
 const API_CACHE = `${SW_VERSION}-api`;
@@ -114,10 +114,17 @@ async function networkFirstApi(request) {
   } catch {
     const cached = await cache.match(request);
     if (cached) return cached;
-    return new Response(JSON.stringify({ offline: true, message: "Offline — showing cached state when available." }), {
-      status: 503,
-      headers: { "Content-Type": "application/json" },
-    });
+    return new Response(
+      JSON.stringify({
+        offline: true,
+        error: "BACKEND_UNREACHABLE",
+        message: "Backend API unreachable — showing cached state when available. Verify server status and retry.",
+      }),
+      {
+        status: 503,
+        headers: { "Content-Type": "application/json" },
+      },
+    );
   }
 }
 

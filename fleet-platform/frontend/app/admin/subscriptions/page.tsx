@@ -5,7 +5,7 @@ import { AppShell } from "@/components/AppShell";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SummaryCardGrid } from "@/components/ui/SummaryCardGrid";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { adminFetchJson } from "@/lib/admin-api";
 
 interface SubResponse {
   plans: Array<{ id: string; code: string; name: string; monthlyPriceAud: number }>;
@@ -16,11 +16,7 @@ interface SubResponse {
 export default function AdminSubscriptionsPage() {
   const { data, isLoading, error, mutate } = useSWR<SubResponse>(
     "/api/admin/subscriptions",
-    async (p: string) => {
-      const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.json();
-    },
+    (p: string) => adminFetchJson<SubResponse>(p),
   );
 
   const totalMrr = (data?.subscriptions ?? []).reduce((s, x) => s + x.mrrAud, 0);
@@ -55,6 +51,8 @@ export default function AdminSubscriptionsPage() {
       <DataTable
         title="Recent Invoices & Transactions"
         loading={isLoading}
+        error={error?.message ?? null}
+        onRetry={() => mutate()}
         rows={data?.invoices ?? []}
         columns={[
           { key: "inv", header: "Invoice #", render: (i) => <span className="font-mono text-[11px]">{i.invoiceNumber}</span> },

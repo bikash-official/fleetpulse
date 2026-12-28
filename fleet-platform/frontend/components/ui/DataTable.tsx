@@ -1,8 +1,9 @@
 "use client";
 
-import { AlertCircle, ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ErrorState } from "../ErrorState";
+import { LoadingSkeleton } from "../LoadingSkeleton";
 import { EmptyState } from "./EmptyState";
-import { SkeletonTableRows } from "./Skeleton";
 
 export interface DataTableColumn<T> {
   key: string;
@@ -67,23 +68,10 @@ export function DataTable<T extends { id: string }>({
       )}
 
       {loading ? (
-        <SkeletonTableRows rows={6} />
+        <LoadingSkeleton rows={6} columns={Math.min(6, Math.max(3, columns.length))} />
       ) : error ? (
-        <div className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
-          <AlertCircle className="h-7 w-7 text-red-600" aria-hidden="true" />
-          <p className="text-xs font-semibold text-slate-900 dark:text-white">
-            Unable to load data
-          </p>
-          <p className="max-w-md text-xs text-slate-600 dark:text-slate-300">{error}</p>
-          {onRetry && (
-            <button
-              type="button"
-              onClick={onRetry}
-              className="mt-2 rounded-lg bg-[#0B1E3B] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#16335F] cursor-pointer"
-            >
-              Retry
-            </button>
-          )}
+        <div className="p-4">
+          <ErrorState message={error} onRetry={onRetry} />
         </div>
       ) : rows.length === 0 ? (
         <div className="p-4">

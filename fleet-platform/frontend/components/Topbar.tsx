@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Bell,
   ChevronDown,
+  ChevronRight,
   Globe,
   KeyRound,
   LogOut,
@@ -22,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { BACKOFFICE_NAVIGATION_MODULES, NAVIGATION_MODULES } from "@/lib/navigation";
 import { MobileDrawer } from "./MobileDrawer";
 import { useTheme } from "./ThemeProvider";
 import { VoiceSearchButton } from "./VoiceSearchButton";
@@ -39,10 +41,29 @@ interface TopbarProps {
   actions?: React.ReactNode;
 }
 
+function getBreadcrumbTrail(pathname: string): string[] {
+  if (pathname === "/admin" || pathname.startsWith("/admin/")) {
+    for (const m of BACKOFFICE_NAVIGATION_MODULES) {
+      if (m.href === pathname) return ["Super Admin", m.label === "Dashboard" ? "Overview" : m.label];
+      const child = m.children?.find((c) => c.href === pathname);
+      if (child) return ["Super Admin", m.label, child.label];
+    }
+    return ["Super Admin"];
+  }
+  for (const m of NAVIGATION_MODULES) {
+    if (m.href === pathname) return [m.label];
+    const child = m.children?.find((c) => c.href === pathname);
+    if (child) return [m.label, child.label];
+  }
+  return [];
+}
+
 export function Topbar({ title, subtitle, actions }: TopbarProps) {
   const t = useTranslations("topbar");
   const router = useRouter();
+  const pathname = usePathname();
   const { theme, toggleTheme } = useTheme();
+  const breadcrumbTrail = getBreadcrumbTrail(pathname);
   const [search, setSearch] = useState("");
   const [bellOpen, setBellOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -161,6 +182,16 @@ export function Topbar({ title, subtitle, actions }: TopbarProps) {
         <div className="flex min-w-0 shrink items-center gap-2.5">
           <MobileDrawer />
           <div className="min-w-0">
+            {breadcrumbTrail.length > 1 && (
+              <nav aria-label="Active location breadcrumb" className="mb-0.5 flex items-center gap-1 text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                {breadcrumbTrail.map((seg, i) => (
+                  <span key={`${seg}-${i}`} className="inline-flex items-center gap-1">
+                    {i > 0 && <ChevronRight className="h-3 w-3 opacity-60" aria-hidden="true" />}
+                    <span className={i === breadcrumbTrail.length - 1 ? "text-[#1D4ED8] dark:text-sky-300" : ""}>{seg}</span>
+                  </span>
+                ))}
+              </nav>
+            )}
             <p className="truncate text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
               {title}
             </p>
@@ -313,6 +344,7 @@ export function Topbar({ title, subtitle, actions }: TopbarProps) {
                   </button>
                   <Link
                     href="/settings?tab=profile"
+                    scroll={false}
                     onClick={() => setMenuOpen(false)}
                     className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#162C4D]"
                   >
@@ -320,6 +352,7 @@ export function Topbar({ title, subtitle, actions }: TopbarProps) {
                   </Link>
                   <Link
                     href="/settings?tab=general"
+                    scroll={false}
                     onClick={() => setMenuOpen(false)}
                     className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#162C4D]"
                   >
@@ -327,6 +360,7 @@ export function Topbar({ title, subtitle, actions }: TopbarProps) {
                   </Link>
                   <Link
                     href="/settings?tab=developer"
+                    scroll={false}
                     onClick={() => setMenuOpen(false)}
                     className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#162C4D]"
                   >
@@ -371,6 +405,7 @@ export function Topbar({ title, subtitle, actions }: TopbarProps) {
                   </div>
                   <Link
                     href="/admin"
+                    scroll={false}
                     onClick={() => setMenuOpen(false)}
                     className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#162C4D]"
                   >
@@ -378,6 +413,7 @@ export function Topbar({ title, subtitle, actions }: TopbarProps) {
                   </Link>
                   <Link
                     href="/terms"
+                    scroll={false}
                     onClick={() => setMenuOpen(false)}
                     className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#162C4D]"
                   >

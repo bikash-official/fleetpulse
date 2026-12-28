@@ -6,7 +6,7 @@ import useSWR from "swr";
 import { AppShell } from "@/components/AppShell";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { adminFetchJson } from "@/lib/admin-api";
 
 interface AdminDeviceRow {
   id: string;
@@ -31,11 +31,7 @@ export default function AdminDevicesPage() {
 
   const { data, isLoading, error, mutate } = useSWR<{ total: number; devices: AdminDeviceRow[] }>(
     `/api/admin/devices?${qs.toString()}`,
-    async (p: string) => {
-      const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.json();
-    },
+    (p: string) => adminFetchJson<{ total: number; devices: AdminDeviceRow[] }>(p),
   );
 
   return (
