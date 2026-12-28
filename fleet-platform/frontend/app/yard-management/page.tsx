@@ -1,17 +1,19 @@
 "use client";
 
-import useSWR from "swr";
 import { BatteryCharging, Warehouse } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
 import { fuelFetchJson } from "@/lib/fuel-api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface SpotRow { id: string; name: string; type: string; occupied: boolean; chargingStatus: string | null; etaFullMin: number | null; }
 interface YardRow { id: string; name: string; address: string; capacity: number; currentOccupancy: number; spots: SpotRow[]; gateEvents: Array<{ id: string; type: string; gateNumber: string; timestamp: string; vehicle: { registrationNumber: string } | null }>; }
 
 export default function YardManagementPage() {
-  const { data, mutate } = useSWR<{ yards: YardRow[] }>("/api/yards", fuelFetchJson);
+  const yardsRes = useApiResource<{ yards: YardRow[] }>("/api/yards");
+  const { data, mutate } = yardsRes;
   const yards = data?.yards ?? [];
 
   const toggle = async (spot: SpotRow) => {
@@ -26,6 +28,7 @@ export default function YardManagementPage() {
   return (
     <AppShell title="Site Visibility & Yard Management" subtitle="Depot capacity, parking spots, EV charging bays & gate entry/exit logs">
       <PageHeader breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Yard Management" }]} title="Yard Management" badge="Phase 10" description="Click any parking spot to toggle occupancy and monitor EV charging bays across Sydney and Melbourne depots." />
+      <ResourceStatusBanner resources={[yardsRes]} />
 
       <div className="space-y-6">
         {yards.map((y) => (

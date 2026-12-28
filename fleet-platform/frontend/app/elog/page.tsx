@@ -1,32 +1,34 @@
 "use client";
 
-import useSWR from "swr";
 import { useState } from "react";
 import { AlertTriangle, Check, ClipboardCheck, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
-
-const fetcher = async (p: string) => {
-  const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-  return res.json();
-};
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
+import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 export default function ELogPage() {
-  const { data: cycles } = useSWR("/api/elog/cycles", fetcher);
-  const { data: entries = [], mutate: mutateEntries } = useSWR<Array<{ id: string; date: string; driveHours: number; workHours: number; restHours: number; status: string; driver: { name: string }; geofence?: { name: string } | null }>>("/api/elog/entries", fetcher);
-  const { data: violations = [], mutate: mutateVio } = useSWR<Array<{ id: string; type: string; severity: string; description: string; at: string; driver: { name: string } }>>("/api/elog/violations", fetcher);
-  const { data: unlocks = [], mutate: mutateUnlocks } = useSWR<Array<{ id: string; code: string; reason: string; status: string; approvedBy: string | null; driver: { name: string } }>>("/api/elog/unlock-requests", fetcher);
-  const { data: drivers = [] } = useSWR<Array<{ id: string; name: string }>>("/api/settings/drivers", fetcher);
+  const cyclesRes = useApiResource<{ cycles?: Array<{ window: string; driveHours: number; workHours: number; restHours: number; violations: number; maxDriveLimit: number }> }>("/api/elog/cycles");
+  const entriesRes = useApiResource<Array<{ id: string; date: string; driveHours: number; workHours: number; restHours: number; status: string; driver: { name: string }; geofence?: { name: string } | null }>>("/api/elog/entries");
+  const vioRes = useApiResource<Array<{ id: string; type: string; severity: string; description: string; at: string; driver: { name: string } }>>("/api/elog/violations");
+  const unlocksRes = useApiResource<Array<{ id: string; code: string; reason: string; status: string; approvedBy: string | null; driver: { name: string } }>>("/api/elog/unlock-requests");
+  const driversRes = useApiResource<Array<{ id: string; name: string }>>("/api/settings/drivers");
+  const cycles = cyclesRes.data;
+  const entries = Array.isArray(entriesRes.data) ? entriesRes.data : [];
+  const violations = Array.isArray(vioRes.data) ? vioRes.data : [];
+  const unlocks = Array.isArray(unlocksRes.data) ? unlocksRes.data : [];
+  const drivers = Array.isArray(driversRes.data) ? driversRes.data : [];
+  const mutateEntries = entriesRes.mutate;
+  const mutateVio = vioRes.mutate;
+  const mutateUnlocks = unlocksRes.mutate;
   const [form, setForm] = useState({ driverId: "", date: "2026-12-20", driveHours: "10.5", workHours: "12.0", restHours: "10.0" });
   const [msg, setMsg] = useState<string | null>(null);
 
   const submitEntry = async (e: React.FormEvent) => {
     e.preventDefault();
-    const headers = getAuthHeaders();
-    headers.set("Content-Type", "application/json");
-    const res = await fetch(`${API_BASE_URL}/api/elog/entries`, {
+    const res = await fetchWithAuthRetry("/api/elog/entries", DEFAULT_TENANT_ID, {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         driverId: form.driverId || drivers[0]?.id,
         date: form.date,
@@ -43,14 +45,17 @@ export default function ELogPage() {
   };
 
   const reviewUnlock = async (id: string, status: "APPROVED" | "REJECTED") => {
-    const headers = getAuthHeaders();
-    headers.set("Content-Type", "application/json");
-    await fetch(`${API_BASE_URL}/api/elog/unlock-requests/${id}`, { method: "PATCH", headers, body: JSON.stringify({ status }) });
+    await fetchWithAuthRetry(`/api/elog/unlock-requests/${id}`, DEFAULT_TENANT_ID, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    });
     await mutateUnlocks();
   };
 
   return (
     <AppShell title="NHVR E-Log & Fatigue Compliance" subtitle="Australian standard hours: max 12h drive / 14h work / min 8h continuous rest">
+      <ResourceStatusBanner resources={[cyclesRes, entriesRes, vioRes, unlocksRes, driversRes]} />
       {/* 24h / 7d / 28d Cycles */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {(cycles?.cycles ?? []).map((c: { window: string; driveHours: number; workHours: number; restHours: number; violations: number; maxDriveLimit: number }) => (

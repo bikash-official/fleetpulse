@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import useSWR from "swr";
 import {
   Area,
   AreaChart,
@@ -18,9 +17,11 @@ import { AppShell } from "@/components/AppShell";
 import { GlassChartTooltip } from "@/components/ChartTooltip";
 import { FilterToolbar } from "@/components/ui/FilterToolbar";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
 import { SubmoduleTabs } from "@/components/ui/SubmoduleTabs";
 import { FUEL_SUBMODULES } from "@/lib/navigation";
-import { downloadFuelExport, fuelFetchJson, type FuelOptionsRes } from "@/lib/fuel-api";
+import { downloadFuelExport, type FuelOptionsRes } from "@/lib/fuel-api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 export default function FuelTrendsPage() {
   const [granularity, setGranularity] = useState("daily");
@@ -28,17 +29,15 @@ export default function FuelTrendsPage() {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
 
-  const { data: options } = useSWR("/api/fuel/options", (p: string) =>
-    fuelFetchJson<FuelOptionsRes>(p),
-  );
+  const optionsRes = useApiResource<FuelOptionsRes>("/api/fuel/options");
+  const options = optionsRes.data;
   const qs = new URLSearchParams({ granularity });
   if (vehicleId) qs.set("vehicleId", vehicleId);
   if (from) qs.set("from", from);
   if (to) qs.set("to", to);
 
-  const { data } = useSWR(`/api/fuel/trends?${qs.toString()}`, (p: string) =>
-    fuelFetchJson<{ series: Array<{ period: string; liters: number; costAud: number; refills: number }> }>(p),
-  );
+  const trendsRes = useApiResource<{ series: Array<{ period: string; liters: number; costAud: number; refills: number }> }>(`/api/fuel/trends?${qs.toString()}`);
+  const data = trendsRes.data;
 
   return (
     <AppShell title="Fuel Trend" subtitle="Daily, weekly & monthly expenditure and consumption trends">
@@ -57,6 +56,7 @@ export default function FuelTrendsPage() {
         }
       />
       <SubmoduleTabs items={FUEL_SUBMODULES} />
+      <ResourceStatusBanner resources={[optionsRes, trendsRes]} />
 
       <FilterToolbar
         fromDate={from}

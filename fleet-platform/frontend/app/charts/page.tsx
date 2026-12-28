@@ -1,6 +1,5 @@
 "use client";
 
-import useSWR from "swr";
 import { useState } from "react";
 import {
   Area,
@@ -22,16 +21,8 @@ import {
 import { Download } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { GlassChartTooltip } from "@/components/ChartTooltip";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
-
-const fetcher = async (path: string) => {
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    headers: getAuthHeaders(),
-    cache: "no-store",
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
-};
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
+import { useApiResource } from "@/lib/use-api-resource";
 
 const PALETTE = ["#1D4ED8", "#22c55e", "#f59e0b", "#ef4444", "#0EA5E9", "#64748b", "#0B1E3B", "#14b8a6"];
 
@@ -90,28 +81,45 @@ function ChartCard({
 export default function ChartsPage() {
   const [vehicleId] = useState("default");
 
-  const { data: status } = useSWR("/api/charts/fleet-status", fetcher);
-  const { data: avail } = useSWR("/api/charts/availability", fetcher);
-  const { data: freq } = useSWR("/api/charts/data-frequency", fetcher);
-  const { data: brand } = useSWR("/api/charts/brand-model", fetcher);
-  const { data: group } = useSWR("/api/charts/object-group", fetcher);
-  const { data: usage } = useSWR("/api/charts/application-usage", fetcher);
-  const { data: tickets } = useSWR("/api/charts/tickets-status", fetcher);
-  const { data: inactive } = useSWR("/api/charts/inactive-buckets", fetcher);
-  const { data: errCodes } = useSWR("/api/charts/faulty-error-codes", fetcher);
-  const { data: devProj } = useSWR("/api/charts/devices-vs-project", fetcher);
-  const { data: emailLog } = useSWR("/api/charts/email-log", fetcher);
-  const { data: webMobile } = useSWR("/api/charts/web-vs-mobile", fetcher);
-  const { data: speed } = useSWR(`/api/charts/speed-time/${vehicleId}`, fetcher);
-  const { data: battery } = useSWR("/api/charts/battery-dist", fetcher);
-  const { data: voltage } = useSWR("/api/charts/voltage-dist", fetcher);
-  const { data: workHours } = useSWR("/api/charts/work-hours", fetcher);
+  const statusRes = useApiResource<{ data?: Array<{ name: string; color: string; value: number }> }>("/api/charts/fleet-status");
+  const availRes = useApiResource<{ availabilityPercentage?: number; data?: Array<{ name: string; color: string; value: number }> }>("/api/charts/availability");
+  const freqRes = useApiResource<{ data?: Array<Record<string, unknown>> }>("/api/charts/data-frequency");
+  const brandRes = useApiResource<{ data?: Array<Record<string, unknown>> }>("/api/charts/brand-model");
+  const groupRes = useApiResource<{ data?: Array<{ group: string; count: number }> }>("/api/charts/object-group");
+  const usageRes = useApiResource<{ data?: Array<Record<string, unknown>> }>("/api/charts/application-usage");
+  const ticketsRes = useApiResource<{ open?: number; closed?: number; total?: number; data?: Array<{ status: string; color: string; count: number }> }>("/api/charts/tickets-status");
+  const inactiveRes = useApiResource<{ data?: Array<{ bucket: string; color: string; count: number }> }>("/api/charts/inactive-buckets");
+  const errCodesRes = useApiResource<{ data?: Array<Record<string, unknown>> }>("/api/charts/faulty-error-codes");
+  const devProjRes = useApiResource<{ byModel?: Array<Record<string, unknown>>; byProject?: Array<Record<string, unknown>> }>("/api/charts/devices-vs-project");
+  const emailLogRes = useApiResource<{ data?: Array<{ status: string; color: string; count: number }> }>("/api/charts/email-log");
+  const webMobileRes = useApiResource<{ data?: Array<{ channel: string; color: string; count: number }> }>("/api/charts/web-vs-mobile");
+  const speedRes = useApiResource<{ data?: Array<Record<string, unknown>> }>(`/api/charts/speed-time/${vehicleId}`);
+  const batteryRes = useApiResource<{ data?: Array<Record<string, unknown>> }>("/api/charts/battery-dist");
+  const voltageRes = useApiResource<{ data?: Array<Record<string, unknown>> }>("/api/charts/voltage-dist");
+  const workHoursRes = useApiResource<{ data?: Array<Record<string, unknown>> }>("/api/charts/work-hours");
+  const status = statusRes.data;
+  const avail = availRes.data;
+  const freq = freqRes.data;
+  const brand = brandRes.data;
+  const group = groupRes.data;
+  const usage = usageRes.data;
+  const tickets = ticketsRes.data;
+  const inactive = inactiveRes.data;
+  const errCodes = errCodesRes.data;
+  const devProj = devProjRes.data;
+  const emailLog = emailLogRes.data;
+  const webMobile = webMobileRes.data;
+  const speed = speedRes.data;
+  const battery = batteryRes.data;
+  const voltage = voltageRes.data;
+  const workHours = workHoursRes.data;
 
   return (
     <AppShell
       title="Analytics Charts Suite"
       subtitle="All 15+ live PostgreSQL telematics charts with gradient fills, glassmorphism tooltips, and CSV export"
     >
+      <ResourceStatusBanner resources={[statusRes, availRes, freqRes, brandRes, groupRes, usageRes, ticketsRes, inactiveRes, errCodesRes, devProjRes, emailLogRes, webMobileRes, speedRes, batteryRes, voltageRes, workHoursRes]} />
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
         <ChartCard title="1. Fleet Status" subtitle="Running / Idle / Stopped / Inactive / No Data" csvName="fleet-status" rows={status?.data ?? []}>
           <ResponsiveContainer width="100%" height="100%">
@@ -161,11 +169,11 @@ export default function ChartsPage() {
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="5. Object Group" subtitle="Vehicles per fleet division" csvName="object-group" rows={group?.data ?? []}>
+        <ChartCard title="5. Object Group" subtitle="Vehicles per fleet division" csvName="object-group" rows={(group?.data ?? []) as unknown as Array<Record<string, unknown>>}>
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
               <Pie data={group?.data ?? []} dataKey="count" nameKey="group" outerRadius={80}>
-                {(group?.data ?? []).map((e: { group: string }, i: number) => <Cell key={e.group} fill={PALETTE[i % PALETTE.length]} />)}
+                {(group?.data ?? []).map((e, i) => <Cell key={e.group} fill={PALETTE[i % PALETTE.length]} />)}
               </Pie>
               <Tooltip content={<GlassChartTooltip />} />
               <Legend wrapperStyle={{ fontSize: "10px" }} />
@@ -187,7 +195,7 @@ export default function ChartsPage() {
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="7. Tickets by Status" subtitle="Open / In Progress / Closed" csvName="tickets-status" rows={tickets?.data ?? []}>
+        <ChartCard title="7. Tickets by Status" subtitle="Open / In Progress / Closed" csvName="tickets-status" rows={(tickets?.data ?? []) as unknown as Array<Record<string, unknown>>}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={tickets?.data ?? []}>
               <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.4} />
@@ -195,13 +203,13 @@ export default function ChartsPage() {
               <YAxis tick={{ fontSize: 11 }} />
               <Tooltip content={<GlassChartTooltip />} />
               <Bar dataKey="count" name="Tickets" radius={[6, 6, 0, 0]}>
-                {(tickets?.data ?? []).map((e: { status: string; color: string }) => <Cell key={e.status} fill={e.color} />)}
+                {(tickets?.data ?? []).map((e) => <Cell key={e.status} fill={e.color} />)}
               </Bar>
             </BarChart>
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="8. Inactive Buckets" subtitle="Non-cumulative >7d / >30d / >90d" csvName="inactive-buckets" rows={inactive?.data ?? []}>
+        <ChartCard title="8. Inactive Buckets" subtitle="Non-cumulative >7d / >30d / >90d" csvName="inactive-buckets" rows={(inactive?.data ?? []) as unknown as Array<Record<string, unknown>>}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={inactive?.data ?? []}>
               <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.4} />
@@ -209,7 +217,7 @@ export default function ChartsPage() {
               <YAxis tick={{ fontSize: 11 }} />
               <Tooltip content={<GlassChartTooltip />} />
               <Bar dataKey="count" name="Devices" radius={[6, 6, 0, 0]}>
-                {(inactive?.data ?? []).map((e: { bucket: string; color: string }) => <Cell key={e.bucket} fill={e.color} />)}
+                {(inactive?.data ?? []).map((e) => <Cell key={e.bucket} fill={e.color} />)}
               </Bar>
             </BarChart>
           </ResponsiveContainer>
@@ -239,11 +247,11 @@ export default function ChartsPage() {
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="11. Email Delivery Log" subtitle="Alert digest & scheduled exports" csvName="email-log" rows={emailLog?.data ?? []}>
+        <ChartCard title="11. Email Delivery Log" subtitle="Alert digest & scheduled exports" csvName="email-log" rows={(emailLog?.data ?? []) as unknown as Array<Record<string, unknown>>}>
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
               <Pie data={emailLog?.data ?? []} dataKey="count" nameKey="status" innerRadius={48} outerRadius={78}>
-                {(emailLog?.data ?? []).map((e: { status: string; color: string }) => <Cell key={e.status} fill={e.color} />)}
+                {(emailLog?.data ?? []).map((e) => <Cell key={e.status} fill={e.color} />)}
               </Pie>
               <Tooltip content={<GlassChartTooltip />} />
               <Legend wrapperStyle={{ fontSize: "10px" }} />
@@ -251,7 +259,7 @@ export default function ChartsPage() {
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="12. Web vs Mobile Access" subtitle="Operator login channels" csvName="web-vs-mobile" rows={webMobile?.data ?? []}>
+        <ChartCard title="12. Web vs Mobile Access" subtitle="Operator login channels" csvName="web-vs-mobile" rows={(webMobile?.data ?? []) as unknown as Array<Record<string, unknown>>}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={webMobile?.data ?? []}>
               <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.4} />
@@ -259,7 +267,7 @@ export default function ChartsPage() {
               <YAxis tick={{ fontSize: 11 }} />
               <Tooltip content={<GlassChartTooltip />} />
               <Bar dataKey="count" name="Logins" radius={[6, 6, 0, 0]}>
-                {(webMobile?.data ?? []).map((e: { channel: string; color: string }) => <Cell key={e.channel} fill={e.color} />)}
+                {(webMobile?.data ?? []).map((e) => <Cell key={e.channel} fill={e.color} />)}
               </Bar>
             </BarChart>
           </ResponsiveContainer>

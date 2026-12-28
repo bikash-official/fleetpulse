@@ -1,6 +1,5 @@
 "use client";
 
-import useSWR from "swr";
 import { useState } from "react";
 import {
   AlertTriangle,
@@ -12,7 +11,9 @@ import {
   Unlock,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
+import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface CommandLogRow {
   id: string;
@@ -26,14 +27,12 @@ interface CommandLogRow {
   gpsDevice?: { imei: string; protocol: string; model: string | null } | null;
 }
 
-const fetcher = async (p: string) => {
-  const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-  return res.json();
-};
-
 export default function CommandsPage() {
-  const { data: vehicles = [] } = useSWR<Array<{ id: string; registrationNumber: string; name: string; isImmobilized: boolean }>>("/api/settings/objects", fetcher);
-  const { data: logs = [], mutate } = useSWR<CommandLogRow[]>("/api/telemetry/commands", fetcher, { refreshInterval: 5000 });
+  const vehiclesRes = useApiResource<Array<{ id: string; registrationNumber: string; name: string; isImmobilized: boolean }>>("/api/settings/objects");
+  const logsRes = useApiResource<CommandLogRow[]>("/api/telemetry/commands", { refreshInterval: 5000 });
+  const vehicles = Array.isArray(vehiclesRes.data) ? vehiclesRes.data : [];
+  const logs = Array.isArray(logsRes.data) ? logsRes.data : [];
+  const { mutate } = logsRes;
   const [vehicleId, setVehicleId] = useState("");
   const [intervalSec, setIntervalSec] = useState("30");
   const [notes, setNotes] = useState("");
@@ -49,13 +48,16 @@ export default function CommandsPage() {
     setSending(true);
     setFeedback(null);
     try {
-      const headers = getAuthHeaders();
-      headers.set("Content-Type", "application/json");
-      const res = await fetch(`${API_BASE_URL}/api/telemetry/commands`, {
+      const res = await fetchWithAuthRetry("/api/telemetry/commands", DEFAULT_TENANT_ID, {
         method: "POST",
-        headers,
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ vehicleId: activeVehicleId, commandType, notes: customNotes ?? notes }),
       });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        setFeedback((body as { message?: string }).message ?? `Command failed (HTTP ${res.status}).`);
+        return;
+      }
       const data = await res.json();
       setFeedback(`Command "${data.commandType}" → ${data.registrationNumber} (${data.status})${data.teltonikaPayload ? ` · Payload: ${data.teltonikaPayload}` : ""}`);
       await mutate();
@@ -69,6 +71,7 @@ export default function CommandsPage() {
 
   return (
     <AppShell title="Remote Command Console" subtitle="Dispatch immobilizer, door unlock, reporting interval, and locate commands with immutable audit logging">
+      <ResourceStatusBanner resources={[vehiclesRes, logsRes]} />
       {feedback && (
         <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs font-medium text-blue-900">
           {feedback}

@@ -1,10 +1,11 @@
 "use client";
 
-import useSWR from "swr";
 import { useState } from "react";
 import { AlertTriangle, FileCheck2, Plus } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
+import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface DocsRes {
   count: number;
@@ -21,34 +22,27 @@ interface DocsRes {
   }>;
 }
 
-const fetcher = async (p: string) => {
-  const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-  return res.json();
-};
-
 export default function DocumentsPage() {
   const [ownerType, setOwnerType] = useState("");
-  const { data, mutate } = useSWR<DocsRes>(
-    `/api/documents${ownerType ? `?ownerType=${ownerType}` : ""}`,
-    fetcher,
-  );
+  const docsRes = useApiResource<DocsRes>(`/api/documents${ownerType ? `?ownerType=${ownerType}` : ""}`);
+  const { data, mutate } = docsRes;
   const [form, setForm] = useState({ name: "", number: "", ownerType: "VEHICLE", docType: "REGISTRATION", expiryDate: "2027-01-15" });
 
   const addDoc = async (e: React.FormEvent) => {
     e.preventDefault();
-    const headers = getAuthHeaders();
-    headers.set("Content-Type", "application/json");
-    await fetch(`${API_BASE_URL}/api/documents`, {
+    const res = await fetchWithAuthRetry("/api/documents", DEFAULT_TENANT_ID, {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...form, ownerId: "tenant-vault" }),
     });
+    if (!res.ok) return;
     setForm({ name: "", number: "", ownerType: "VEHICLE", docType: "REGISTRATION", expiryDate: "2027-01-15" });
     await mutate();
   };
 
   return (
     <AppShell title="Compliance Documents Vault" subtitle="Vehicle registrations, insurance policies, roadworthy certificates, and driver medical clearances">
+      <ResourceStatusBanner resources={[docsRes]} />
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="fp-card p-5" style={{ borderTopWidth: "3px", borderTopColor: "#1D4ED8" }}>
           <div className="text-xs font-medium text-slate-500">Total Documents</div>

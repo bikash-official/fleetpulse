@@ -2,21 +2,27 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import useSWR from "swr";
 import { CreditCard, Plus, Route, Trash2, Webhook } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
 import { fuelFetchJson } from "@/lib/fuel-api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface FuelCardRow { id: string; provider: string; cardNumber: string; liters: number; amountAud: number; station: string | null; matchedStatus: string; transactionAt: string; vehicle: { registrationNumber: string } | null; }
 interface TollRow { id: string; provider: string; tagNumber: string; gantry: string; amountAud: number; crossedAt: string; allocated: boolean; vehicle: { registrationNumber: string } | null; }
 interface ZapRow { id: string; eventType: string; targetUrl: string; active: boolean; }
 
 export default function IntegrationsPage() {
-  const { data: cards = [], mutate: mutateCards } = useSWR<FuelCardRow[]>("/api/integrations/fuel-cards", fuelFetchJson);
-  const { data: tolls = [] } = useSWR<TollRow[]>("/api/integrations/tolls", fuelFetchJson);
-  const { data: zaps = [], mutate: mutateZaps } = useSWR<ZapRow[]>("/api/integrations/zapier/subscriptions", fuelFetchJson);
+  const cardsRes = useApiResource<FuelCardRow[]>("/api/integrations/fuel-cards");
+  const tollsRes = useApiResource<TollRow[]>("/api/integrations/tolls");
+  const zapsRes = useApiResource<ZapRow[]>("/api/integrations/zapier/subscriptions");
+  const cards = cardsRes.data ?? [];
+  const tolls = tollsRes.data ?? [];
+  const zaps = zapsRes.data ?? [];
+  const mutateCards = cardsRes.mutate;
+  const mutateZaps = zapsRes.mutate;
 
   const [eventType, setEventType] = useState("NEW_ALERT");
   const [targetUrl, setTargetUrl] = useState("");
@@ -50,6 +56,7 @@ export default function IntegrationsPage() {
         }
       />
 
+      <ResourceStatusBanner resources={[cardsRes, tollsRes, zapsRes]} />
       {msg && <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-xs text-blue-900">{msg}</div>}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -60,6 +67,9 @@ export default function IntegrationsPage() {
 
       <DataTable
         title="Fuel Card Transactions"
+        loading={cardsRes.isLoading}
+        error={cardsRes.errorMessage}
+        onRetry={() => void cardsRes.retry()}
         rows={cards}
         columns={[
           { key: "p", header: "Provider", render: (r) => r.provider },
@@ -75,6 +85,9 @@ export default function IntegrationsPage() {
 
       <DataTable
         title="Toll Road Transactions"
+        loading={tollsRes.isLoading}
+        error={tollsRes.errorMessage}
+        onRetry={() => void tollsRes.retry()}
         rows={tolls}
         columns={[
           { key: "p", header: "Provider", render: (r) => r.provider },

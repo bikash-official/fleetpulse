@@ -1,12 +1,13 @@
 "use client";
 
-import useSWR from "swr";
 import { useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { CheckCircle2, ClipboardCheck, ShieldAlert } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { GlassChartTooltip } from "@/components/ChartTooltip";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
+import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface DvirRow {
   id: string;
@@ -20,24 +21,20 @@ interface DvirRow {
   driver: { name: string } | null;
 }
 
-const fetcher = async (p: string) => {
-  const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-  return res.ok ? res.json() : null;
-};
-
 export default function DvirPage() {
   const [statusFilter, setStatusFilter] = useState("");
-  const { data: list = [], mutate } = useSWR<DvirRow[]>(`/api/dvir${statusFilter ? `?status=${statusFilter}` : ""}`, fetcher);
-  const { data: summary } = useSWR<{ total: number; pass: number; conditional: number; fail: number; byComponent: Record<string, number> }>("/api/dvir/defects/summary", fetcher);
+  const listRes = useApiResource<DvirRow[]>(`/api/dvir${statusFilter ? `?status=${statusFilter}` : ""}`);
+  const summaryRes = useApiResource<{ total: number; pass: number; conditional: number; fail: number; byComponent: Record<string, number> }>("/api/dvir/defects/summary");
+  const list = listRes.data ?? [];
+  const summary = summaryRes.data;
+  const { mutate } = listRes;
 
   const heatmap = Object.entries(summary?.byComponent ?? {}).map(([component, count]) => ({ component, count }));
 
   const review = async (id: string, clearImmobilize: boolean) => {
-    const headers = getAuthHeaders();
-    headers.set("Content-Type", "application/json");
-    await fetch(`${API_BASE_URL}/api/dvir/${id}/review`, {
+    await fetchWithAuthRetry(`/api/dvir/${id}/review`, DEFAULT_TENANT_ID, {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ clearImmobilize }),
     });
     await mutate();
@@ -45,6 +42,7 @@ export default function DvirPage() {
 
   return (
     <AppShell title="DVIR Inspections (AU HVNL Schedule 4)" subtitle="Pre-trip, post-trip, and roadside compliance reports — CRITICAL defects auto-immobilize until reviewed">
+      <ResourceStatusBanner resources={[listRes, summaryRes]} />
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <div className="fp-card p-5"><div className="text-xs text-slate-500">Total Reports</div><div className="mt-1 text-3xl font-bold tabular-nums">{summary?.total ?? 0}</div></div>
         <div className="fp-card p-5" style={{ borderTop: "3px solid #22c55e" }}><div className="text-xs text-slate-500">Pass</div><div className="mt-1 text-3xl font-bold text-[#15803d] tabular-nums">{summary?.pass ?? 0}</div></div>

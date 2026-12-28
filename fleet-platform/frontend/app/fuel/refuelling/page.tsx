@@ -1,21 +1,21 @@
 "use client";
 
 import { useState } from "react";
-import useSWR from "swr";
 import { AlertTriangle, Droplets, Upload } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
 import { SubmoduleTabs } from "@/components/ui/SubmoduleTabs";
 import { FUEL_SUBMODULES } from "@/lib/navigation";
 import { fuelFetchJson, type FuelOptionsRes, type FuelRecordItem } from "@/lib/fuel-api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 export default function RefuellingPage() {
-  const { data: options } = useSWR<FuelOptionsRes>("/api/fuel/options", (p: string) => fuelFetchJson<FuelOptionsRes>(p));
-  const { data, isLoading, mutate } = useSWR<{ total: number; records: FuelRecordItem[] }>(
-    "/api/fuel/refuelling?page=1&pageSize=25",
-    (p: string) => fuelFetchJson<{ total: number; records: FuelRecordItem[] }>(p),
-  );
+  const optionsRes = useApiResource<FuelOptionsRes>("/api/fuel/options");
+  const listRes = useApiResource<{ total: number; records: FuelRecordItem[] }>("/api/fuel/refuelling?page=1&pageSize=25");
+  const options = optionsRes.data;
+  const { data, isLoading, mutate } = listRes;
 
   const [vehicleId, setVehicleId] = useState("");
   const [driverId, setDriverId] = useState("");
@@ -82,6 +82,7 @@ export default function RefuellingPage() {
         description="Log full/partial tank refuelling events, upload station receipts (JPG/PNG/WebP/PDF), and automatically flag potential duplicates within 10 minutes."
       />
       <SubmoduleTabs items={FUEL_SUBMODULES} />
+      <ResourceStatusBanner resources={[optionsRes, listRes]} />
 
       <section className="fp-card p-5">
         <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
@@ -171,6 +172,8 @@ export default function RefuellingPage() {
       <DataTable
         title="Refuelling History"
         loading={isLoading}
+        error={listRes.errorMessage}
+        onRetry={() => void listRes.retry()}
         total={data?.total}
         rows={data?.records ?? []}
         columns={[

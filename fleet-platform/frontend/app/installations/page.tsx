@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import useSWR from "swr";
 import { CheckCircle2, Plus, Wrench } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
 import { fuelFetchJson } from "@/lib/fuel-api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface InstRow {
   id: string;
@@ -29,7 +30,9 @@ const COLS: Array<{ id: InstRow["status"]; label: string; color: string }> = [
 ];
 
 export default function InstallationsPage() {
-  const { data = [], mutate } = useSWR<InstRow[]>("/api/onboarding/installations", fuelFetchJson);
+  const instRes = useApiResource<InstRow[]>("/api/onboarding/installations");
+  const data = instRes.data ?? [];
+  const { mutate } = instRes;
   const [completing, setCompleting] = useState<InstRow | null>(null);
   const [beforePhotoUrl, setBeforePhotoUrl] = useState("");
   const [afterPhotoUrl, setAfterPhotoUrl] = useState("");
@@ -69,6 +72,7 @@ export default function InstallationsPage() {
           </Link>
         }
       />
+      <ResourceStatusBanner resources={[instRes]} />
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
         {COLS.map((col) => {

@@ -1,11 +1,12 @@
 "use client";
 
-import useSWR from "swr";
 import { useEffect, useState } from "react";
 import { Bell, CheckCircle2, Megaphone, Plus, Send } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { PushNotificationManager } from "@/components/PushNotificationManager";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
+import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface AlertRow {
   id: string;
@@ -40,12 +41,6 @@ interface AlertRuleRow {
 
 const READ_KEY = "fleetpulse_read_alerts_v1";
 
-const fetcher = async (path: string) => {
-  const res = await fetch(`${API_BASE_URL}${path}`, { headers: getAuthHeaders(), cache: "no-store" });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
-};
-
 export default function AlertsPage() {
   const [priority, setPriority] = useState("");
   const [ackFilter, setAckFilter] = useState("");
@@ -66,16 +61,24 @@ export default function AlertsPage() {
   const query = new URLSearchParams();
   if (priority) query.set("priority", priority);
   if (ackFilter) query.set("ack", ackFilter);
-  const { data: alerts = [], mutate } = useSWR<AlertRow[]>(`/api/alerts?${query.toString()}`, fetcher, { refreshInterval: 15000 });
-  const { data: announcements = [] } = useSWR<AnnouncementRow[]>("/api/settings/announcements", fetcher);
-  const { data: counts } = useSWR<{ high: number; medium: number; low: number; unacknowledgedTotal: number }>("/api/alerts/counts", fetcher);
-  const { data: rules = [], mutate: mutateRules } = useSWR<AlertRuleRow[]>("/api/alerts/rules", fetcher);
-  const { data: sosData, mutate: mutateSos } = useSWR<{ count: number; events: Array<{ id: string; code: string; message: string; occurredAt: string; vehicle?: { registrationNumber: string; lastLatitude: number | null; lastLongitude: number | null; drivers?: Array<{ name: string }> } | null }> }>("/api/sos/active", fetcher, { refreshInterval: 10000 });
+  const alertsRes = useApiResource<AlertRow[]>(`/api/alerts?${query.toString()}`, { refreshInterval: 15000 });
+  const annRes = useApiResource<AnnouncementRow[]>("/api/settings/announcements");
+  const countsRes = useApiResource<{ high: number; medium: number; low: number; unacknowledgedTotal: number }>("/api/alerts/counts");
+  const rulesRes = useApiResource<AlertRuleRow[]>("/api/alerts/rules");
+  const sosRes = useApiResource<{ count: number; events: Array<{ id: string; code: string; message: string; occurredAt: string; vehicle?: { registrationNumber: string; lastLatitude: number | null; lastLongitude: number | null; drivers?: Array<{ name: string }> } | null }> }>("/api/sos/active", { refreshInterval: 10000 });
+  const alerts = alertsRes.data ?? [];
+  const announcements = annRes.data ?? [];
+  const counts = countsRes.data;
+  const rules = rulesRes.data ?? [];
+  const sosData = sosRes.data;
+  const mutate = alertsRes.mutate;
+  const mutateRules = rulesRes.mutate;
+  const mutateSos = sosRes.mutate;
 
   const sendTestSos = async () => {
-    const res = await fetch(`${API_BASE_URL}/api/sos`, {
+    const res = await fetchWithAuthRetry("/api/sos", DEFAULT_TENANT_ID, {
       method: "POST",
-      headers: { ...Object.fromEntries(getAuthHeaders().entries()), "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ note: "Dispatcher SOS test drill" }),
     });
     if (res.ok) {
@@ -92,12 +95,12 @@ export default function AlertsPage() {
 
   const ackAlert = async (id: string) => {
     markRead(id);
-    await fetch(`${API_BASE_URL}/api/alerts/${id}/ack`, { method: "POST", headers: getAuthHeaders() });
+    await fetchWithAuthRetry(`/api/alerts/${id}/ack`, DEFAULT_TENANT_ID, { method: "POST" });
     await mutate();
   };
 
   const testSendRule = async (id: string, name: string) => {
-    const res = await fetch(`${API_BASE_URL}/api/alerts/rules/${id}/test-send`, { method: "POST", headers: getAuthHeaders() });
+    const res = await fetchWithAuthRetry(`/api/alerts/rules/${id}/test-send`, DEFAULT_TENANT_ID, { method: "POST" });
     if (res.ok) {
       const data = await res.json();
       setNotice(`Test notification dispatched for "${name}" via ${(data.deliveries ?? []).map((d: { channel: string; mode: string }) => `${d.channel} (${d.mode})`).join(", ")}.`);
@@ -106,11 +109,9 @@ export default function AlertsPage() {
 
   const createRule = async (e: React.FormEvent) => {
     e.preventDefault();
-    const headers = getAuthHeaders();
-    headers.set("Content-Type", "application/json");
-    await fetch(`${API_BASE_URL}/api/alerts/rules`, {
+    await fetchWithAuthRetry("/api/alerts/rules", DEFAULT_TENANT_ID, {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...newRule, thresholdValue: Number(newRule.thresholdValue), channels: ["EMAIL", "SMS", "PUSH"] }),
     });
     setNewRule({ name: "", ruleType: "OVERSPEED", thresholdValue: "100", thresholdUnit: "km/h" });
@@ -119,6 +120,7 @@ export default function AlertsPage() {
 
   return (
     <AppShell title="Notifications & Alerts Center" subtitle="High / Medium / Low triage, broadcast announcements, per-user read state, and multi-channel rule delivery">
+      <ResourceStatusBanner resources={[alertsRes, annRes, countsRes, rulesRes, sosRes]} />
       {/* Dedicated Red SOS / Panic Banner */}
       {(sosData?.count ?? 0) > 0 && (
         <div className="rounded-xl border border-red-300 bg-red-600 px-5 py-3 text-white shadow-lg flex flex-wrap items-center justify-between gap-3">

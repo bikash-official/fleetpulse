@@ -1,11 +1,11 @@
 "use client";
 
-import useSWR from "swr";
 import { CalendarPlus, Cpu, Wrench } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { DataTable } from "@/components/ui/DataTable";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
-import { fuelFetchJson } from "@/lib/fuel-api";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
+import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface ScheduleRow {
   id: string;
@@ -39,23 +39,23 @@ interface PredRow {
   vehicle: { registrationNumber: string; odometerKm: number };
 }
 
-const fetcher = async (p: string) => {
-  const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-  return res.ok ? res.json() : [];
-};
-
 export default function MaintenancePage() {
-  const { data: preds = [], mutate } = useSWR<PredRow[]>("/api/maintenance/predictions", fetcher);
-  const { data: schedules = [] } = useSWR<ScheduleRow[]>("/api/operations/maintenance/schedules", fuelFetchJson);
-  const { data: records = [] } = useSWR<RecordRow[]>("/api/operations/maintenance/records", fuelFetchJson);
+  const predsRes = useApiResource<PredRow[]>("/api/maintenance/predictions");
+  const schedulesRes = useApiResource<ScheduleRow[]>("/api/operations/maintenance/schedules");
+  const recordsRes = useApiResource<RecordRow[]>("/api/operations/maintenance/records");
+  const preds = predsRes.data ?? [];
+  const schedules = schedulesRes.data ?? [];
+  const records = recordsRes.data ?? [];
+  const { mutate } = predsRes;
 
   const schedule = async (id: string) => {
-    await fetch(`${API_BASE_URL}/api/maintenance/predictions/${id}/schedule`, { method: "POST", headers: getAuthHeaders() });
+    await fetchWithAuthRetry(`/api/maintenance/predictions/${id}/schedule`, DEFAULT_TENANT_ID, { method: "POST" });
     await mutate();
   };
 
   return (
     <AppShell title="AI Predictive Maintenance" subtitle="Heuristic-v1 risk scoring from odometer, service intervals, and fault codes (ML v2 requires 12+ mo failure history)">
+      <ResourceStatusBanner resources={[predsRes, schedulesRes, recordsRes]} />
       <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
         <strong>Model Transparency:</strong> Predictions below use <code>heuristic-v1</code> rules. Real ML survival modeling activates after 12+ months of historical repair telemetry.
       </div>
@@ -83,6 +83,9 @@ export default function MaintenancePage() {
 
       <DataTable
         title="Upcoming Service Schedules (Phase 4)"
+        loading={schedulesRes.isLoading}
+        error={schedulesRes.errorMessage}
+        onRetry={() => void schedulesRes.retry()}
         rows={schedules}
         columns={[
           { key: "veh", header: "Vehicle", render: (r) => <span className="font-mono font-semibold">{r.vehicle.registrationNumber}</span> },
@@ -95,6 +98,9 @@ export default function MaintenancePage() {
 
       <DataTable
         title="Service Record History & Cost Tracking"
+        loading={recordsRes.isLoading}
+        error={recordsRes.errorMessage}
+        onRetry={() => void recordsRes.retry()}
         rows={records}
         columns={[
           { key: "d", header: "Date", render: (r) => <span className="font-mono text-[11px]">{r.servicedAt.slice(0, 10)}</span> },

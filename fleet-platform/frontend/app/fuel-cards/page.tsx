@@ -1,12 +1,12 @@
 "use client";
 
-import useSWR from "swr";
 import { CreditCard } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
 import { SummaryCardGrid } from "@/components/ui/SummaryCardGrid";
-import { fuelFetchJson } from "@/lib/fuel-api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface ReconRes {
   cardTotalAud: number;
@@ -20,12 +20,15 @@ interface ReconRes {
 }
 
 export default function FuelCardsPage() {
-  const { data } = useSWR<ReconRes>("/api/fuel-cards/reconciliation", fuelFetchJson);
-  const { data: providers = [] } = useSWR<Array<{ code: string; name: string; mode: string }>>("/api/fuel-cards/providers", fuelFetchJson);
+  const reconRes = useApiResource<ReconRes>("/api/fuel-cards/reconciliation");
+  const providersRes = useApiResource<Array<{ code: string; name: string; mode: string }>>("/api/fuel-cards/providers");
+  const data = reconRes.data;
+  const providers = providersRes.data ?? [];
 
   return (
     <AppShell title="Live Fuel Cards & Reconciliation" subtitle="Ampol, BP, Caltex, Viva, WEX & Fuelman mapping + variance auditing">
       <PageHeader breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Fuel", href: "/fuel" }, { label: "Fuel Cards" }]} title="Fuel Cards & Reconciliation" badge="Phase 4" description="Compare imported fuel card statements against ledger/sensor consumption and spot unmatched cards or anomalies." />
+      <ResourceStatusBanner resources={[reconRes, providersRes]} />
       <SummaryCardGrid columns={4} items={[
         { label: "Card Statement Total", value: `A$${(data?.cardTotalAud ?? 0).toLocaleString()}`, subtext: `${data?.cardTotalL ?? 0} L`, accent: "#0B1E3B", icon: CreditCard },
         { label: "Ledger Total", value: `A$${(data?.manualLedgerAud ?? 0).toLocaleString()}`, accent: "#1D4ED8" },
@@ -39,7 +42,7 @@ export default function FuelCardsPage() {
         ))}
       </div>
 
-      <DataTable title="Fuel Card Transactions" rows={data?.transactions ?? []} columns={[
+      <DataTable title="Fuel Card Transactions" loading={reconRes.isLoading} error={reconRes.errorMessage} onRetry={() => void reconRes.retry()} rows={data?.transactions ?? []} columns={[
         { key: "p", header: "Provider", render: (r) => r.provider },
         { key: "c", header: "Card #", render: (r) => <span className="font-mono text-[11px]">{r.cardNumber}</span> },
         { key: "v", header: "Vehicle", render: (r) => r.vehicle?.registrationNumber ?? "Unmatched" },

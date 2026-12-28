@@ -1,22 +1,18 @@
-import { API_BASE_URL, DEFAULT_TENANT_ID, getAuthHeaders } from "./api";
+import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "./api";
 
 async function apiRequest<T>(
   path: string,
   init: RequestInit = {},
   tenantId: string = DEFAULT_TENANT_ID,
 ): Promise<T> {
-  const headers = getAuthHeaders(tenantId);
-  if (init.headers) {
-    new Headers(init.headers).forEach((value, key) => headers.set(key, value));
-  }
+  const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
-  const res = await fetch(`${API_BASE_URL}${path}`, {
+  const res = await fetchWithAuthRetry(path, tenantId, {
     ...init,
     headers,
-    cache: "no-store",
   });
 
   if (!res.ok) {

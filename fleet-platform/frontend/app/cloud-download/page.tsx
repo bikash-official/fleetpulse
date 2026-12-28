@@ -1,10 +1,11 @@
 "use client";
 
-import useSWR from "swr";
 import { useMemo, useState } from "react";
 import { BookmarkPlus, CloudDownload, Download, Filter, Plus, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
+import { API_BASE_URL, DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface DownloadItem {
   id: string;
@@ -22,13 +23,10 @@ interface DownloadItem {
   fileUrl: string | null;
 }
 
-const fetcher = async (p: string) => {
-  const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-  return res.json();
-};
-
 export default function CloudDownloadPage() {
-  const { data: items = [], mutate } = useSWR<DownloadItem[]>("/api/cloud-downloads", fetcher, { refreshInterval: 5000 });
+  const itemsRes = useApiResource<DownloadItem[]>("/api/cloud-downloads", { refreshInterval: 5000 });
+  const items = useMemo(() => (Array.isArray(itemsRes.data) ? itemsRes.data : []), [itemsRes.data]);
+  const { mutate } = itemsRes;
   const [form, setForm] = useState({ plateNo: "NSW-001", task: "VIDEO", channelNo: "1" });
   const [companyFilter, setCompanyFilter] = useState("");
   const [branchFilter, setBranchFilter] = useState("");
@@ -53,12 +51,10 @@ export default function CloudDownloadPage() {
 
   const createRequest = async (e: React.FormEvent) => {
     e.preventDefault();
-    const headers = getAuthHeaders();
-    headers.set("Content-Type", "application/json");
     const now = new Date();
-    await fetch(`${API_BASE_URL}/api/cloud-downloads`, {
+    const res = await fetchWithAuthRetry("/api/cloud-downloads", DEFAULT_TENANT_ID, {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         company: "FleetPulse Logistics Pty Ltd",
         branch: "Sydney Metro Hub",
@@ -69,11 +65,12 @@ export default function CloudDownloadPage() {
         endAt: now.toISOString(),
       }),
     });
-    await mutate();
+    if (res.ok) await mutate();
   };
 
   return (
     <AppShell title="Cloud Download Queue" subtitle="Async BullMQ jobs archiving video, telemetry, and reports to local S3-compatible storage">
+      <ResourceStatusBanner resources={[itemsRes]} />
       {/* Filter Panel matching reference */}
       <section className="fp-card space-y-3 p-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">

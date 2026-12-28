@@ -1,6 +1,5 @@
 "use client";
 
-import useSWR from "swr";
 import { useMemo, useState } from "react";
 import {
   Area,
@@ -24,7 +23,8 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { GlassChartTooltip } from "@/components/ChartTooltip";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface BmsReading {
   id: string;
@@ -56,12 +56,6 @@ interface EvVehicle {
   latestBms: BmsReading | null;
 }
 
-const fetcher = async (path: string) => {
-  const res = await fetch(`${API_BASE_URL}${path}`, { headers: getAuthHeaders(), cache: "no-store" });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
-};
-
 function SemiGauge({ value, max, label, unit, color }: { value: number; max: number; label: string; unit: string; color: string }) {
   const pct = Math.min(1, Math.max(0, value / max));
   const r = 46;
@@ -89,7 +83,8 @@ function SemiGauge({ value, max, label, unit, color }: { value: number; max: num
 }
 
 export default function BmsPage() {
-  const { data: evRes } = useSWR<{ vehicles: EvVehicle[] }>("/api/bms/vehicles", fetcher, { refreshInterval: 15000 });
+  const evResource = useApiResource<{ vehicles: EvVehicle[] }>("/api/bms/vehicles", { refreshInterval: 15000 });
+  const evRes = evResource.data;
   const evVehicles = useMemo(() => evRes?.vehicles ?? [], [evRes]);
 
   const [companyFilter, setCompanyFilter] = useState("");
@@ -110,10 +105,10 @@ export default function BmsPage() {
   );
 
   const activeVehicle = filteredEvs.find((v) => v.id === selectedId) ?? filteredEvs[0] ?? null;
-  const { data: history = [] } = useSWR<BmsReading[]>(
+  const historyRes = useApiResource<BmsReading[]>(
     activeVehicle ? `/api/bms/history/${activeVehicle.id}` : null,
-    fetcher,
   );
+  const history = historyRes.data ?? [];
 
   const latest = history.at(-1) ?? activeVehicle?.latestBms ?? null;
   const cellTempsData = (latest?.cellTempsJson ?? []).map((temp, idx) => ({
@@ -135,6 +130,7 @@ export default function BmsPage() {
       title="EV Battery Management System (BMS)"
       subtitle="Cell-level voltage balance, thermal distribution, State of Charge & Health across electric fleet vehicles"
     >
+      <ResourceStatusBanner resources={[evResource, historyRes]} />
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Left Main Telemetry Panel */}
         <div className="space-y-5 lg:col-span-9">

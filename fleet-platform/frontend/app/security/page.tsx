@@ -2,17 +2,24 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import useSWR from "swr";
 import { Download, KeyRound, Lock, ShieldCheck, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
+import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
 import { fuelFetchJson } from "@/lib/fuel-api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 export default function SecurityPage() {
-  const { data: mfa, mutate: mutateMfa } = useSWR<{ enabled: boolean; email: string | null; sessionTimeoutMin: number; backupCodesRemaining: number }>("/api/security/2fa/status", fuelFetchJson);
-  const { data: sess, mutate: mutateSess } = useSWR<{ timeoutMin: number; sessions: Array<{ id: string; deviceInfo: string | null; ipAddress: string | null; lastActiveAt: string }> }>("/api/security/sessions", fuelFetchJson);
-  const { data: wl, mutate: mutateWl } = useSWR<{ enabled: boolean; ips: string[] }>("/api/security/ip-whitelist", fuelFetchJson);
+  const mfaRes = useApiResource<{ enabled: boolean; email: string | null; sessionTimeoutMin: number; backupCodesRemaining: number }>("/api/security/2fa/status");
+  const sessRes = useApiResource<{ timeoutMin: number; sessions: Array<{ id: string; deviceInfo: string | null; ipAddress: string | null; lastActiveAt: string }> }>("/api/security/sessions");
+  const wlRes = useApiResource<{ enabled: boolean; ips: string[] }>("/api/security/ip-whitelist");
+  const mfa = mfaRes.data;
+  const sess = sessRes.data;
+  const wl = wlRes.data;
+  const mutateMfa = mfaRes.mutate;
+  const mutateSess = sessRes.mutate;
+  const mutateWl = wlRes.mutate;
 
   const [setupData, setSetupData] = useState<{ secret: string; qrDataUrl: string; backupCodes: string[] } | null>(null);
   const [code, setCode] = useState("");
@@ -67,7 +74,7 @@ export default function SecurityPage() {
   };
 
   const exportMyData = async () => {
-    const res = await fetch(`${API_BASE_URL}/api/security/export-my-data`, { headers: getAuthHeaders() });
+    const res = await fetchWithAuthRetry("/api/security/export-my-data", DEFAULT_TENANT_ID);
     if (!res.ok) return;
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
@@ -90,6 +97,7 @@ export default function SecurityPage() {
         }
       />
 
+      <ResourceStatusBanner resources={[mfaRes, sessRes, wlRes]} />
       {notice && <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-xs text-blue-900">{notice}</div>}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">

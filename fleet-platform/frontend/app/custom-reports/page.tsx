@@ -1,10 +1,12 @@
 "use client";
 
-import useSWR from "swr";
 import { useState } from "react";
 import { LayoutTemplate, Plus, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
+import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface TemplateRow {
   id: string;
@@ -13,13 +15,10 @@ interface TemplateRow {
   widgetsJson: Array<{ id: string; type: string; source: string; title: string }>;
 }
 
-const fetcher = async (p: string) => {
-  const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-  return res.ok ? res.json() : [];
-};
-
 export default function CustomReportsPage() {
-  const { data: templates = [], mutate } = useSWR<TemplateRow[]>("/api/custom-reports", fetcher);
+  const templatesRes = useApiResource<TemplateRow[]>("/api/custom-reports");
+  const templates = templatesRes.data ?? [];
+  const { mutate } = templatesRes;
   const [name, setName] = useState("");
   const [widgets, setWidgets] = useState<Array<{ id: string; type: string; source: string; title: string }>>([
     { id: "w1", type: "KPI", source: "availability", title: "Fleet Availability %" },
@@ -32,11 +31,9 @@ export default function CustomReportsPage() {
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    const headers = getAuthHeaders();
-    headers.set("Content-Type", "application/json");
-    await fetch(`${API_BASE_URL}/api/custom-reports`, {
+    await fetchWithAuthRetry("/api/custom-reports", DEFAULT_TENANT_ID, {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, widgetsJson: widgets }),
     });
     setName("");
@@ -44,12 +41,13 @@ export default function CustomReportsPage() {
   };
 
   const remove = async (id: string) => {
-    await fetch(`${API_BASE_URL}/api/custom-reports/${id}`, { method: "DELETE", headers: getAuthHeaders() });
+    await fetchWithAuthRetry(`/api/custom-reports/${id}`, DEFAULT_TENANT_ID, { method: "DELETE" });
     await mutate();
   };
 
   return (
     <AppShell title="Custom Report Builder (No-Code)" subtitle="Compose reusable KPI, table, and chart templates rendered from live FleetPulse datasets">
+      <ResourceStatusBanner resources={[templatesRes]} />
       <form onSubmit={save} className="fp-card space-y-3 p-5 text-xs">
         <div className="flex flex-wrap gap-2">
           <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="New template name..." className="flex-1 min-w-56 rounded-lg border border-slate-200 px-3 py-1.5" />
@@ -67,6 +65,9 @@ export default function CustomReportsPage() {
         </div>
       </form>
 
+      {templatesRes.isEmpty ? (
+        <EmptyState title="No custom templates yet" description="Compose widgets above and save your first report template." />
+      ) : (
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {templates.map((t) => (
           <div key={t.id} className="fp-card p-5 space-y-3 text-xs">
@@ -85,6 +86,7 @@ export default function CustomReportsPage() {
           </div>
         ))}
       </div>
+      )}
     </AppShell>
   );
 }

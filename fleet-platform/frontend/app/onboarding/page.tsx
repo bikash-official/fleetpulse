@@ -15,8 +15,10 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
+import { API_BASE_URL, DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
 import { fuelFetchJson } from "@/lib/fuel-api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface DeviceModelItem {
   id: string;
@@ -79,10 +81,14 @@ export default function OnboardingWizardPage() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const { data: models = [] } = useSWR<DeviceModelItem[]>("/api/onboarding/device-models", fuelFetchJson);
-  const { data: sims = [] } = useSWR<SimCardItem[]>("/api/onboarding/sim-cards", fuelFetchJson);
-  const { data: vehicles = [] } = useSWR<VehicleItem[]>("/api/settings/objects", fuelFetchJson);
-  const { data: techs = [] } = useSWR<TechItem[]>("/api/settings/technicians", fuelFetchJson);
+  const modelsRes = useApiResource<DeviceModelItem[]>("/api/onboarding/device-models");
+  const simsRes = useApiResource<SimCardItem[]>("/api/onboarding/sim-cards");
+  const vehiclesRes = useApiResource<VehicleItem[]>("/api/settings/objects");
+  const techsRes = useApiResource<TechItem[]>("/api/settings/technicians");
+  const models = modelsRes.data ?? [];
+  const sims = simsRes.data ?? [];
+  const vehicles = vehiclesRes.data ?? [];
+  const techs = techsRes.data ?? [];
   const { data: verifyRes, mutate: reverify } = useSWR<{ online: boolean; heartbeatStatus: string; message: string; lastCommunicationAt: string | null }>(
     step === 7 && createdDevice ? ["/api/onboarding/verify-device", createdDevice.id] : null,
     async () =>
@@ -125,13 +131,9 @@ export default function OnboardingWizardPage() {
 
   const downloadPdf = async () => {
     if (!createdDevice) return;
-    const res = await fetch(`${API_BASE_URL}/api/onboarding/generate-installation-card`, {
+    const res = await fetchWithAuthRetry("/api/onboarding/generate-installation-card", DEFAULT_TENANT_ID, {
       method: "POST",
-      headers: (() => {
-        const h = getAuthHeaders();
-        h.set("Content-Type", "application/json");
-        return h;
-      })(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         deviceId: createdDevice.id,
         apn,
@@ -212,6 +214,7 @@ export default function OnboardingWizardPage() {
         ))}
       </ol>
 
+      <ResourceStatusBanner resources={[modelsRes, simsRes, vehiclesRes, techsRes]} />
       {err && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">{err}</div>}
 
       <section className="fp-card p-6 space-y-5">

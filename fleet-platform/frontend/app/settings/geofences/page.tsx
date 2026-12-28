@@ -1,21 +1,19 @@
 "use client";
 
-import useSWR from "swr";
 import { useState } from "react";
 import { MapPin, Plus, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { GeofenceMap } from "@/components/GeofenceMap";
 import { GeofenceModal } from "@/components/GeofenceModal";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
+import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
 import type { GeofenceRecord } from "@/lib/fleet-api";
-
-const fetcher = async (p: string) => {
-  const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
-  return res.ok ? res.json() : [];
-};
+import { useApiResource } from "@/lib/use-api-resource";
 
 export default function GeofencesSettingsPage() {
-  const { data: geofences = [], mutate } = useSWR<GeofenceRecord[]>("/api/settings/geofences", fetcher);
+  const geoRes = useApiResource<GeofenceRecord[]>("/api/settings/geofences");
+  const geofences = geoRes.data ?? [];
+  const { mutate } = geoRes;
   const [draftPoints, setDraftPoints] = useState<Array<[number, number]>>([]);
   const [name, setName] = useState("");
   const [color, setColor] = useState("#1D4ED8");
@@ -28,12 +26,10 @@ export default function GeofencesSettingsPage() {
       setNotice("Enter a zone name and click at least 3 points on the map to draw a polygon.");
       return;
     }
-    const headers = getAuthHeaders();
-    headers.set("Content-Type", "application/json");
     const closed = [...draftPoints, draftPoints[0]];
-    const res = await fetch(`${API_BASE_URL}/api/settings/geofences`, {
+    const res = await fetchWithAuthRetry("/api/settings/geofences", DEFAULT_TENANT_ID, {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: name.trim(), type: "POLYGON", color, coordinates: closed }),
     });
     if (res.ok) {
@@ -47,12 +43,13 @@ export default function GeofencesSettingsPage() {
   };
 
   const removeFence = async (id: string) => {
-    await fetch(`${API_BASE_URL}/api/settings/geofences/${id}`, { method: "DELETE", headers: getAuthHeaders() });
+    await fetchWithAuthRetry(`/api/settings/geofences/${id}`, DEFAULT_TENANT_ID, { method: "DELETE" });
     await mutate();
   };
 
   return (
-    <AppShell title="Advanced Geofencing (Polygon Editor)" subtitle="Click on the Sydney map to place polygon vertices, save depot/port hubs, and trigger entry/exit alerts">
+    <AppShell title="Settings · Geofences" subtitle="Click on the Sydney map to place polygon vertices, save depot/port hubs, and trigger entry/exit alerts">
+      <ResourceStatusBanner resources={[geoRes]} />
       {notice && <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs font-medium text-blue-900">{notice}</div>}
 
       <div className="flex justify-end">
