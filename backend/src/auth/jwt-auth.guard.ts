@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { TenantRequest } from '../common/tenant.decorator.js';
+import { normalizeRole } from './roles.js';
 
 export const IS_PUBLIC_KEY = 'fleetpulse:isPublic';
 export const ROLES_KEY = 'fleetpulse:roles';
@@ -72,9 +73,10 @@ export class JwtAuthGuard implements CanActivate {
       context.getClass(),
     ]);
     if (requiredRoles && requiredRoles.length > 0) {
-      const role = (req.user.role ?? '').toUpperCase();
-      if (!requiredRoles.map((r) => r.toUpperCase()).includes(role)) {
-        this.logger.warn(`Denied role '${role}' on ${req.method} ${path}`);
+      const canonicalUserRole = normalizeRole(req.user.role);
+      const allowedCanonical = new Set(requiredRoles.map((r) => normalizeRole(r)));
+      if (!allowedCanonical.has(canonicalUserRole)) {
+        this.logger.warn(`Denied role '${req.user.role}' (normalized '${canonicalUserRole}') on ${req.method} ${path}`);
         throw new ForbiddenException('Insufficient role permissions for this resource.');
       }
     }

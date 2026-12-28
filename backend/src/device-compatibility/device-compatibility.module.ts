@@ -1,6 +1,8 @@
 import { Controller, Get, Injectable, Module, NotFoundException, Param, Query } from '@nestjs/common';
+import { Roles } from '../auth/jwt-auth.guard.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { canonicalizeProtocol } from '../vehicles/server-address.service.js';
+import { AdminRegistryController } from './admin-registry.controller.js';
 
 export type VerificationStage =
   | 'SPECIFICATION_VERIFIED'
@@ -536,6 +538,7 @@ export class DeviceCompatibilityService {
   }
 }
 
+@Roles('SUPER_ADMIN', 'RESELLER')
 @Controller('api/device-compatibility')
 export class DeviceCompatibilityController {
   constructor(private readonly service: DeviceCompatibilityService) {}
@@ -561,6 +564,7 @@ export class DeviceCompatibilityController {
   }
 }
 
+@Roles('SUPER_ADMIN', 'RESELLER')
 @Controller('api/protocols')
 export class ProtocolsController {
   constructor(private readonly service: DeviceCompatibilityService) {}
@@ -576,6 +580,7 @@ export class ProtocolsController {
   }
 }
 
+@Roles('SUPER_ADMIN', 'RESELLER')
 @Controller('api/device-models')
 export class DeviceModelsController {
   constructor(private readonly service: DeviceCompatibilityService) {}
@@ -593,7 +598,12 @@ export class DeviceModelsController {
 }
 
 @Module({
-  controllers: [DeviceCompatibilityController, ProtocolsController, DeviceModelsController],
+  controllers: [
+    DeviceCompatibilityController,
+    ProtocolsController,
+    DeviceModelsController,
+    AdminRegistryController,
+  ],
   providers: [DeviceCompatibilityService],
   exports: [DeviceCompatibilityService],
 })

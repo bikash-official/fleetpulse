@@ -3,12 +3,14 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
+  Activity,
   AlertTriangle,
-  Bell,
   ChevronDown,
   ChevronRight,
+  Crown,
+  Eye,
   Globe,
   KeyRound,
   LogOut,
@@ -16,14 +18,29 @@ import {
   Palette,
   Scale,
   Search,
-  Shield,
+  ShieldAlert,
   Sun,
   UserPlus,
   Webhook,
   X,
 } from "lucide-react";
 import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
-import { BACKOFFICE_NAVIGATION_MODULES, NAVIGATION_MODULES } from "@/lib/navigation";
+import {
+  BACKOFFICE_NAVIGATION_MODULES,
+  getStoredUserRoleServerSnapshot,
+  getStoredUserRoleSnapshot,
+  NAVIGATION_MODULES,
+  subscribeStoredUserRole,
+} from "@/lib/navigation";
+import {
+  clearSwApiCache,
+  getViewAsServerSnapshot,
+  getViewAsSnapshot,
+  isPlatformOwnerRole,
+  isResellerOrAboveRole,
+  setViewAsCustomer,
+  subscribeViewAs,
+} from "@/lib/roles";
 import { MobileDrawer } from "./MobileDrawer";
 import { useTheme } from "./ThemeProvider";
 import { VoiceSearchButton } from "./VoiceSearchButton";
@@ -63,6 +80,18 @@ export function Topbar({ title, subtitle, actions }: TopbarProps) {
   const router = useRouter();
   const pathname = usePathname();
   const { theme, toggleTheme } = useTheme();
+  const role = useSyncExternalStore(
+    subscribeStoredUserRole,
+    getStoredUserRoleSnapshot,
+    getStoredUserRoleServerSnapshot,
+  );
+  const viewAsCustomer = useSyncExternalStore(
+    subscribeViewAs,
+    getViewAsSnapshot,
+    getViewAsServerSnapshot,
+  );
+  const isOwnerPlatform = isPlatformOwnerRole(role);
+  const showSuperAdminLink = isResellerOrAboveRole(role) && !viewAsCustomer;
   const breadcrumbTrail = getBreadcrumbTrail(pathname);
   const [search, setSearch] = useState("");
   const [bellOpen, setBellOpen] = useState(false);
@@ -81,6 +110,42 @@ export function Topbar({ title, subtitle, actions }: TopbarProps) {
   const [pwdFeedback, setPwdFeedback] = useState<string | null>(null);
   const [appTier, setAppTier] = useState<"STANDARD" | "PREMIUM">("PREMIUM");
   const [locale, setLocale] = useState<"en" | "ne" | "hi">("en");
+  const [systemStatus, setSystemStatus] = useState<"HEALTHY" | "DEGRADED" | "DOWN">("HEALTHY");
+  const [statusOpen, setStatusOpen] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const isStaff = isResellerOrAboveRole(role) && !viewAsCustomer;
+    const statusPath = isStaff ? "/api/admin/health" : "/api/health";
+
+    const checkSystemHealth = () => {
+      fetch(`${API_BASE_URL}${statusPath}`, {
+        headers: isStaff ? getAuthHeaders() : undefined,
+        cache: "no-store",
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { overallStatus?: string; status?: string } | null) => {
+          if (!active || !d) {
+            if (active) setSystemStatus("DEGRADED");
+            return;
+          }
+          const raw = (d.overallStatus ?? d.status ?? "").toUpperCase();
+          if (raw === "HEALTHY" || raw === "OK") setSystemStatus("HEALTHY");
+          else if (raw === "DOWN") setSystemStatus("DOWN");
+          else setSystemStatus("DEGRADED");
+        })
+        .catch(() => {
+          if (active) setSystemStatus("DEGRADED");
+        });
+    };
+
+    checkSystemHealth();
+    const timer = window.setInterval(checkSystemHealth, 60000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [role, viewAsCustomer]);
 
   useEffect(() => {
     let active = true;
@@ -133,9 +198,11 @@ export function Topbar({ title, subtitle, actions }: TopbarProps) {
 
   const handleLogout = () => {
     try {
+      clearSwApiCache();
       window.localStorage.removeItem("fleetpulse_access_token");
       window.localStorage.removeItem("fleetpulse_refresh_token");
       window.localStorage.removeItem("fleetpulse_user");
+      window.localStorage.removeItem("fleetpulse_view_as_customer");
     } catch {
       // Ignore
     }
@@ -206,6 +273,65 @@ export function Topbar({ title, subtitle, actions }: TopbarProps) {
         <div className="flex items-center gap-2">
           {actions}
 
+          {/* System Status Trust Signal */}
+          <div className="relative hidden lg:block">
+            <button
+              type="button"
+              onClick={() => {
+                if (showSuperAdminLink) {
+                  router.push("/admin");
+                  return;
+                }
+                setStatusOpen((o) => !o);
+                setBellOpen(false);
+                setMenuOpen(false);
+              }}
+              aria-label={
+                systemStatus === "HEALTHY"
+                  ? "System status: All Systems Operational"
+                  : systemStatus === "DOWN"
+                    ? "System status: Service Disruption"
+                    : "System status: Degraded Performance"
+              }
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                systemStatus === "HEALTHY"
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-200"
+                  : systemStatus === "DOWN"
+                    ? "border-red-200 bg-red-50 text-red-800 hover:bg-red-100 dark:border-red-800/70 dark:bg-red-950/40 dark:text-red-200"
+                    : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200"
+              }`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  systemStatus === "HEALTHY"
+                    ? "bg-emerald-500 animate-pulse"
+                    : systemStatus === "DOWN"
+                      ? "bg-red-500"
+                      : "bg-amber-500"
+                }`}
+                aria-hidden="true"
+              />
+              <span className="whitespace-nowrap">
+                {systemStatus === "HEALTHY"
+                  ? "All Systems Operational"
+                  : systemStatus === "DOWN"
+                    ? "Service Disruption"
+                    : "Degraded Performance"}
+              </span>
+            </button>
+            {statusOpen && !showSuperAdminLink && (
+              <div className="absolute right-0 mt-2 w-60 rounded-xl border border-slate-200 bg-white p-3 text-xs shadow-xl dark:border-[#1E3354] dark:bg-[#0F1E35]">
+                <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
+                  <Activity className="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" />
+                  FleetPulse Cloud Status
+                </div>
+                <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">
+                  Region: Sydney AU (ap-southeast-2). Live telemetry ingestion and encrypted APIs are {systemStatus === "HEALTHY" ? "operating normally" : "experiencing intermittent issues"}.
+                </p>
+              </div>
+            )}
+          </div>
+
           {/* Global Search */}
           <form onSubmit={handleGlobalSearch} className="relative hidden xl:block">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -245,9 +371,9 @@ export function Topbar({ title, subtitle, actions }: TopbarProps) {
                 setMenuOpen(false);
               }}
               aria-label="Notifications"
-              className="relative inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-[#1E3354] dark:bg-[#10213A] dark:text-slate-300 cursor-pointer"
+              className="group relative inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-red-500 hover:bg-red-50/60 dark:border-[#1E3354] dark:bg-[#10213A] dark:text-red-400 cursor-pointer"
             >
-              <Bell className="h-4 w-4" />
+              <ShieldAlert className="h-4 w-4 transition-transform duration-150 group-hover:scale-105" />
               {counts.unacknowledgedTotal > 0 && (
                 <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#b91c1c] px-1 text-[9px] font-bold text-white tabular-nums">
                   {counts.unacknowledgedTotal > 99 ? "99+" : counts.unacknowledgedTotal}
@@ -338,33 +464,33 @@ export function Topbar({ title, subtitle, actions }: TopbarProps) {
                       setMenuOpen(false);
                       setPwdModalOpen(true);
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#162C4D] cursor-pointer"
+                    className="group flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#162C4D] cursor-pointer"
                   >
-                    <KeyRound className="h-3.5 w-3.5" /> {t("changePassword")}
+                    <KeyRound className="h-3.5 w-3.5 text-red-500 transition-transform duration-150 group-hover:scale-105" /> {t("changePassword")}
                   </button>
                   <Link
                     href="/settings?tab=profile"
                     scroll={false}
                     onClick={() => setMenuOpen(false)}
-                    className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#162C4D]"
+                    className="group flex items-center gap-2 rounded-lg px-3 py-1.5 text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#162C4D]"
                   >
-                    <Palette className="h-3.5 w-3.5" /> {t("customisation")}
+                    <Palette className="h-3.5 w-3.5 text-slate-400 transition-transform duration-150 group-hover:scale-105" /> {t("customisation")}
                   </Link>
                   <Link
                     href="/settings?tab=general"
                     scroll={false}
                     onClick={() => setMenuOpen(false)}
-                    className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#162C4D]"
+                    className="group flex items-center gap-2 rounded-lg px-3 py-1.5 text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#162C4D]"
                   >
-                    <UserPlus className="h-3.5 w-3.5" /> {t("setSubUser")}
+                    <UserPlus className="h-3.5 w-3.5 text-blue-500 transition-transform duration-150 group-hover:scale-105" /> {t("setSubUser")}
                   </Link>
                   <Link
                     href="/settings?tab=developer"
                     scroll={false}
                     onClick={() => setMenuOpen(false)}
-                    className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#162C4D]"
+                    className="group flex items-center gap-2 rounded-lg px-3 py-1.5 text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#162C4D]"
                   >
-                    <Webhook className="h-3.5 w-3.5" /> {t("applications")} ({appTier})
+                    <Webhook className="h-3.5 w-3.5 text-indigo-500 transition-transform duration-150 group-hover:scale-105" /> {t("applications")} ({appTier})
                   </Link>
                   <div className="mx-2 my-1 flex items-center justify-between gap-1 rounded-lg bg-slate-50 px-2 py-1 text-[10px] dark:bg-[#10213A]">
                     <span className="font-semibold text-slate-500">{t("defaultTier")}:</span>
@@ -403,14 +529,32 @@ export function Topbar({ title, subtitle, actions }: TopbarProps) {
                       ))}
                     </div>
                   </div>
-                  <Link
-                    href="/admin"
-                    scroll={false}
-                    onClick={() => setMenuOpen(false)}
-                    className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#162C4D]"
-                  >
-                    <Shield className="h-3.5 w-3.5" /> {t("superAdmin")}
-                  </Link>
+                  {isOwnerPlatform && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setViewAsCustomer(!viewAsCustomer);
+                        if (!viewAsCustomer && pathname.startsWith("/admin")) {
+                          router.push("/dashboard");
+                        }
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 font-medium text-amber-800 hover:bg-amber-50 dark:text-amber-200 dark:hover:bg-amber-950/30 cursor-pointer"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      {viewAsCustomer ? "Exit Customer Preview" : "View As Customer"}
+                    </button>
+                  )}
+                  {showSuperAdminLink && (
+                    <Link
+                      href="/admin"
+                      scroll={false}
+                      onClick={() => setMenuOpen(false)}
+                      className="group flex items-center gap-2 rounded-lg px-3 py-1.5 text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#162C4D]"
+                    >
+                      <Crown className="h-3.5 w-3.5 text-yellow-500 transition-transform duration-150 group-hover:scale-105" /> {t("superAdmin")}
+                    </Link>
+                  )}
                   <Link
                     href="/terms"
                     scroll={false}

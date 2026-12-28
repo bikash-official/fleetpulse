@@ -1,5 +1,21 @@
 "use client";
 
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useSyncExternalStore } from "react";
+import { Eye, ShieldCheck } from "lucide-react";
+import {
+  getStoredUserRoleServerSnapshot,
+  getStoredUserRoleSnapshot,
+  subscribeStoredUserRole,
+} from "@/lib/navigation";
+import {
+  canAccessRoute,
+  getViewAsServerSnapshot,
+  getViewAsSnapshot,
+  isPlatformOwnerRole,
+  setViewAsCustomer,
+  subscribeViewAs,
+} from "@/lib/roles";
 import { BottomNav } from "./BottomNav";
 import { CommandPalette } from "./CommandPalette";
 import { IconSidebar } from "./IconSidebar";
@@ -23,6 +39,30 @@ export function AppShell({
   children,
   fullBleed = false,
 }: AppShellProps) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const role = useSyncExternalStore(
+    subscribeStoredUserRole,
+    getStoredUserRoleSnapshot,
+    getStoredUserRoleServerSnapshot,
+  );
+  const viewAsCustomer = useSyncExternalStore(
+    subscribeViewAs,
+    getViewAsSnapshot,
+    getViewAsServerSnapshot,
+  );
+
+  const isAllowed = canAccessRoute(role, pathname, viewAsCustomer);
+  const showPreviewBanner = isPlatformOwnerRole(role) && viewAsCustomer;
+
+  useEffect(() => {
+    const liveRole = getStoredUserRoleSnapshot();
+    const liveViewAs = getViewAsSnapshot();
+    if (!canAccessRoute(liveRole, pathname, liveViewAs)) {
+      router.replace("/dashboard");
+    }
+  }, [pathname, router, role, viewAsCustomer]);
+
   return (
     <div className="flex h-screen w-full overflow-hidden bg-white dark:bg-[#071222]">
       <a
@@ -34,8 +74,36 @@ export function AppShell({
       <OfflineBanner />
       <IconSidebar />
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {showPreviewBanner && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-3 border-b border-amber-300 bg-amber-50 px-4 py-1.5 text-xs font-medium text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/50 dark:text-amber-100"
+          >
+            <span className="flex items-center gap-1.5">
+              <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              Previewing Customer Admin view — platform tools, registry, and ports are hidden.
+            </span>
+            <button
+              type="button"
+              onClick={() => setViewAsCustomer(false)}
+              className="shrink-0 rounded-md bg-[#0B1E3B] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#16335F] cursor-pointer"
+            >
+              Exit Preview
+            </button>
+          </div>
+        )}
         <Topbar title={title} subtitle={subtitle} actions={actions} />
-        {fullBleed ? (
+        {!isAllowed ? (
+          <main id="main-content" className="flex flex-1 items-center justify-center p-6">
+            <div className="fp-card flex max-w-md flex-col items-center gap-2 p-6 text-center text-xs">
+              <ShieldCheck className="h-6 w-6 text-[#0B1E3B] dark:text-sky-300" aria-hidden="true" />
+              <div className="text-sm font-bold text-slate-900 dark:text-white">Redirecting to your workspace</div>
+              <p className="text-slate-600 dark:text-slate-300">
+                This area is restricted to platform administrators.
+              </p>
+            </div>
+          </main>
+        ) : fullBleed ? (
           <main id="main-content" className="fp-no-pull-refresh flex min-h-0 flex-1 flex-col overflow-hidden pb-16 md:pb-0">
             {children}
           </main>

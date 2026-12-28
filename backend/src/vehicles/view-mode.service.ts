@@ -1,6 +1,7 @@
-import { BadRequestException, Body, Controller, Get, Injectable, Patch } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Injectable, Patch } from '@nestjs/common';
 import { ViewMode } from '@prisma/client';
 import { Roles } from '../auth/jwt-auth.guard.js';
+import { CanonicalRole, normalizeRole } from '../auth/roles.js';
 import { CurrentUser, TenantId, type AuthenticatedUser } from '../common/tenant.decorator.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
@@ -94,10 +95,17 @@ export class ViewModeController {
     @Body() body: { mode?: string },
     @CurrentUser() user?: AuthenticatedUser,
   ) {
+    const role = normalizeRole(user?.role);
+    if (
+      body?.mode?.toUpperCase() === 'FULL' &&
+      (role === CanonicalRole.MANAGER || role === CanonicalRole.DRIVER)
+    ) {
+      throw new ForbiddenException('Only customer admins, resellers, or platform owners may switch to FULL workspace mode.');
+    }
     return this.service.setUserMode(tenantId, user?.userId ?? '', body?.mode ?? '');
   }
 
-  @Roles('SUPER_ADMIN', 'OWNER', 'ADMIN')
+  @Roles('SUPER_ADMIN', 'RESELLER', 'OWNER')
   @Patch('tenant')
   setTenantMode(@TenantId() tenantId: string, @Body() body: { mode?: string }) {
     return this.service.setTenantMode(tenantId, body?.mode ?? '');

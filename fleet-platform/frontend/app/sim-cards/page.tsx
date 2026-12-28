@@ -6,6 +6,7 @@ import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis
 import { Plus } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { GlassChartTooltip } from "@/components/ChartTooltip";
+import { PrivacyLockBadge } from "@/components/PrivacyLockBadge";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SummaryCardGrid } from "@/components/ui/SummaryCardGrid";
@@ -84,7 +85,10 @@ export default function SimCardsPage() {
       </section>
 
       <form onSubmit={(e) => void addSim(e)} className="fp-card flex flex-wrap items-end gap-3 p-4 text-xs">
-        <label className="flex-1 min-w-[200px]">ICCID *<input required minLength={15} value={iccid} onChange={(e) => setIccid(e.target.value)} placeholder="8988228066600049999" className="mt-1 w-full rounded-lg border px-2.5 py-1.5 font-mono dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
+        <label className="flex-1 min-w-[200px]">
+          <span className="inline-flex items-center gap-1.5">ICCID * <PrivacyLockBadge label="End-to-end encrypted (AES-256-GCM)" /></span>
+          <input required minLength={15} value={iccid} onChange={(e) => setIccid(e.target.value)} placeholder="8988228066600049999" className="mt-1 w-full rounded-lg border px-2.5 py-1.5 font-mono dark:border-[#1E3354] dark:bg-[#10213A]" />
+        </label>
         <label>Carrier<select value={carrier} onChange={(e) => setCarrier(e.target.value)} className="mt-1 block rounded-lg border px-2.5 py-1.5 dark:border-[#1E3354] dark:bg-[#10213A]"><option>Telstra IoT</option><option>Optus IoT</option><option>Vodafone IoT</option><option>1NCE</option></select></label>
         <label className="w-28">Limit (MB)<input type="number" value={limitMb} onChange={(e) => setLimitMb(e.target.value)} className="mt-1 w-full rounded-lg border px-2.5 py-1.5 dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
         <button type="submit" className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#0B1E3B] px-3.5 py-1.5 font-semibold text-white cursor-pointer"><Plus className="h-3.5 w-3.5" /> Add SIM</button>
@@ -97,7 +101,7 @@ export default function SimCardsPage() {
         onRetry={() => mutate()}
         rows={data}
         columns={[
-          { key: "iccid", header: "ICCID", render: (r) => <span className="font-mono text-[11px] font-semibold">{r.iccid}</span> },
+          { key: "iccid", header: "ICCID", render: (r) => <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold">{r.iccid}<PrivacyLockBadge /></span> },
           { key: "carrier", header: "Carrier", render: (r) => r.carrier },
           { key: "apn", header: "APN", render: (r) => <span className="font-mono text-[11px]">{r.apn}</span> },
           {

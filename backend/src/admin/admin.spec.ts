@@ -1,4 +1,4 @@
-import { ForbiddenException, InternalServerErrorException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, InternalServerErrorException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import type { CarrierIntegrationService } from '../carrier-integration/carrier-integration.module.js';
 import type { GatewayService } from '../gateway/gateway.module.js';
@@ -67,11 +67,17 @@ describe('AdminController Back Office API & Resilience', () => {
     expect((await ctrl.getTroubleshoot(adminUser)).summary.faultyCount).toBe(0);
   });
 
-  it('denies non-admin roles with ForbiddenException', async () => {
+  it('denies non-platform roles (OWNER, legacy ADMIN, VIEWER) with ForbiddenException', async () => {
     const ctrl = makeController();
+    const ownerUser = { ...viewerUser, role: 'OWNER' };
+    const legacyAdminUser = { ...viewerUser, role: 'ADMIN' };
     await expect(ctrl.listCustomers(viewerUser)).rejects.toThrow(ForbiddenException);
-    await expect(ctrl.listPartners(viewerUser)).rejects.toThrow(ForbiddenException);
-    await expect(ctrl.getTroubleshoot(viewerUser)).rejects.toThrow(ForbiddenException);
+    await expect(ctrl.listCustomers(ownerUser)).rejects.toThrow(ForbiddenException);
+    await expect(ctrl.listCustomers(legacyAdminUser)).rejects.toThrow(ForbiddenException);
+    await expect(ctrl.listPartners(ownerUser)).rejects.toThrow(ForbiddenException);
+    await expect(ctrl.getTroubleshoot(legacyAdminUser)).rejects.toThrow(ForbiddenException);
+    const resellerUser = { ...viewerUser, role: 'RESELLER' };
+    expect(() => ctrl.createReseller(resellerUser, { name: 'X', contactEmail: 'x@y.au' })).toThrow(ForbiddenException);
   });
 
   it('returns structured InternalServerErrorException with actionable message instead of silent crash on DB errors', async () => {
@@ -111,5 +117,76 @@ describe('AdminController Back Office API & Resilience', () => {
     const health = await ctrl.getHealth(adminUser);
     expect(health.dependencies.traccar.status).toBe('DEGRADED');
     expect(health.overallStatus).toBe('DEGRADED');
+  });
+
+  it('provisions a new tenant + OWNER user inside a transaction (SUPER_ADMIN only, stores maxVehicles in themeJson)', async () => {
+    const txTenantCreate = vi.fn().mockResolvedValue({
+      id: 'tenant_acme_1',
+      name: 'Acme Logistics',
+      slug: 'acme-logistics-abc123',
+      region: 'ap-southeast-2',
+      planCode: 'PLAN-BUSINESS',
+      billingStatus: 'ACTIVE',
+      isActive: true,
+      createdAt: new Date(),
+    });
+    const txUserCreate = vi.fn().mockImplementation(async ({ data }) => ({
+      id: 'u-owner-1',
+      email: data.email,
+      name: data.name,
+      role: data.role,
+      mustChangePassword: data.mustChangePassword,
+    }));
+    const txAuditCreate = vi.fn().mockResolvedValue({ id: 'aud-1' });
+    const ctrl = makeController({
+      user: {
+        findMany: vi.fn().mockResolvedValue([]),
+        findFirst: vi.fn().mockResolvedValue(null),
+      },
+      $transaction: vi.fn().mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) =>
+        cb({
+          tenant: { create: txTenantCreate },
+          user: { create: txUserCreate },
+          auditLog: { create: txAuditCreate },
+        }),
+      ),
+    });
+
+    const result = await ctrl.createTenant(adminUser, {
+      companyName: 'Acme Logistics',
+      ownerEmail: 'owner@acmelogistics.com.au',
+      tier: 'Business',
+      maxVehicles: 120,
+    });
+
+    expect(result.tenant.planCode).toBe('PLAN-BUSINESS');
+    expect(result.tenant.maxVehicles).toBe(120);
+    expect(result.owner.role).toBe('OWNER');
+    expect(result.owner.mustChangePassword).toBe(true);
+    expect(result.welcomeEmail.status).toBe('MOCK_DISPATCHED');
+    expect(txTenantCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          planCode: 'PLAN-BUSINESS',
+          themeJson: expect.objectContaining({ maxVehicles: 120 }),
+        }),
+      }),
+    );
+    expect(txUserCreate.mock.calls[0][0].data.passwordHash).toMatch(/^\$2/);
+    expect(txAuditCreate).toHaveBeenCalledOnce();
+
+    // Non-SUPER_ADMIN denied & invalid payloads rejected
+    await expect(
+      ctrl.createTenant({ ...viewerUser, role: 'OWNER' }, { companyName: 'Bad Co', ownerEmail: 'a@b.au' }),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(
+      ctrl.createTenant({ ...viewerUser, role: 'RESELLER' }, { companyName: 'Bad Co', ownerEmail: 'a@b.au' }),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(
+      ctrl.createTenant(adminUser, { companyName: 'Bad', ownerEmail: 'not-an-email' }),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      ctrl.createTenant(adminUser, { companyName: 'Bad', ownerEmail: 'ok@b.au', maxVehicles: 0 }),
+    ).rejects.toThrow(BadRequestException);
   });
 });

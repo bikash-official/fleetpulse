@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import useSWR from "swr";
 import { AppShell } from "@/components/AppShell";
+import { PrivacyLockBadge } from "@/components/PrivacyLockBadge";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { adminFetchJson } from "@/lib/admin-api";
@@ -63,7 +64,7 @@ export default function AdminDevicesPage() {
         total={data?.total}
         onPageChange={setPage}
         columns={[
-          { key: "imei", header: "IMEI (Masked)", render: (d) => <span className="font-mono font-semibold">{d.imeiMasked}</span> },
+          { key: "imei", header: "IMEI (Masked)", render: (d) => <span className="inline-flex items-center gap-1.5 font-mono font-semibold">{d.imeiMasked}<PrivacyLockBadge /></span> },
           { key: "model", header: "Model", render: (d) => d.model },
           { key: "proto", header: "Protocol", render: (d) => <span className="font-mono text-[11px]">{d.protocol}</span> },
           { key: "tenant", header: "Tenant", render: (d) => d.tenant.name },

@@ -6,9 +6,17 @@ import { ChevronDown, ChevronRight, Menu, X } from "lucide-react";
 import {
   getStoredUserRoleServerSnapshot,
   getStoredUserRoleSnapshot,
+  getViewModeServerSnapshot,
+  getViewModeSnapshot,
   getVisibleNavigationModules,
   subscribeStoredUserRole,
+  subscribeViewMode,
 } from "@/lib/navigation";
+import {
+  getViewAsServerSnapshot,
+  getViewAsSnapshot,
+  subscribeViewAs,
+} from "@/lib/roles";
 
 export function MobileDrawer() {
   const [open, setOpen] = useState(false);
@@ -18,8 +26,18 @@ export function MobileDrawer() {
     getStoredUserRoleSnapshot,
     getStoredUserRoleServerSnapshot,
   );
+  const viewMode = useSyncExternalStore(
+    subscribeViewMode,
+    getViewModeSnapshot,
+    getViewModeServerSnapshot,
+  );
+  const viewAsCustomer = useSyncExternalStore(
+    subscribeViewAs,
+    getViewAsSnapshot,
+    getViewAsServerSnapshot,
+  );
 
-  const modules = getVisibleNavigationModules(role);
+  const modules = getVisibleNavigationModules(role, viewMode, viewAsCustomer);
 
   return (
     <>

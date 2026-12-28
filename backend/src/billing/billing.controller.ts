@@ -56,7 +56,7 @@ export class BillingController {
     return this.billingService.handleWebhook(body, signature);
   }
 
-  @Roles('SUPER_ADMIN', 'OWNER', 'ADMIN')
+  @Roles('SUPER_ADMIN')
   @Post('dunning/run')
   runDunning() {
     return this.billingService.runDunningSweep();

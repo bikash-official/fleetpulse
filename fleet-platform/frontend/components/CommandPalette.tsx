@@ -8,8 +8,16 @@ import {
   getFlattenedNavigationItems,
   getStoredUserRoleServerSnapshot,
   getStoredUserRoleSnapshot,
+  getViewModeServerSnapshot,
+  getViewModeSnapshot,
   subscribeStoredUserRole,
+  subscribeViewMode,
 } from "@/lib/navigation";
+import {
+  getViewAsServerSnapshot,
+  getViewAsSnapshot,
+  subscribeViewAs,
+} from "@/lib/roles";
 
 export function CommandPalette() {
   const router = useRouter();
@@ -19,8 +27,21 @@ export function CommandPalette() {
     getStoredUserRoleSnapshot,
     getStoredUserRoleServerSnapshot,
   );
+  const viewMode = useSyncExternalStore(
+    subscribeViewMode,
+    getViewModeSnapshot,
+    getViewModeServerSnapshot,
+  );
+  const viewAsCustomer = useSyncExternalStore(
+    subscribeViewAs,
+    getViewAsSnapshot,
+    getViewAsServerSnapshot,
+  );
 
-  const items = useMemo(() => getFlattenedNavigationItems(role), [role]);
+  const items = useMemo(
+    () => getFlattenedNavigationItems(role, viewMode, viewAsCustomer),
+    [role, viewMode, viewAsCustomer],
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

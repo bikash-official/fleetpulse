@@ -3,11 +3,11 @@ import {
   Activity,
   BarChart3,
   BatteryCharging,
-  Bell,
   ClipboardCheck,
   CloudDownload,
   Cpu,
   CreditCard,
+  Crown,
   FileCheck2,
   FileText,
   Fuel,
@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   Terminal,
   TrendingUp,
+  Truck,
   Users,
   Wrench,
   AlertTriangle,
@@ -30,12 +31,16 @@ import {
   Receipt,
 } from "lucide-react";
 
-export type NavRole = "SUPER_ADMIN" | "OWNER" | "ADMIN" | "MANAGER" | "DISPATCHER" | "DRIVER" | "OPERATOR" | "CUSTOMER";
+import { getEffectiveRole, normalizeRole, type CanonicalRole } from "./roles";
+
+export type NavRole = CanonicalRole;
 
 export interface NavSubItem {
   label: string;
   href: string;
   icon: LucideIcon;
+  iconColor?: string;
+  railIconColor?: string;
   description?: string;
   badge?: string;
   roles?: NavRole[];
@@ -46,6 +51,8 @@ export interface NavModule {
   label: string;
   href: string;
   icon: LucideIcon;
+  iconColor?: string;
+  railIconColor?: string;
   group: "command" | "operations" | "analytics" | "platform";
   badge?: string;
   defaultOpen?: boolean;
@@ -64,6 +71,8 @@ export const NAVIGATION_MODULES: NavModule[] = [
     label: "Dashboard",
     href: "/dashboard",
     icon: LayoutDashboard,
+    iconColor: "text-blue-600",
+    railIconColor: "text-sky-400",
     group: "command",
   },
   {
@@ -71,39 +80,43 @@ export const NAVIGATION_MODULES: NavModule[] = [
     label: "Live Tracking",
     href: "/tracking",
     icon: MapPin,
+    iconColor: "text-blue-500",
+    railIconColor: "text-blue-400",
     group: "command",
     badge: "Live",
     children: [
-      { label: "Live Map", href: "/tracking", icon: MapIcon, description: "Real-time clustered fleet map" },
-      { label: "Trip Playback", href: "/playback", icon: Activity, description: "Historical route replay & stops" },
-      { label: "Trips", href: "/trips", icon: Activity, description: "Planned, completed & inferred trips" },
-      { label: "Route Optimizer", href: "/routes", icon: MapPin, description: "Planned corridors & stop order" },
-      { label: "Address Book", href: "/addresses", icon: MapPin, description: "Depots, ports & customer sites" },
-      { label: "Geofences", href: "/geofences", icon: ShieldCheck, description: "Circle & polygon hubs & events" },
+      { label: "Live Map", href: "/tracking", icon: MapIcon, iconColor: "text-blue-500", railIconColor: "text-blue-400", description: "Real-time clustered fleet map" },
+      { label: "Trip Playback", href: "/playback", icon: Activity, iconColor: "text-blue-500", railIconColor: "text-sky-400", description: "Historical route replay & stops" },
+      { label: "Trips", href: "/trips", icon: Activity, iconColor: "text-blue-500", railIconColor: "text-sky-400", description: "Planned, completed & inferred trips" },
+      { label: "Route Optimizer", href: "/routes", icon: MapPin, iconColor: "text-blue-500", railIconColor: "text-blue-400", description: "Planned corridors & stop order" },
+      { label: "Address Book", href: "/addresses", icon: MapPin, iconColor: "text-blue-500", railIconColor: "text-blue-400", description: "Depots, ports & customer sites" },
+      { label: "Geofences", href: "/geofences", icon: ShieldCheck, iconColor: "text-blue-500", railIconColor: "text-blue-400", description: "Circle & polygon hubs & events" },
     ],
   },
   {
     id: "vehicles",
     label: "Vehicles & Assets",
     href: "/vehicles",
-    icon: Cpu,
+    icon: Truck,
+    iconColor: "text-slate-700",
+    railIconColor: "text-slate-200",
     group: "operations",
     children: [
       { label: "All Vehicles", href: "/vehicles", icon: Cpu, description: "18-column workspace grid & tabs" },
-      { label: "Pair Device", href: "/pair-device", icon: Activity, description: "5-step IMEI, SIM & server wizard" },
+      { label: "Pair Device", href: "/pair-device", icon: Activity, description: "Guided GPS tracker pairing", roles: ["SUPER_ADMIN", "RESELLER", "OWNER"] },
       { label: "Vehicle Groups", href: "/vehicle-groups", icon: Cpu, description: "Color-tagged groups & members" },
-      { label: "Device Onboarding", href: "/onboarding", icon: Activity, description: "8-step GPS tracker wizard & QR PDF" },
-      { label: "Device Inventory", href: "/devices", icon: Cpu, description: "IMEI, model, SIM & bulk CSV" },
-      { label: "SIM Cards", href: "/sim-cards", icon: Activity, description: "AU carriers, APN & >80% alerts" },
-      { label: "SIM Management", href: "/sim-management", icon: Activity, description: "Lifecycle, usage chart & CSV" },
-      { label: "Installations Kanban", href: "/installations", icon: Wrench, description: "Field installer workflow & sign-off" },
-      { label: "SIM & Carriers", href: "/sim", icon: Activity, description: "Consent gates & approx locate" },
-      { label: "Device Health", href: "/device-health", icon: Cpu, description: "Online, offline & faulty trackers" },
-      { label: "Device Type Mapping", href: "/devices/mapping", icon: Cpu, description: "Manufacturer → Protocol → Decoder" },
-      { label: "Troubleshooting", href: "/troubleshooting", icon: Wrench, description: "5-step diagnostics & CSV analyzer" },
-      { label: "Compatibility Catalog", href: "/device-compatibility", icon: Cpu, description: "Supported trackers & SMS configs" },
-      { label: "GPS Gateway", href: "/gateway", icon: Terminal, description: "TCP/HTTP ingestion, CRC & status" },
-      { label: "GPS Simulator (Dev)", href: "/simulator", icon: Terminal, description: "Synthetic dev/QA packet emitter" },
+      { label: "Device Onboarding", href: "/onboarding", icon: Activity, description: "8-step GPS tracker wizard & QR PDF", roles: ["SUPER_ADMIN", "RESELLER", "OWNER"] },
+      { label: "Device Inventory", href: "/devices", icon: Cpu, description: "IMEI, model, SIM & bulk CSV", roles: ["SUPER_ADMIN", "RESELLER", "OWNER"] },
+      { label: "SIM Cards", href: "/sim-cards", icon: Activity, description: "AU carriers, APN & >80% alerts", roles: ["SUPER_ADMIN", "RESELLER", "OWNER"] },
+      { label: "SIM Management", href: "/sim-management", icon: Activity, description: "Lifecycle, usage chart & CSV", roles: ["SUPER_ADMIN", "RESELLER", "OWNER"] },
+      { label: "Installations Kanban", href: "/installations", icon: Wrench, description: "Field installer workflow & sign-off", roles: ["SUPER_ADMIN", "RESELLER", "OWNER"] },
+      { label: "SIM & Carriers", href: "/sim", icon: Activity, description: "Consent gates & approx locate", roles: ["SUPER_ADMIN", "RESELLER", "OWNER"] },
+      { label: "Device Health", href: "/device-health", icon: Cpu, description: "Online, offline & faulty trackers", roles: ["SUPER_ADMIN", "RESELLER", "OWNER"] },
+      { label: "Device Type Mapping", href: "/devices/mapping", icon: Cpu, description: "Manufacturer → Protocol → Decoder", roles: ["SUPER_ADMIN", "RESELLER"] },
+      { label: "Troubleshooting", href: "/troubleshooting", icon: Wrench, description: "5-step diagnostics & CSV analyzer", roles: ["SUPER_ADMIN", "RESELLER"] },
+      { label: "Compatibility Catalog", href: "/device-compatibility", icon: Cpu, description: "Supported trackers & SMS configs", roles: ["SUPER_ADMIN", "RESELLER"] },
+      { label: "GPS Gateway", href: "/gateway", icon: Terminal, description: "TCP/HTTP ingestion, CRC & status", roles: ["SUPER_ADMIN", "RESELLER"] },
+      { label: "GPS Simulator (Dev)", href: "/simulator", icon: Terminal, description: "Synthetic dev/QA packet emitter", roles: ["SUPER_ADMIN"] },
       { label: "Shipments & ePOD", href: "/shipments", icon: FileCheck2, description: "Deliveries & customer portal" },
     ],
   },
@@ -112,6 +125,8 @@ export const NAVIGATION_MODULES: NavModule[] = [
     label: "Fuel Management",
     href: "/fuel",
     icon: Fuel,
+    iconColor: "text-emerald-500",
+    railIconColor: "text-emerald-400",
     group: "operations",
     badge: "Ref",
     children: [
@@ -133,6 +148,8 @@ export const NAVIGATION_MODULES: NavModule[] = [
     label: "Drivers & Safety",
     href: "/drivers",
     icon: Users,
+    iconColor: "text-emerald-600",
+    railIconColor: "text-teal-400",
     group: "operations",
     children: [
       { label: "Drivers", href: "/drivers", icon: Users, description: "Directory & assignments" },
@@ -150,18 +167,22 @@ export const NAVIGATION_MODULES: NavModule[] = [
     id: "alerts",
     label: "Alerts & Control",
     href: "/alerts",
-    icon: Bell,
+    icon: ShieldAlert,
+    iconColor: "text-red-500",
+    railIconColor: "text-red-400",
     group: "operations",
     children: [
-      { label: "Alerts & SOS", href: "/alerts", icon: ShieldAlert, description: "High/Med/Low triage & rules" },
-      { label: "Device Commands", href: "/commands", icon: Terminal, description: "Immobilizer & e-lock console" },
+      { label: "Alerts & SOS", href: "/alerts", icon: ShieldAlert, iconColor: "text-red-500", railIconColor: "text-red-400", description: "High/Med/Low triage & rules" },
+      { label: "Device Commands", href: "/commands", icon: Terminal, iconColor: "text-red-500", railIconColor: "text-red-400", description: "Immobilizer & e-lock console" },
     ],
   },
   {
     id: "ev-devices",
     label: "Telemetry & Maint.",
     href: "/bms",
-    icon: BatteryCharging,
+    icon: Wrench,
+    iconColor: "text-amber-500",
+    railIconColor: "text-amber-400",
     group: "operations",
     children: [
       { label: "EV BMS", href: "/bms", icon: BatteryCharging, description: "SOC/SOH, cells & thermal probes" },
@@ -182,7 +203,9 @@ export const NAVIGATION_MODULES: NavModule[] = [
     id: "reports",
     label: "Reports & Analytics",
     href: "/reports",
-    icon: FileText,
+    icon: BarChart3,
+    iconColor: "text-indigo-500",
+    railIconColor: "text-indigo-400",
     group: "analytics",
     children: [
       { label: "Standard Reports", href: "/reports", icon: FileText, description: "17 categories & scheduled digests" },
@@ -198,13 +221,15 @@ export const NAVIGATION_MODULES: NavModule[] = [
     label: "Finance & Support",
     href: "/invoices",
     icon: CreditCard,
+    iconColor: "text-indigo-500",
+    railIconColor: "text-indigo-300",
     group: "platform",
     children: [
       { label: "Expenses", href: "/expenses", icon: Receipt, description: "Cost analytics & approvals" },
       { label: "Billing & Invoices", href: "/invoices", icon: CreditCard, description: "GST 10% invoices & plans" },
       { label: "CRM Tickets", href: "/crm", icon: LifeBuoy, description: "Open/closed support queue" },
       { label: "Integrations", href: "/integrations", icon: Cpu, description: "Fuel cards, tolls, Xero & Zapier" },
-      { label: "Developer Portal", href: "/developer", icon: Cpu, description: "OpenAPI 3.1, keys & webhooks" },
+      { label: "Developer Portal", href: "/developer", icon: Cpu, description: "OpenAPI 3.1, keys & webhooks", roles: ["SUPER_ADMIN", "RESELLER", "OWNER"] },
       { label: "Help & Support", href: "/help", icon: LifeBuoy, description: "Knowledge base, FAQ & status" },
     ],
   },
@@ -213,6 +238,8 @@ export const NAVIGATION_MODULES: NavModule[] = [
     label: "Settings",
     href: "/settings/general",
     icon: Settings,
+    iconColor: "text-slate-400",
+    railIconColor: "text-slate-300",
     group: "platform",
     children: [
       { label: "General", href: "/settings/general", icon: Users, description: "Users, objects, alert rules & drivers" },
@@ -232,39 +259,43 @@ export const NAVIGATION_MODULES: NavModule[] = [
     id: "admin",
     label: "Super Admin",
     href: "/admin",
-    icon: ShieldCheck,
+    icon: Crown,
+    iconColor: "text-yellow-500",
+    railIconColor: "text-yellow-400",
     group: "platform",
-    roles: ["SUPER_ADMIN", "OWNER", "ADMIN"],
+    roles: ["SUPER_ADMIN", "RESELLER"],
     children: [
-      { label: "Platform Overview", href: "/admin", icon: ShieldCheck, description: "Tenants, MRR & device health" },
-      { label: "Resellers", href: "/admin/resellers", icon: Users, description: "Partner hierarchy & isolation" },
+      { label: "Platform Overview", href: "/admin", icon: Crown, iconColor: "text-yellow-500", railIconColor: "text-yellow-400", description: "Tenants, MRR & device health", roles: ["SUPER_ADMIN", "RESELLER"] },
+      { label: "Resellers", href: "/admin/resellers", icon: Users, iconColor: "text-yellow-500", railIconColor: "text-yellow-400", description: "Partner hierarchy & isolation", roles: ["SUPER_ADMIN", "RESELLER"] },
     ],
   },
 ];
 
 export const BACKOFFICE_NAVIGATION_MODULES: NavModule[] = [
-  { id: "bo-dashboard", label: "Dashboard", href: "/admin", icon: LayoutDashboard, group: "command" },
-  { id: "bo-vehicles", label: "Vehicles", href: "/admin/vehicles", icon: Cpu, group: "operations" },
+  { id: "bo-dashboard", label: "Dashboard", href: "/admin", icon: Crown, iconColor: "text-yellow-500", railIconColor: "text-yellow-400", group: "command" },
+  { id: "bo-vehicles", label: "Vehicles", href: "/admin/vehicles", icon: Truck, iconColor: "text-slate-700", railIconColor: "text-slate-200", group: "operations" },
   {
     id: "bo-devices",
     label: "Devices",
     href: "/admin/devices",
     icon: Terminal,
+    iconColor: "text-blue-500",
+    railIconColor: "text-blue-400",
     group: "operations",
     children: [
-      { label: "All Devices", href: "/admin/devices", icon: Cpu, description: "Cross-tenant GPS inventory" },
-      { label: "Device Type Mapping", href: "/devices/mapping", icon: Terminal, description: "Protocol & decoder map" },
-      { label: "Compatibility Catalog", href: "/device-compatibility", icon: FileText, description: "Source device specs" },
-      { label: "GPS Gateway", href: "/gateway", icon: Activity, description: "TCP/HTTP ingestion & outbox" },
+      { label: "All Devices", href: "/admin/devices", icon: Cpu, iconColor: "text-blue-500", railIconColor: "text-blue-400", description: "Cross-tenant GPS inventory" },
+      { label: "Device Type Mapping", href: "/devices/mapping", icon: Terminal, iconColor: "text-blue-500", railIconColor: "text-blue-400", description: "Protocol & decoder map" },
+      { label: "Compatibility Catalog", href: "/device-compatibility", icon: FileText, iconColor: "text-indigo-500", railIconColor: "text-indigo-400", description: "Source device specs" },
+      { label: "GPS Gateway", href: "/gateway", icon: Activity, iconColor: "text-emerald-500", railIconColor: "text-emerald-400", description: "TCP/HTTP ingestion & outbox" },
     ],
   },
-  { id: "bo-troubleshoot", label: "Troubleshoot", href: "/troubleshooting", icon: Wrench, group: "operations" },
-  { id: "bo-subscriptions", label: "Subscriptions", href: "/admin/subscriptions", icon: CreditCard, group: "analytics" },
-  { id: "bo-support", label: "Support", href: "/admin/tickets", icon: LifeBuoy, group: "analytics" },
-  { id: "bo-customers", label: "Manage Customers", href: "/admin/customers", icon: Users, group: "platform" },
-  { id: "bo-users", label: "Manage Users", href: "/admin/users", icon: ShieldCheck, group: "platform" },
-  { id: "bo-partners", label: "Partners", href: "/admin/resellers", icon: TrendingUp, group: "platform" },
-  { id: "bo-logs", label: "Logs", href: "/admin/logs", icon: FileText, group: "platform" },
+  { id: "bo-troubleshoot", label: "Troubleshoot", href: "/troubleshooting", icon: Wrench, iconColor: "text-amber-500", railIconColor: "text-amber-400", group: "operations" },
+  { id: "bo-subscriptions", label: "Subscriptions", href: "/admin/subscriptions", icon: CreditCard, iconColor: "text-indigo-500", railIconColor: "text-indigo-400", group: "analytics" },
+  { id: "bo-support", label: "Support", href: "/admin/tickets", icon: LifeBuoy, iconColor: "text-emerald-500", railIconColor: "text-emerald-400", group: "analytics" },
+  { id: "bo-customers", label: "Manage Customers", href: "/admin/customers", icon: Users, iconColor: "text-yellow-500", railIconColor: "text-yellow-400", group: "platform" },
+  { id: "bo-users", label: "Manage Users", href: "/admin/users", icon: ShieldCheck, iconColor: "text-red-500", railIconColor: "text-red-400", group: "platform" },
+  { id: "bo-partners", label: "Partners", href: "/admin/resellers", icon: TrendingUp, iconColor: "text-emerald-500", railIconColor: "text-emerald-400", group: "platform" },
+  { id: "bo-logs", label: "Logs", href: "/admin/logs", icon: FileText, iconColor: "text-slate-400", railIconColor: "text-slate-300", group: "platform" },
 ];
 
 export const FUEL_SUBMODULES =
@@ -278,22 +309,24 @@ export const NAV_GROUPS: Array<{ id: NavModule["group"]; label: string }> = [
 ];
 
 export const CUSTOMER_SIMPLE_MODULES: NavModule[] = [
-  { id: "cs-dashboard", label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, group: "command" },
-  { id: "cs-tracking", label: "Live Tracking", href: "/tracking", icon: MapPin, group: "command", badge: "Live" },
+  { id: "cs-dashboard", label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, iconColor: "text-blue-600", railIconColor: "text-sky-400", group: "command" },
+  { id: "cs-tracking", label: "Live Tracking", href: "/tracking", icon: MapPin, iconColor: "text-blue-500", railIconColor: "text-blue-400", group: "command", badge: "Live" },
   {
     id: "cs-reports",
     label: "Reports",
     href: "/reports",
-    icon: FileText,
+    icon: BarChart3,
+    iconColor: "text-indigo-500",
+    railIconColor: "text-indigo-400",
     group: "analytics",
     children: [
-      { label: "Fuel Reports", href: "/fuel/reports", icon: Fuel, description: "Consumption & economy" },
-      { label: "Sensor & Standard", href: "/reports", icon: FileText, description: "Work-hour & sensor reports" },
-      { label: "Trip History", href: "/playback", icon: Activity, description: "Route playback & stops" },
+      { label: "Fuel Reports", href: "/fuel/reports", icon: Fuel, iconColor: "text-emerald-500", railIconColor: "text-emerald-400", description: "Consumption & economy" },
+      { label: "Sensor & Standard", href: "/reports", icon: BarChart3, iconColor: "text-indigo-500", railIconColor: "text-indigo-400", description: "Work-hour & sensor reports" },
+      { label: "Trip History", href: "/playback", icon: Activity, iconColor: "text-blue-500", railIconColor: "text-blue-400", description: "Route playback & stops" },
     ],
   },
-  { id: "cs-alerts", label: "Alerts", href: "/alerts", icon: Bell, group: "operations" },
-  { id: "cs-profile", label: "Profile", href: "/settings/profile", icon: ShieldCheck, group: "platform" },
+  { id: "cs-alerts", label: "Alerts", href: "/alerts", icon: ShieldAlert, iconColor: "text-red-500", railIconColor: "text-red-400", group: "operations" },
+  { id: "cs-profile", label: "Profile", href: "/settings/profile", icon: Settings, iconColor: "text-slate-400", railIconColor: "text-slate-300", group: "platform" },
 ];
 
 export type StoredViewMode = "FULL" | "CUSTOMER_SIMPLE";
@@ -322,24 +355,34 @@ export function getViewModeServerSnapshot(): StoredViewMode | null {
   return null;
 }
 
-export function getVisibleNavigationModules(role?: string | null, viewMode?: StoredViewMode | null): NavModule[] {
-  const normalized = role?.toUpperCase() as NavRole | undefined;
+export function getVisibleNavigationModules(
+  role?: string | null,
+  viewMode?: StoredViewMode | null,
+  viewAsCustomer = false,
+): NavModule[] {
+  const effectiveRole = role ? getEffectiveRole(role, viewAsCustomer) : undefined;
   const effectiveSimple =
     viewMode === "CUSTOMER_SIMPLE" ||
-    (!viewMode && normalized !== undefined && ["DISPATCHER", "CUSTOMER", "DRIVER"].includes(normalized));
+    (!viewMode && effectiveRole !== undefined && ["MANAGER", "DRIVER"].includes(effectiveRole));
   if (effectiveSimple) {
     return CUSTOMER_SIMPLE_MODULES;
   }
   return NAVIGATION_MODULES.filter((mod) => {
-    if (!mod.roles || !normalized) return true;
-    return mod.roles.includes(normalized);
+    if (!mod.roles) return true;
+    if (!effectiveRole) return false;
+    return mod.roles.includes(effectiveRole);
   }).map((mod) => ({
     ...mod,
     children: mod.children?.filter((child) => {
-      if (!child.roles || !normalized) return true;
-      return child.roles.includes(normalized);
+      if (!child.roles) return true;
+      if (!effectiveRole) return false;
+      return child.roles.includes(effectiveRole);
     }),
   }));
+}
+
+export function normalizeStoredRole(role?: string | null): NavRole | null {
+  return role ? normalizeRole(role) : null;
 }
 
 export function subscribeStoredUserRole(callback: () => void): () => void {
@@ -363,8 +406,12 @@ export function getStoredUserRoleServerSnapshot(): string | null {
   return null;
 }
 
-export function getFlattenedNavigationItems(role?: string | null) {
-  const mods = getVisibleNavigationModules(role);
+export function getFlattenedNavigationItems(
+  role?: string | null,
+  viewMode?: StoredViewMode | null,
+  viewAsCustomer = false,
+) {
+  const mods = getVisibleNavigationModules(role, viewMode, viewAsCustomer);
   const seen = new Set<string>();
   const items: Array<{ label: string; href: string; group: string; description?: string }> = [];
   for (const mod of mods) {

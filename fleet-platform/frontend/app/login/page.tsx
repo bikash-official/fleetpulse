@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Activity, ArrowRight, Lock, Mail, ShieldCheck } from "lucide-react";
+import { Activity, ArrowRight, Lock, Mail, ShieldAlert, ShieldCheck } from "lucide-react";
 import { API_BASE_URL } from "@/lib/api";
 
 export default function LoginPage() {
@@ -11,12 +11,14 @@ export default function LoginPage() {
   const [email, setEmail] = useState("admin@fleetpulse.com.au");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [suspended, setSuspended] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
+    setSuspended(false);
     try {
       const res = await fetch(`${API_BASE_URL}/api/auth/login`, {
         method: "POST",
@@ -25,7 +27,15 @@ export default function LoginPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.message ?? "Invalid email or password.");
+        const msg = String(data.message ?? "Invalid email or password.");
+        if (
+          res.status === 403 &&
+          (data.error === "ACCOUNT_SUSPENDED" || msg.toLowerCase().includes("suspended"))
+        ) {
+          setSuspended(true);
+          return;
+        }
+        setError(msg);
         return;
       }
       window.localStorage.setItem("fleetpulse_access_token", data.accessToken);
@@ -105,17 +115,54 @@ export default function LoginPage() {
         </div>
       </div>
 
-      {/* Right: Auth Form */}
+      {/* Right: Auth Form or Suspended State */}
       <div className="flex items-center justify-center p-8 lg:p-14">
         <div className="w-full max-w-md space-y-6">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-              Sign in to FleetPulse
-            </h1>
-            <p className="mt-1 text-sm text-slate-500">
-              Enter your operator credentials to access your tenant workspace.
-            </p>
-          </div>
+          {suspended ? (
+            <div
+              role="alert"
+              className="space-y-4 rounded-2xl border border-red-200 bg-red-50/70 p-6 text-slate-900 dark:border-red-900/70 dark:bg-red-950/30 dark:text-slate-100"
+            >
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-red-100 text-red-600 dark:bg-red-900/50 dark:text-red-300">
+                <ShieldAlert className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <div>
+                <h1 className="text-xl font-bold tracking-tight text-red-900 dark:text-red-200">
+                  Account Suspended — Contact Support
+                </h1>
+                <p className="mt-2 text-sm leading-relaxed text-red-800 dark:text-red-100/90">
+                  Access to this organization&apos;s FleetPulse workspace has been temporarily paused by a platform administrator. Your historical fleet telemetry and records remain encrypted and preserved in Sydney (ap-southeast-2).
+                </p>
+              </div>
+              <div className="flex flex-col gap-2 pt-2 sm:flex-row">
+                <a
+                  href="mailto:ops@fleetpulse.com.au?subject=Account%20Suspension%20Inquiry"
+                  className="inline-flex flex-1 items-center justify-center rounded-xl bg-[#0B1E3B] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#16335F]"
+                >
+                  Contact Support
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSuspended(false);
+                    setPassword("");
+                  }}
+                  className="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 dark:border-[#1E3354] dark:bg-[#0F1E35] dark:text-slate-200 cursor-pointer"
+                >
+                  Use another account
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div>
+                <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                  Sign in to FleetPulse
+                </h1>
+                <p className="mt-1 text-sm text-slate-500">
+                  Enter your operator credentials to access your tenant workspace.
+                </p>
+              </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
@@ -185,6 +232,8 @@ export default function LoginPage() {
               Australian Privacy Act 1988 compliant · Data hosted in Sydney (ap-southeast-2).
             </span>
           </div>
+            </>
+          )}
         </div>
       </div>
     </div>

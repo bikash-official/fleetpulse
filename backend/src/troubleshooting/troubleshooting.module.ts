@@ -9,6 +9,7 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
+import { Roles } from '../auth/jwt-auth.guard.js';
 import { TenantId } from '../common/tenant.decorator.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
@@ -433,6 +434,7 @@ export class TroubleshootingService {
   }
 }
 
+@Roles('SUPER_ADMIN', 'RESELLER')
 @Controller('api/troubleshooting')
 export class TroubleshootingController {
   constructor(private readonly service: TroubleshootingService) {}

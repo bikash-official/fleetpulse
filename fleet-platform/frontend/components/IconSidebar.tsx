@@ -23,6 +23,12 @@ import {
   type NavModule,
   type NavSubItem,
 } from "@/lib/navigation";
+import {
+  getEffectiveRole,
+  getViewAsServerSnapshot,
+  getViewAsSnapshot,
+  subscribeViewAs,
+} from "@/lib/roles";
 
 const PIN_STORAGE_KEY = "fleetpulse_icon_sidebar_pinned";
 const OPEN_ID_STORAGE_KEY = "fleetpulse_icon_sidebar_open_id";
@@ -38,6 +44,8 @@ function buildBackOfficeChildren(): NavSubItem[] {
         label: mod.label === "Dashboard" ? "Overview" : mod.label,
         href: mod.href,
         icon: mod.icon,
+        iconColor: mod.iconColor,
+        railIconColor: mod.railIconColor,
       });
     }
     for (const child of mod.children ?? []) {
@@ -81,6 +89,11 @@ export function IconSidebar() {
     subscribeViewMode,
     getViewModeSnapshot,
     getViewModeServerSnapshot,
+  );
+  const viewAsCustomer = useSyncExternalStore(
+    subscribeViewAs,
+    getViewAsSnapshot,
+    getViewAsServerSnapshot,
   );
 
   const navRef = useRef<HTMLElement | null>(null);
@@ -145,12 +158,13 @@ export function IconSidebar() {
     };
   }, []);
 
+  const effectiveRole = role ? getEffectiveRole(role, viewAsCustomer) : null;
   const isSimple =
     viewMode === "CUSTOMER_SIMPLE" ||
-    (!viewMode && Boolean(role) && ["DISPATCHER", "CUSTOMER", "DRIVER"].includes((role ?? "").toUpperCase()));
+    (!viewMode && Boolean(effectiveRole) && ["MANAGER", "DRIVER"].includes(effectiveRole ?? ""));
 
   const railModules: NavModule[] = useMemo(() => {
-    const base = getVisibleNavigationModules(role, viewMode).map((mod) =>
+    const base = getVisibleNavigationModules(role, viewMode, viewAsCustomer).map((mod) =>
       mod.id === "admin"
         ? {
             ...mod,
@@ -169,12 +183,14 @@ export function IconSidebar() {
         label: "Charts",
         href: "/charts",
         icon: BarChart3,
+        iconColor: "text-indigo-500",
+        railIconColor: "text-indigo-400",
         group: "analytics",
       };
       return [...base.slice(0, reportsIdx + 1), chartsMod, ...base.slice(reportsIdx + 1)];
     }
     return base;
-  }, [isSimple, role, viewMode]);
+  }, [isSimple, role, viewMode, viewAsCustomer]);
 
   const isRouteActive = (href: string, exactOnly = false) => {
     if (href === "/dashboard" && pathname === "/") return true;
@@ -295,10 +311,13 @@ export function IconSidebar() {
               setHoveredTooltip({ label: mod.label, top: rect.top + rect.height / 2 });
             };
 
-            const baseClasses = `relative flex h-11 w-11 items-center justify-center rounded-xl transition-all duration-200 ease-in-out cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] ${
+            const baseClasses = `group relative flex h-11 w-11 items-center justify-center rounded-xl transition-all duration-200 ease-in-out cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] ${
               active || isOpen
-                ? "bg-[#142C52] text-[#38BDF8] shadow-[0_0_16px_rgba(56,189,248,0.2)]"
-                : "text-slate-300 hover:bg-[#112749] hover:text-white"
+                ? "bg-[#142C52] shadow-[0_0_16px_rgba(56,189,248,0.22)] ring-1 ring-inset ring-sky-400/30"
+                : "hover:bg-[#112749]"
+            }`;
+            const iconClass = `h-5 w-5 transition-transform duration-150 group-hover:scale-105 ${
+              mod.railIconColor ?? (active || isOpen ? "text-[#38BDF8]" : "text-slate-300")
             }`;
 
             if (hasChildren) {
@@ -334,7 +353,7 @@ export function IconSidebar() {
                   {(active || isOpen) && (
                     <span className="absolute -left-2 top-2 bottom-2 w-[3px] rounded-r bg-[#38BDF8]" aria-hidden="true" />
                   )}
-                  <Icon className="h-5 w-5" aria-hidden="true" />
+                  <Icon className={iconClass} aria-hidden="true" />
                   {mod.badge === "Live" && (
                     <span
                       className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#22c55e] ring-2 ring-[#0B1E3B] animate-pulse"
@@ -366,7 +385,7 @@ export function IconSidebar() {
                 {active && (
                   <span className="absolute -left-2 top-2 bottom-2 w-[3px] rounded-r bg-[#38BDF8]" aria-hidden="true" />
                 )}
-                <Icon className="h-5 w-5" aria-hidden="true" />
+                <Icon className={iconClass} aria-hidden="true" />
                 {mod.badge === "Live" && (
                   <span
                     className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#22c55e] ring-2 ring-[#0B1E3B] animate-pulse"
@@ -461,13 +480,20 @@ export function IconSidebar() {
                         setOpenId(null);
                       }
                     }}
-                    className={`flex items-start gap-2.5 rounded-lg px-2.5 py-2 text-xs transition-colors ${
+                    className={`group flex items-start gap-2.5 rounded-lg px-2.5 py-2 text-xs transition-colors ${
                       activeChild
                         ? "bg-[#1D4ED8] font-semibold text-white shadow-sm"
                         : "text-slate-200 hover:bg-[#14305B] hover:text-white"
                     }`}
                   >
-                    <ChildIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 opacity-90" aria-hidden="true" />
+                    <ChildIcon
+                      className={`mt-0.5 h-3.5 w-3.5 shrink-0 transition-transform duration-150 group-hover:scale-105 ${
+                        activeChild
+                          ? "text-white"
+                          : (child.railIconColor ?? activeFlyoutMod.railIconColor ?? "text-slate-300")
+                      }`}
+                      aria-hidden="true"
+                    />
                     <div className="min-w-0">
                       <div className="truncate font-medium">{child.label}</div>
                       {child.description && (

@@ -11,6 +11,7 @@ import {
   Post,
 } from '@nestjs/common';
 import net from 'node:net';
+import { Roles } from '../auth/jwt-auth.guard.js';
 import { TenantId } from '../common/tenant.decorator.js';
 import {
   buildConcoxGt06LocationFrame,
@@ -311,6 +312,7 @@ export class GpsSimulatorService implements OnModuleDestroy {
   }
 }
 
+@Roles('SUPER_ADMIN')
 @Controller('api/simulator')
 export class GpsSimulatorController {
   constructor(private readonly service: GpsSimulatorService) {}

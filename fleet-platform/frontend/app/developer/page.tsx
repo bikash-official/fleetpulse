@@ -4,6 +4,7 @@ import useSWR from "swr";
 import { useState } from "react";
 import { Code2, KeyRound, Plus, Send, Trash2, Webhook } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { PrivacyLockBadge } from "@/components/PrivacyLockBadge";
 import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
 
 interface OpenApiSpec {
@@ -110,6 +111,7 @@ export default function DeveloperPortalPage() {
           <div key={scope} className="fp-card p-4">
             <div className="flex items-center gap-1.5 font-mono font-bold text-[#1D4ED8]">
               <KeyRound className="h-3.5 w-3.5" /> {scope}
+              <PrivacyLockBadge />
             </div>
             <p className="mt-1 text-slate-500">{desc}</p>
           </div>

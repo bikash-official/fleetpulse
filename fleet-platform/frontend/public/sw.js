@@ -7,7 +7,7 @@
 // - Background Sync ('sync-fleetpulse'): Flushes IndexedDB offline mutation queue
 // - Web Push + deep-link notificationclick
 
-const SW_VERSION = "fleetpulse-pwa-v4";
+const SW_VERSION = "fleetpulse-pwa-v5";
 const STATIC_CACHE = `${SW_VERSION}-static`;
 const PAGES_CACHE = `${SW_VERSION}-pages`;
 const API_CACHE = `${SW_VERSION}-api`;
@@ -46,6 +46,9 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("message", (event) => {
   if (event.data && event.data.type === "SKIP_WAITING") {
     self.skipWaiting();
+  }
+  if (event.data && event.data.type === "CLEAR_API_CACHE") {
+    event.waitUntil(caches.delete(API_CACHE));
   }
 });
 
@@ -105,7 +108,33 @@ async function cacheFirstAsset(request) {
   return cached || networkPromise;
 }
 
-async function networkFirstApi(request) {
+function isSensitiveAdminApi(pathname) {
+  return (
+    pathname.startsWith("/api/admin") ||
+    pathname.startsWith("/api/protocols") ||
+    pathname.startsWith("/api/device-models") ||
+    pathname.startsWith("/api/device-compatibility") ||
+    pathname.startsWith("/api/gateway") ||
+    pathname.startsWith("/api/simulator") ||
+    pathname.startsWith("/api/troubleshooting")
+  );
+}
+
+async function networkFirstApi(request, pathname) {
+  if (isSensitiveAdminApi(pathname)) {
+    try {
+      return await fetch(request);
+    } catch {
+      return new Response(
+        JSON.stringify({
+          offline: true,
+          error: "BACKEND_UNREACHABLE",
+          message: "Backend API unreachable — admin and registry endpoints are never cached offline.",
+        }),
+        { status: 503, headers: { "Content-Type": "application/json" } },
+      );
+    }
+  }
   const cache = await caches.open(API_CACHE);
   try {
     const res = await fetch(request);
@@ -152,7 +181,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (url.pathname.startsWith("/api/")) {
-    event.respondWith(networkFirstApi(request));
+    event.respondWith(networkFirstApi(request, url.pathname));
     return;
   }
   if (request.mode === "navigate") {

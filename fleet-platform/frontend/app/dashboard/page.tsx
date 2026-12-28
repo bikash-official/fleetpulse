@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useState, useSyncExternalStore } from "react";
 import useSWR from "swr";
 import {
   Bar,
@@ -18,14 +19,16 @@ import {
 } from "recharts";
 import {
   AlertTriangle,
-  Bell,
+  BarChart3,
   Calendar,
   Clock,
   Database,
   Lock,
+  MapPin,
   PauseCircle,
   PlayCircle,
   RefreshCw,
+  ShieldAlert,
   Square,
   Truck,
   WifiOff,
@@ -33,9 +36,23 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { GlassChartTooltip } from "@/components/ChartTooltip";
+import { EmptyState } from "@/components/EmptyState";
+import { ErrorState } from "@/components/ErrorState";
 import { FleetHealthCard } from "@/components/FleetHealthCard";
+import { LoadingSkeleton } from "@/components/LoadingSkeleton";
 import { MultiDashboardBar } from "@/components/MultiDashboardBar";
 import { Breadcrumbs } from "@/components/ui/Breadcrumbs";
+import {
+  getStoredUserRoleServerSnapshot,
+  getStoredUserRoleSnapshot,
+  subscribeStoredUserRole,
+} from "@/lib/navigation";
+import {
+  getEffectiveRole,
+  getViewAsServerSnapshot,
+  getViewAsSnapshot,
+  subscribeViewAs,
+} from "@/lib/roles";
 import {
   API_BASE_URL,
   BENCHMARK_DASHBOARD_METRICS,
@@ -69,10 +86,23 @@ const DONUT_COLORS = [
 ];
 
 export default function DashboardPage() {
+  const router = useRouter();
   const [mode, setMode] = useState<DataMode>("live");
   const [dateWindow, setDateWindow] = useState<"today" | "7d" | "30d">("today");
   const [seeding, setSeeding] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const rawRole = useSyncExternalStore(
+    subscribeStoredUserRole,
+    getStoredUserRoleSnapshot,
+    getStoredUserRoleServerSnapshot,
+  );
+  const viewAsCustomer = useSyncExternalStore(
+    subscribeViewAs,
+    getViewAsSnapshot,
+    getViewAsServerSnapshot,
+  );
+  const effectiveRole = getEffectiveRole(rawRole, viewAsCustomer);
+  const isPlatformStaff = effectiveRole === "SUPER_ADMIN" || effectiveRole === "RESELLER";
 
   // SWR 10s live polling
   const {
@@ -93,7 +123,8 @@ export default function DashboardPage() {
   const { data: ticketsRes, error: ticketsError, mutate: mutateTickets } = useSWR<{ open: number; closed: number; total: number; data: Array<{ status: string; count: number; color: string }> }>("/api/charts/tickets-status", jsonFetcher, { refreshInterval: 30000 });
   const { data: errorRes, error: errorCodesError, mutate: mutateErrors } = useSWR<{ data: Array<{ errorCode: number; label: string; count: number }> }>("/api/charts/faulty-error-codes", jsonFetcher, { refreshInterval: 30000 });
   const { data: devProjRes } = useSWR<{ byModel: Array<{ model: string; devices: number }> }>("/api/charts/devices-vs-project", jsonFetcher, { refreshInterval: 30000 });
-  const { data: hbSummary } = useSWR<{ total: number; ONLINE: number; STALE: number; OFFLINE: number; NEVER_CONNECTED: number }>("/api/device-status/summary", jsonFetcher, { refreshInterval: 30000 });
+  const { data: hbSummary, isLoading: hbLoading } = useSWR<{ total: number; ONLINE: number; STALE: number; OFFLINE: number; NEVER_CONNECTED: number }>("/api/device-status/summary", jsonFetcher, { refreshInterval: 30000 });
+  const { data: geofencesList } = useSWR<Array<{ id: string }>>("/api/settings/geofences", jsonFetcher, { refreshInterval: 60000 });
   const chartOfflineError = metricsError ?? freqError ?? brandError ?? groupError ?? usageError ?? ticketsError ?? errorCodesError;
 
   const handleSeedFullFleet = async () => {
@@ -135,12 +166,12 @@ export default function DashboardPage() {
   const maxInactiveBucket = Math.max(1, ...inactiveBuckets.map((b) => b.count));
 
   const fleetStatusCards = [
-    { label: "Total Objects", count: metrics.totalVehicles, color: "#1D4ED8", icon: Truck, subtitle: "Registered fleet" },
-    { label: "Running", count: metrics.running, color: "#22c55e", icon: PlayCircle, subtitle: `${pct(metrics.running)}% of fleet` },
-    { label: "Idle", count: metrics.idle, color: "#f59e0b", icon: PauseCircle, subtitle: `${pct(metrics.idle)}% of fleet` },
-    { label: "Stopped", count: metrics.stopped, color: "#ef4444", icon: Square, subtitle: `${pct(metrics.stopped)}% of fleet` },
-    { label: "Inactive", count: metrics.inactive, color: "#64748b", icon: WifiOff, subtitle: `${pct(metrics.inactive)}% of fleet` },
-    { label: "No Data", count: metrics.noData ?? 0, color: "#94a3b8", icon: Clock, subtitle: `${pct(metrics.noData ?? 0)}% of fleet` },
+    { label: "Total Objects", count: metrics.totalVehicles, color: "#1D4ED8", icon: Truck, iconClass: "text-slate-700 dark:text-slate-200", subtitle: "Registered fleet" },
+    { label: "Running", count: metrics.running, color: "#22c55e", icon: PlayCircle, iconClass: "text-emerald-500", subtitle: `${pct(metrics.running)}% of fleet` },
+    { label: "Idle", count: metrics.idle, color: "#f59e0b", icon: PauseCircle, iconClass: "text-amber-500", subtitle: `${pct(metrics.idle)}% of fleet` },
+    { label: "Stopped", count: metrics.stopped, color: "#ef4444", icon: Square, iconClass: "text-red-500", subtitle: `${pct(metrics.stopped)}% of fleet` },
+    { label: "Inactive", count: metrics.inactive, color: "#64748b", icon: WifiOff, iconClass: "text-slate-400", subtitle: `${pct(metrics.inactive)}% of fleet` },
+    { label: "No Data", count: metrics.noData ?? 0, color: "#94a3b8", icon: Clock, iconClass: "text-indigo-500", subtitle: `${pct(metrics.noData ?? 0)}% of fleet` },
   ];
 
   return (
@@ -223,17 +254,28 @@ export default function DashboardPage() {
       </div>
 
       {mode === "live" && chartOfflineError && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
-          <span>
-            Live API is unreachable — showing benchmark snapshot for fleet KPIs until the backend responds.
-          </span>
-          <button
-            type="button"
-            onClick={() => void Promise.all([mutateMetrics(), mutateFreq(), mutateBrand(), mutateGroup(), mutateUsage(), mutateTickets(), mutateErrors()])}
-            className="rounded-lg bg-[#0B1E3B] px-3 py-1 text-[11px] font-semibold text-white cursor-pointer"
-          >
-            Retry
-          </button>
+        <ErrorState
+          title="Live fleet telemetry unavailable"
+          message="Some dashboard metrics could not reach the FleetPulse API. Showing the last available snapshot until reconnected."
+          onRetry={() => void Promise.all([mutateMetrics(), mutateFreq(), mutateBrand(), mutateGroup(), mutateUsage(), mutateTickets(), mutateErrors()])}
+          supportHref="/help"
+          supportLabel="Contact Support"
+        />
+      )}
+
+      {mode === "live" && liveMetrics && liveMetrics.totalVehicles === 0 && (
+        <EmptyState
+          title="No vehicles yet"
+          description="Import a CSV or add your first vehicle to unlock live tracking, reports, and alerts."
+          actionLabel="Add your first vehicle"
+          onAction={() => router.push("/vehicles")}
+        />
+      )}
+
+      {mode === "live" && Array.isArray(geofencesList) && geofencesList.length === 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs dark:border-[#1E3354] dark:bg-[#10213A]">
+          <span className="font-medium text-slate-700 dark:text-slate-200">No geofences configured yet — outline depots and yards for arrival alerts.</span>
+          <Link href="/geofences" className="rounded-lg border border-[#1D4ED8] bg-white px-3 py-1 font-semibold text-[#1D4ED8] dark:bg-[#0B1E3B] dark:text-sky-200">Draw a geofence</Link>
         </div>
       )}
 
@@ -320,14 +362,14 @@ export default function DashboardPage() {
           return (
             <div
               key={card.label}
-              className="fp-card p-5"
+              className="group fp-card p-5"
               style={{ borderTopWidth: "3px", borderTopColor: card.color }}
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                   {card.label}
                 </span>
-                <Icon className="h-4 w-4" style={{ color: card.color }} />
+                <Icon className={`h-4 w-4 transition-transform duration-150 group-hover:scale-105 ${card.iconClass}`} aria-hidden="true" />
               </div>
               <div className="mt-3 text-4xl font-bold tracking-tight text-slate-900 tabular-nums dark:text-white">
                 {card.count.toLocaleString()}
@@ -348,10 +390,10 @@ export default function DashboardPage() {
 
       {/* Operational Widgets Row: Immobilized / Inactive 9-9-9 / Alerts / Faulty */}
       <section className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <div className="fp-card p-5 lg:col-span-3 flex flex-col justify-between">
+        <div className="group fp-card p-5 lg:col-span-3 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Immobilize Status</h3>
-            <Lock className="h-4 w-4 text-[#dc2626]" />
+            <Lock className="h-4 w-4 text-red-500 transition-transform duration-150 group-hover:scale-105" aria-hidden="true" />
           </div>
           <div className="my-4 flex items-baseline gap-2.5">
             <span className="rounded-md bg-[#dc2626] px-2 py-0.5 text-xs font-bold text-white">ON</span>
@@ -390,23 +432,24 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        <Link href="/alerts" className="fp-card p-5 lg:col-span-3 flex flex-col justify-between">
+        <Link href="/alerts" className="group fp-card p-5 lg:col-span-3 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Alerts</h3>
-            <Bell className="h-4 w-4 text-[#f59e0b]" />
+            <ShieldAlert className="h-4 w-4 text-red-500 transition-transform duration-150 group-hover:scale-105" aria-hidden="true" />
           </div>
           <div className="my-4 text-4xl font-bold text-slate-900 tabular-nums dark:text-white">
             {metrics.alertsCount.toLocaleString()}
           </div>
-          <div className="flex items-center gap-1 whitespace-nowrap text-[11px] font-medium text-amber-800">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> Open alert log →
+          <div className="flex items-center gap-1 whitespace-nowrap text-[11px] font-medium text-amber-800 dark:text-amber-300">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            {metrics.alertsCount === 0 ? "Create your first alert rule →" : "Open alert log →"}
           </div>
         </Link>
 
-        <div className="fp-card p-5 lg:col-span-3 flex flex-col justify-between">
+        <div className="group fp-card p-5 lg:col-span-3 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Faulty Devices</h3>
-            <Wrench className="h-4 w-4 text-[#b91c1c]" />
+            <Wrench className="h-4 w-4 text-amber-500 transition-transform duration-150 group-hover:scale-105" aria-hidden="true" />
           </div>
           <div className="my-4 text-4xl font-bold text-[#b91c1c] tabular-nums">
             {metrics.faultyDevices.toLocaleString()}
@@ -420,8 +463,11 @@ export default function DashboardPage() {
       {/* Executive Analytics Grid (PDF Benchmark Charts) */}
       <section className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Data Frequency */}
-        <div className="fp-card p-5 lg:col-span-4">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Data Frequency</h3>
+        <div className="group fp-card p-5 lg:col-span-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Data Frequency</h3>
+            <BarChart3 className="h-4 w-4 text-indigo-500 transition-transform duration-150 group-hover:scale-105" aria-hidden="true" />
+          </div>
           <p className="text-[11px] text-slate-500">Reporting interval distribution</p>
           <div className="mt-3 h-56">
             {freqError || (freqRes && freqRes.data.length === 0) ? (
@@ -647,20 +693,36 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* Live Tracking Tips */}
-        <div className="fp-card flex flex-col justify-between p-5 lg:col-span-4">
+        {/* Device Status & Pairing Summary (customer-safe — no gateway/port links) */}
+        <div className="group fp-card flex flex-col justify-between p-5 lg:col-span-4">
           <div>
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Device Heartbeat Status</h3>
-              <Link href="/gateway" className="text-[11px] font-semibold text-[#1D4ED8] hover:underline">Gateway</Link>
+              <div className="flex items-center gap-1.5">
+                <MapPin className="h-4 w-4 text-blue-500 transition-transform duration-150 group-hover:scale-105" aria-hidden="true" />
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Tracker Connectivity</h3>
+              </div>
+              {isPlatformStaff ? (
+                <Link href="/gateway" className="text-[11px] font-semibold text-[#1D4ED8] hover:underline">Gateway</Link>
+              ) : (
+                <Link href="/pair-device" className="text-[11px] font-semibold text-[#1D4ED8] hover:underline">Pair Tracker</Link>
+              )}
             </div>
-            <p className="text-[11px] text-slate-500">Live 60s heartbeat summary (cached via Redis)</p>
-            <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-              <div className="rounded-lg bg-emerald-50 p-2.5 dark:bg-emerald-950/30"><div className="text-[10px] font-semibold text-emerald-800 dark:text-emerald-200">ONLINE</div><div className="text-lg font-bold tabular-nums text-emerald-900 dark:text-white">{hbSummary?.ONLINE ?? 0}</div></div>
-              <div className="rounded-lg bg-amber-50 p-2.5 dark:bg-amber-950/30"><div className="text-[10px] font-semibold text-amber-800 dark:text-amber-200">STALE</div><div className="text-lg font-bold tabular-nums text-amber-900 dark:text-white">{hbSummary?.STALE ?? 0}</div></div>
-              <div className="rounded-lg bg-red-50 p-2.5 dark:bg-red-950/30"><div className="text-[10px] font-semibold text-red-800 dark:text-red-200">OFFLINE</div><div className="text-lg font-bold tabular-nums text-red-900 dark:text-white">{hbSummary?.OFFLINE ?? 0}</div></div>
-              <div className="rounded-lg bg-slate-100 p-2.5 dark:bg-slate-800"><div className="text-[10px] font-semibold text-slate-700 dark:text-slate-200">NEVER SEEN</div><div className="text-lg font-bold tabular-nums text-slate-900 dark:text-white">{hbSummary?.NEVER_CONNECTED ?? 0}</div></div>
-            </div>
+            <p className="text-[11px] text-slate-500">Live 60s heartbeat summary</p>
+            {hbLoading ? (
+              <div className="mt-3"><LoadingSkeleton rows={2} columns={2} /></div>
+            ) : hbSummary && hbSummary.total === 0 ? (
+              <div className="mt-3 rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs dark:border-[#1E3354]">
+                <p className="text-slate-600 dark:text-slate-300">No GPS trackers paired yet.</p>
+                <Link href="/pair-device" className="mt-2 inline-block rounded-lg bg-[#0B1E3B] px-3 py-1.5 font-semibold text-white">Pair a GPS tracker</Link>
+              </div>
+            ) : (
+              <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                <div className="rounded-lg bg-emerald-50 p-2.5 dark:bg-emerald-950/30"><div className="text-[10px] font-semibold text-emerald-800 dark:text-emerald-200">ONLINE</div><div className="text-lg font-bold tabular-nums text-emerald-900 dark:text-white">{hbSummary?.ONLINE ?? 0}</div></div>
+                <div className="rounded-lg bg-amber-50 p-2.5 dark:bg-amber-950/30"><div className="text-[10px] font-semibold text-amber-800 dark:text-amber-200">STALE</div><div className="text-lg font-bold tabular-nums text-amber-900 dark:text-white">{hbSummary?.STALE ?? 0}</div></div>
+                <div className="rounded-lg bg-red-50 p-2.5 dark:bg-red-950/30"><div className="text-[10px] font-semibold text-red-800 dark:text-red-200">OFFLINE</div><div className="text-lg font-bold tabular-nums text-red-900 dark:text-white">{hbSummary?.OFFLINE ?? 0}</div></div>
+                <div className="rounded-lg bg-slate-100 p-2.5 dark:bg-slate-800"><div className="text-[10px] font-semibold text-slate-700 dark:text-slate-200">NEVER SEEN</div><div className="text-lg font-bold tabular-nums text-slate-900 dark:text-white">{hbSummary?.NEVER_CONNECTED ?? 0}</div></div>
+              </div>
+            )}
           </div>
           <Link
             href="/tracking"
