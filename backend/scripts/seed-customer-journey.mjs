@@ -296,17 +296,18 @@ async function main() {
   if (existingCards === 0 && vehicles.length >= 4) {
     const providers = ['AMPOL', 'BP', 'CALTEX', 'VIVA'];
     for (let i = 0; i < 8; i++) {
+      const isMatched = i < 5;
       await prisma.fuelCardTransaction.create({
         data: {
           tenantId: TENANT_ID,
-          vehicleId: vehicles[i % vehicles.length].id,
+          vehicleId: isMatched ? vehicles[i % vehicles.length].id : null,
           provider: providers[i % providers.length],
-          cardNumber: `7082-0041-${1000 + (i % 4)}`,
+          cardNumber: `****-${1000 + (i % 4)}`,
           transactionAt: new Date(Date.now() - i * 36 * 3_600_000),
           liters: 58 + i * 7,
           amountAud: Number(((58 + i * 7) * 1.94).toFixed(2)),
           station: ['Ampol Eastern Creek', 'BP Port Botany', 'Caltex Bankstown', 'Viva Shell Penrith'][i % 4],
-          matchedStatus: i < 5 ? 'MATCHED' : 'UNMATCHED',
+          matchedStatus: isMatched ? 'MATCHED' : 'UNMATCHED',
         },
       });
     }

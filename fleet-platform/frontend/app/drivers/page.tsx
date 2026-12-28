@@ -1,14 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import useSWR from "swr";
 import { AlertCircle, Award, Plus, ShieldAlert, ShieldCheck, Star, UserCheck } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { DetailDrawer } from "@/components/ui/DetailDrawer";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
 import { SummaryCardGrid } from "@/components/ui/SummaryCardGrid";
 import { fuelFetchJson } from "@/lib/fuel-api";
+import { useApiResource } from "@/lib/use-api-resource";
 
 interface DriverV2Item {
   id: string;
@@ -67,11 +68,14 @@ export default function DriversPage() {
   if (ragFilter) qs.set("rag", ragFilter);
   if (search) qs.set("search", search);
 
-  const { data: rawDrivers, error, isLoading, mutate } = useSWR<DriverV2Item[]>(`/api/drivers-v2?${qs.toString()}`, fuelFetchJson);
-  const { data: leaderboard = [] } = useSWR<LeaderboardItem[]>("/api/drivers-v2/leaderboard", fuelFetchJson);
-  const { data: rawVehicles } = useSWR<Array<{ id: string; registrationNumber: string }>>("/api/settings/objects", fuelFetchJson);
+  const driversRes = useApiResource<DriverV2Item[]>(`/api/drivers-v2?${qs.toString()}`);
+  const leaderboardRes = useApiResource<LeaderboardItem[]>("/api/drivers-v2/leaderboard");
+  const vehiclesRes = useApiResource<Array<{ id: string; registrationNumber: string }>>("/api/settings/objects");
+  const { data: rawDrivers, error, isLoading, mutate } = driversRes;
+  const leaderboard = leaderboardRes.data ?? [];
   const drivers = Array.isArray(rawDrivers) ? rawDrivers : [];
-  const vehicles = Array.isArray(rawVehicles) ? rawVehicles : [];
+  const vehicles = Array.isArray(vehiclesRes.data) ? vehiclesRes.data : [];
+  const ready = driversRes.data !== undefined && !driversRes.errorMessage && !driversRes.isLoading;
 
   const createDriver = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -139,13 +143,15 @@ export default function DriversPage() {
         }
       />
 
+      <ResourceStatusBanner resources={[driversRes, leaderboardRes, vehiclesRes]} title="Unable to load drivers" />
+
       <SummaryCardGrid
         columns={4}
         items={[
-          { label: "Total Drivers", value: drivers.length, accent: "#0B1E3B" },
-          { label: "GREEN Score (≥85)", value: greenCount, accent: "#22c55e" },
-          { label: "Licence Alerts", value: expiring, accent: "#f59e0b" },
-          { label: "Consent Recorded", value: drivers.filter((d) => d.consentCapturedAt).length, accent: "#1D4ED8" },
+          { label: "Total Drivers", value: ready ? drivers.length : "—", accent: "#0B1E3B" },
+          { label: "GREEN Score (≥85)", value: ready ? greenCount : "—", accent: "#22c55e" },
+          { label: "Licence Alerts", value: ready ? expiring : "—", accent: "#f59e0b" },
+          { label: "Consent Recorded", value: ready ? drivers.filter((d) => d.consentCapturedAt).length : "—", accent: "#1D4ED8" },
         ]}
       />
 
@@ -158,13 +164,13 @@ export default function DriversPage() {
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex gap-2">
-          <button type="button" onClick={() => setTab("directory")} className={`rounded-lg px-3.5 py-1.5 font-semibold cursor-pointer ${tab === "directory" ? "bg-[#0B1E3B] text-white" : "border bg-white dark:bg-[#0F1E35]"}`}>Directory ({drivers.length})</button>
+          <button type="button" onClick={() => setTab("directory")} className={`rounded-lg px-3.5 py-1.5 font-semibold cursor-pointer ${tab === "directory" ? "bg-[#0B1E3B] text-white" : "border bg-white dark:bg-[#0F1E35]"}`}>Directory ({ready ? drivers.length : "—"})</button>
           <button type="button" onClick={() => setTab("leaderboard")} className={`inline-flex items-center gap-1 rounded-lg px-3.5 py-1.5 font-semibold cursor-pointer ${tab === "leaderboard" ? "bg-[#0B1E3B] text-white" : "border bg-white dark:bg-[#0F1E35]"}`}><Award className="h-3.5 w-3.5" /> RAG Leaderboard</button>
         </div>
         {tab === "directory" && (
           <div className="flex gap-2">
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name or licence..." className="rounded-lg border px-3 py-1.5 dark:border-[#1E3354] dark:bg-[#10213A]" />
-            <select value={ragFilter} onChange={(e) => setRagFilter(e.target.value)} className="rounded-lg border px-2.5 py-1.5 dark:border-[#1E3354] dark:bg-[#10213A]">
+            <input aria-label="Search drivers by name or licence" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name or licence..." className="rounded-lg border px-3 py-1.5 dark:border-[#1E3354] dark:bg-[#10213A]" />
+            <select aria-label="Filter drivers by RAG score" value={ragFilter} onChange={(e) => setRagFilter(e.target.value)} className="rounded-lg border px-2.5 py-1.5 dark:border-[#1E3354] dark:bg-[#10213A]">
               <option value="">All RAG</option>
               <option value="GREEN">GREEN</option>
               <option value="AMBER">AMBER</option>

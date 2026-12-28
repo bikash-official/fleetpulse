@@ -103,7 +103,7 @@ async function main() {
 
   // Phase 4: Fuel Card Mappings (10)
   for (let i = 0; i < Math.min(10, vehicles.length); i++) {
-    const card = `7082-0041-${1000 + i}`;
+    const card = `****-${1000 + i}`;
     await prisma.fuelCardMapping.upsert({
       where: { tenantId_cardNumber: { tenantId: TENANT_ID, cardNumber: card } },
       update: { vehicleId: vehicles[i].id, registrationNumber: vehicles[i].registrationNumber },

@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -15,6 +14,8 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { Roles } from '../auth/jwt-auth.guard.js';
+import { assertSafeWebhookUrl, assertSafeWebhookUrlWithDns } from '../common/ssrf-guard.js';
 import { TenantId } from '../common/tenant.decorator.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
@@ -144,12 +145,16 @@ export class WebhooksService {
     let errorMessage: string | null = null;
     let status = 'FAILED';
 
+    // Validate destination against DNS-rebinding & private/loopback ranges on every dispatch.
+    const safeUrl = await assertSafeWebhookUrlWithDns(endpoint.url);
+
     // 3× exponential backoff retry loop (250ms, 500ms, 1000ms)
     for (let i = 0; i < 3; i++) {
       attempts = i + 1;
       try {
-        const res = await fetch(endpoint.url, {
+        const res = await fetch(safeUrl.toString(), {
           method: 'POST',
+          redirect: 'manual',
           headers: {
             'Content-Type': 'application/json',
             'x-fleetpulse-event': event,
@@ -228,28 +233,29 @@ export class DeveloperController {
     );
   }
 
+  @Roles('SUPER_ADMIN', 'RESELLER', 'OWNER')
   @Get('webhooks')
   listWebhooks(@TenantId() tenantId: string) {
     return this.prisma.webhookEndpoint.findMany({
       where: { tenantId, deletedAt: null },
       select: { id: true, url: true, events: true, active: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
+      take: 100,
     });
   }
 
+  @Roles('SUPER_ADMIN', 'RESELLER', 'OWNER')
   @Post('webhooks')
   async createWebhook(
     @TenantId() tenantId: string,
     @Body() body: { url: string; events?: string[] },
   ) {
-    if (!body.url?.trim() || !/^https?:\/\//i.test(body.url.trim())) {
-      throw new BadRequestException('A valid http(s) webhook URL is required.');
-    }
+    const parsed = assertSafeWebhookUrl(body?.url);
     const secret = `whsec_${randomBytes(16).toString('hex')}`;
     const created = await this.prisma.webhookEndpoint.create({
       data: {
         tenantId,
-        url: body.url.trim(),
+        url: parsed.toString(),
         events: body.events?.length ? body.events : ['alert.created', 'position.updated', 'device.offline'],
         secret,
         active: true,
@@ -258,6 +264,7 @@ export class DeveloperController {
     return { ...created, note: 'Store this HMAC-SHA256 signing secret securely; it is shown once.' };
   }
 
+  @Roles('SUPER_ADMIN', 'RESELLER', 'OWNER')
   @Delete('webhooks/:id')
   async deleteWebhook(@TenantId() tenantId: string, @Param('id') id: string) {
     const res = await this.prisma.webhookEndpoint.updateMany({
@@ -268,6 +275,7 @@ export class DeveloperController {
     return { deleted: true, id };
   }
 
+  @Roles('SUPER_ADMIN', 'RESELLER', 'OWNER')
   @Post('webhooks/:id/test')
   testWebhook(@TenantId() tenantId: string, @Param('id') id: string) {
     return this.webhooks.dispatchWebhook(tenantId, id, 'alert.created', {
@@ -278,6 +286,7 @@ export class DeveloperController {
     });
   }
 
+  @Roles('SUPER_ADMIN', 'RESELLER', 'OWNER')
   @Get('webhooks/deliveries')
   listDeliveries(@TenantId() tenantId: string) {
     return this.prisma.webhookDelivery.findMany({

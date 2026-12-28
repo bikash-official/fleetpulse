@@ -9,8 +9,10 @@ import {
   Patch,
   Post,
   Query,
+  ServiceUnavailableException,
 } from '@nestjs/common';
-import { createCipheriv, createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { Roles } from '../auth/jwt-auth.guard.js';
 import { TenantId } from '../common/tenant.decorator.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
@@ -29,25 +31,12 @@ export const HVNL_SCHEDULE_4_COMPONENTS = [
   'First Aid Kit & Triangles',
 ];
 
-function encryptToken(raw: string): string {
-  const configured = process.env.ACCOUNTING_ENC_KEY?.trim();
-  if (!configured && (process.env.NODE_ENV === 'production' || process.env.STRICT_AUTH === 'true')) {
-    throw new BadRequestException('ACCOUNTING_ENC_KEY must be configured in production before storing OAuth tokens.');
-  }
-  const key = createHash('sha256')
-    .update(configured || 'fleetpulse-local-enc-key')
-    .digest();
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', key, iv);
-  const enc = Buffer.concat([cipher.update(raw, 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return `${iv.toString('hex')}:${tag.toString('hex')}:${enc.toString('hex')}`;
-}
-
 export interface AccountingProvider {
   readonly name: 'XERO' | 'MYOB';
-  buildAuthorizeUrl(tenantId: string): { url: string; state: string; codeChallenge: string; mode: 'mock' | 'live' };
-  syncInvoice(invoiceNumber: string, totalAud: number, gstAud: number): Promise<{ externalId: string; status: string; mode: 'mock' | 'live' }>;
+  isConfigured(): boolean;
+  requiredEnvVars(): string[];
+  buildAuthorizeUrl(tenantId: string): { url: string; state: string; codeChallenge: string; mode: 'unconfigured' | 'oauth-ready' };
+  syncInvoice(invoiceNumber: string, totalAud: number, gstAud: number): Promise<{ externalId: string; status: string; mode: 'live' }>;
   syncExpense(category: string, amountAud: number): Promise<{ externalId: string; status: string }>;
   syncVehicleAsset(registration: string, makeModel: string): Promise<{ externalId: string }>;
   pullChartOfAccounts(): Promise<Array<{ code: string; name: string; type: string }>>;
@@ -55,68 +44,65 @@ export interface AccountingProvider {
 
 export class XeroAdapter implements AccountingProvider {
   readonly name = 'XERO' as const;
-  buildAuthorizeUrl(tenantId: string) {
-    const state = randomBytes(8).toString('hex');
+  isConfigured(): boolean {
+    return Boolean(process.env.XERO_CLIENT_ID && process.env.XERO_CLIENT_SECRET && process.env.XERO_REDIRECT_URI);
+  }
+  requiredEnvVars(): string[] {
+    return ['XERO_CLIENT_ID', 'XERO_CLIENT_SECRET', 'XERO_REDIRECT_URI', 'ACCOUNTING_ENC_KEY'];
+  }
+  buildAuthorizeUrl(_tenantId: string) {
+    const state = randomBytes(16).toString('hex');
     const codeChallenge = createHash('sha256').update(state).digest('base64url');
-    const live = Boolean(process.env.XERO_CLIENT_ID);
-    const url = live
-      ? `https://login.xero.com/identity/connect/authorize?response_type=code&client_id=${process.env.XERO_CLIENT_ID}&state=${state}&code_challenge=${codeChallenge}&code_challenge_method=S256`
-      : `/settings?tab=billing&xero_mock_connected=${encodeURIComponent(tenantId)}`;
-    return { url, state, codeChallenge, mode: live ? 'live' as const : 'mock' as const };
+    if (!this.isConfigured()) {
+      return { url: '', state, codeChallenge, mode: 'unconfigured' as const };
+    }
+    const redirect = encodeURIComponent(process.env.XERO_REDIRECT_URI!);
+    const url = `https://login.xero.com/identity/connect/authorize?response_type=code&client_id=${encodeURIComponent(process.env.XERO_CLIENT_ID!)}&redirect_uri=${redirect}&scope=openid%20profile%20email%20offline_access%20accounting.transactions%20accounting.settings&state=${state}&code_challenge=${codeChallenge}&code_challenge_method=S256`;
+    return { url, state, codeChallenge, mode: 'oauth-ready' as const };
   }
-  async syncInvoice(invoiceNumber: string, _totalAud: number, _gstAud: number) {
-    return {
-      externalId: `xero_inv_${invoiceNumber}_${randomBytes(2).toString('hex')}`,
-      status: 'AUTHORISED',
-      mode: process.env.XERO_CLIENT_ID ? 'live' as const : 'mock' as const,
-    };
+  async syncInvoice(_invoiceNumber: string, _totalAud: number, _gstAud: number): Promise<{ externalId: string; status: string; mode: 'live' }> {
+    throw new ServiceUnavailableException('Live Xero invoice sync is not implemented yet — OAuth2 token exchange and REST API call are pending configuration.');
   }
-  async syncExpense(category: string) {
-    return { externalId: `xero_exp_${category.toLowerCase()}`, status: 'RECORDED' };
+  async syncExpense(_category: string): Promise<{ externalId: string; status: string }> {
+    throw new ServiceUnavailableException('Live Xero expense sync is not implemented yet.');
   }
-  async syncVehicleAsset(registration: string) {
-    return { externalId: `xero_ast_${registration}` };
+  async syncVehicleAsset(_registration: string): Promise<{ externalId: string }> {
+    throw new ServiceUnavailableException('Live Xero asset sync is not implemented yet.');
   }
   async pullChartOfAccounts() {
-    return [
-      { code: '200', name: 'Telematics SaaS Revenue (GST 10%)', type: 'REVENUE' },
-      { code: '449', name: 'Motor Vehicle Fuel & EV Charging', type: 'EXPENSE' },
-      { code: '450', name: 'Fleet Repairs & Maintenance', type: 'EXPENSE' },
-      { code: '710', name: 'Commercial Motor Vehicles', type: 'FIXED_ASSET' },
-    ];
+    return [];
   }
 }
 
 export class MyobAdapter implements AccountingProvider {
   readonly name = 'MYOB' as const;
-  buildAuthorizeUrl(tenantId: string) {
-    const state = randomBytes(8).toString('hex');
+  isConfigured(): boolean {
+    return Boolean(process.env.MYOB_CLIENT_ID && process.env.MYOB_CLIENT_SECRET && process.env.MYOB_REDIRECT_URI);
+  }
+  requiredEnvVars(): string[] {
+    return ['MYOB_CLIENT_ID', 'MYOB_CLIENT_SECRET', 'MYOB_REDIRECT_URI', 'ACCOUNTING_ENC_KEY'];
+  }
+  buildAuthorizeUrl(_tenantId: string) {
+    const state = randomBytes(16).toString('hex');
     const codeChallenge = createHash('sha256').update(state).digest('base64url');
-    const live = Boolean(process.env.MYOB_CLIENT_ID);
-    const url = live
-      ? `https://secure.myob.com/oauth2/account/authorize?response_type=code&client_id=${process.env.MYOB_CLIENT_ID}&state=${state}`
-      : `/settings?tab=billing&myob_mock_connected=${encodeURIComponent(tenantId)}`;
-    return { url, state, codeChallenge, mode: live ? 'live' as const : 'mock' as const };
+    if (!this.isConfigured()) {
+      return { url: '', state, codeChallenge, mode: 'unconfigured' as const };
+    }
+    const redirect = encodeURIComponent(process.env.MYOB_REDIRECT_URI!);
+    const url = `https://secure.myob.com/oauth2/v1/authorize?response_type=code&client_id=${encodeURIComponent(process.env.MYOB_CLIENT_ID!)}&redirect_uri=${redirect}&scope=CompanyFile&state=${state}`;
+    return { url, state, codeChallenge, mode: 'oauth-ready' as const };
   }
-  async syncInvoice(invoiceNumber: string) {
-    return {
-      externalId: `myob_inv_${invoiceNumber}`,
-      status: 'OPEN',
-      mode: process.env.MYOB_CLIENT_ID ? 'live' as const : 'mock' as const,
-    };
+  async syncInvoice(_invoiceNumber: string): Promise<{ externalId: string; status: string; mode: 'live' }> {
+    throw new ServiceUnavailableException('Live MYOB invoice sync is not implemented yet — OAuth2 token exchange and REST API call are pending configuration.');
   }
-  async syncExpense(category: string) {
-    return { externalId: `myob_exp_${category.toLowerCase()}`, status: 'RECORDED' };
+  async syncExpense(_category: string): Promise<{ externalId: string; status: string }> {
+    throw new ServiceUnavailableException('Live MYOB expense sync is not implemented yet.');
   }
-  async syncVehicleAsset(registration: string) {
-    return { externalId: `myob_ast_${registration}` };
+  async syncVehicleAsset(_registration: string): Promise<{ externalId: string }> {
+    throw new ServiceUnavailableException('Live MYOB asset sync is not implemented yet.');
   }
   async pullChartOfAccounts() {
-    return [
-      { code: '4-1000', name: 'Fleet Subscriptions (GST)', type: 'INCOME' },
-      { code: '6-2100', name: 'Fuel & Energy Expense', type: 'EXPENSE' },
-      { code: '6-2200', name: 'Maintenance & Tyres', type: 'EXPENSE' },
-    ];
+    return [];
   }
 }
 
@@ -275,6 +261,7 @@ export class DvirController {
   }
 }
 
+@Roles('SUPER_ADMIN', 'RESELLER', 'OWNER', 'MANAGER')
 @Controller('api/accounting')
 export class AccountingController {
   private readonly xero = new XeroAdapter();
@@ -283,57 +270,66 @@ export class AccountingController {
   constructor(private readonly prisma: PrismaService) {}
 
   private pick(provider: string): AccountingProvider {
-    return provider.toUpperCase() === 'MYOB' ? this.myob : this.xero;
+    return String(provider ?? '').toUpperCase() === 'MYOB' ? this.myob : this.xero;
   }
 
   @Get('status')
   async status(@TenantId() tenantId: string) {
-    const [conns, xeroCoa, myobCoa] = await Promise.all([
-      this.prisma.accountingConnection.findMany({ where: { tenantId } }),
-      this.xero.pullChartOfAccounts(),
-      this.myob.pullChartOfAccounts(),
-    ]);
+    const conns = await this.prisma.accountingConnection.findMany({ where: { tenantId } });
+    const providers = [this.xero, this.myob].map((adapter) => {
+      const existing = conns.find((c) => c.provider === adapter.name);
+      const configured = adapter.isConfigured();
+      return {
+        provider: adapter.name,
+        configured,
+        mode: configured ? 'OAUTH_READY' : 'PENDING_CONFIGURATION',
+        connected: Boolean(existing?.connected && configured),
+        autoSync: Boolean(existing?.autoSync),
+        accountMapping: existing?.accountMapping ?? null,
+        lastSyncedAt: existing?.lastSyncedAt ?? null,
+        requiredEnvVars: configured ? [] : adapter.requiredEnvVars(),
+      };
+    });
     return {
-      connections: conns.map((c) => ({
-        provider: c.provider,
-        connected: c.connected,
-        autoSync: c.autoSync,
-        accountMapping: c.accountMapping,
-        lastSyncedAt: c.lastSyncedAt,
-      })),
-      chartsOfAccounts: { XERO: xeroCoa, MYOB: myobCoa },
+      connections: providers,
+      chartsOfAccounts: { XERO: [], MYOB: [] },
     };
   }
 
+  @Roles('SUPER_ADMIN', 'RESELLER', 'OWNER')
   @Post('connect')
   async connect(
     @TenantId() tenantId: string,
     @Body() body: { provider: 'XERO' | 'MYOB'; autoSync?: boolean },
   ) {
-    const adapter = this.pick(body.provider);
+    const adapter = this.pick(body?.provider);
+    if (!adapter.isConfigured()) {
+      throw new ServiceUnavailableException(
+        `${adapter.name} OAuth is pending configuration. Set ${adapter.requiredEnvVars().join(', ')} before connecting.`,
+      );
+    }
     const auth = adapter.buildAuthorizeUrl(tenantId);
-    const encrypted = encryptToken(`mock_oauth_${adapter.name}_${Date.now()}`);
-    await this.prisma.accountingConnection.upsert({
-      where: { tenantId_provider: { tenantId, provider: adapter.name } },
-      update: { connected: true, encryptedToken: encrypted, autoSync: body.autoSync ?? true, lastSyncedAt: new Date() },
-      create: {
-        tenantId,
-        provider: adapter.name,
-        connected: true,
-        encryptedToken: encrypted,
-        autoSync: body.autoSync ?? true,
-        accountMapping: { fuel: '449', maintenance: '450', subscription: '200' },
-        lastSyncedAt: new Date(),
-      },
-    });
-    return { provider: adapter.name, connected: true, oauth: auth, taxCode: 'AUS GST 10%' };
+    return {
+      provider: adapter.name,
+      connected: false,
+      status: 'AUTHORIZATION_REQUIRED',
+      oauth: auth,
+      note: 'Redirect the tenant owner to oauth.url to complete PKCE/OAuth2 authorization. Token exchange callback is pending implementation.',
+    };
   }
 
+  @Roles('SUPER_ADMIN', 'RESELLER', 'OWNER')
   @Patch('mapping')
   async updateMapping(
     @TenantId() tenantId: string,
     @Body() body: { provider: 'XERO' | 'MYOB'; accountMapping: Record<string, string>; autoSync?: boolean },
   ) {
+    const existing = await this.prisma.accountingConnection.findUnique({
+      where: { tenantId_provider: { tenantId, provider: body.provider.toUpperCase() } },
+    });
+    if (!existing) {
+      throw new NotFoundException(`No ${body.provider.toUpperCase()} connection exists for this tenant yet.`);
+    }
     return this.prisma.accountingConnection.update({
       where: { tenantId_provider: { tenantId, provider: body.provider.toUpperCase() } },
       data: {
@@ -344,6 +340,7 @@ export class AccountingController {
     });
   }
 
+  @Roles('SUPER_ADMIN', 'RESELLER', 'OWNER')
   @Post('sync-invoice/:id')
   async syncInvoice(
     @TenantId() tenantId: string,
