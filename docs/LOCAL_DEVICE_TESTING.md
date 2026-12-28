@@ -101,19 +101,20 @@ Connect NL02 via a data-capable Micro-USB cable (§5.1 / §6.3), open **Natureli
 
 > **NL02 vs NL01 Reminder:** NL02 does **not** support camera/snapshot (§5.6.6.2 notes camera is NL01 only), has **no** 3.5mm audio port, **no** RS485/CANBUS, **internal** GNSS antenna, **200 mAh** battery, **IP67** rating, and uses a **single 12-pin harness**.
 
-### 3.2 §3.3 Wiring Reference (NL02 Single Extension Harness)
+### 3.2 §3.3 Wiring Reference (NL02 Single Extension Harness — 13 Wire Rows, 2× GND)
 
 | Wire Color | Definition | Configurable | Bench / Vehicle Connection |
 | --- | --- | --- | --- |
 | **Red** | `VCC` | N/A | Constant **10–90V DC** fused (`1A`–`5A`) |
-| **Black** | `GND` | N/A | Negative / chassis ground (2 Black GND wires on harness) |
-| **White** | `DIN1` | `AIN3` | ACC / Door / SOS button (default negative trigger) |
+| **Black** | `GND` (#1) | N/A | Negative / chassis ground |
 | **Green** | `1 Wire` | `DIN6` or `DOUT2` | DS18B20 temp sensor (max 8) / iButton / Door / Buzzer |
 | **Yellow** | `DOUT1` | N/A | Open-collector relay coil (`0.1–0.5A`, 12V/24V) / buzzer / LED |
 | **Blue** | `AIN1` | `DIN4` | Analog fuel sensor (`0–30V`) / door sensor |
 | **Orange** | `AIN2` | `DIN5` | Analog fuel sensor (`0–30V`) / door sensor |
+| **White** | `DIN1` | `AIN3` | ACC / Door / SOS button (default negative trigger) |
 | **Grey** | `DIN2` | `AIN4` | **Switched ignition (ACC detection default)** |
 | **Brown** | `DIN3` | N/A | ACC / door / SOS / rotation sensor (default negative trigger) |
+| **Black** | `GND` (#2) | N/A | Negative / chassis ground (separate second Black GND wire) |
 | **Black-white** | `RS232-RX` | N/A | RS232 data line (RFID reader / ultrasonic fuel sensor) |
 | **Purple** | `RS232-TX` | N/A | RS232 data line (RFID reader / ultrasonic fuel sensor) |
 | **Pink** | `5V` | N/A | `5V` sensor power output (`<500 mA` max load) |

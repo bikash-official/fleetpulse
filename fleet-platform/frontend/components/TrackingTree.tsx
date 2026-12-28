@@ -265,12 +265,12 @@ export function TrackingTree({
                                 aria-label={`Select branch ${branch.branchName}`}
                                 checked={allBranchChecked}
                                 onChange={(e) => onToggleGroupChecked(branchIds, e.target.checked)}
-                                className="h-3 w-3 rounded cursor-pointer"
+                                className="h-4 w-4 shrink-0 rounded cursor-pointer"
                               />
                               <button
                                 type="button"
                                 onClick={() => setCollapsed((p) => ({ ...p, [bKey]: !bClosed }))}
-                                className="flex min-w-0 items-center gap-1 cursor-pointer"
+                                className="flex min-h-[24px] min-w-[24px] items-center gap-1 cursor-pointer"
                               >
                                 {bClosed ? <ChevronRight className="h-3 w-3 shrink-0" /> : <ChevronDown className="h-3 w-3 shrink-0" />}
                                 <FolderTree className="h-3 w-3 shrink-0" />
@@ -299,12 +299,12 @@ export function TrackingTree({
                                           aria-label={`Select group ${grp.groupName}`}
                                           checked={allGroupChecked}
                                           onChange={(e) => onToggleGroupChecked(groupIds, e.target.checked)}
-                                          className="h-3 w-3 rounded cursor-pointer"
+                                          className="h-4 w-4 shrink-0 rounded cursor-pointer"
                                         />
                                         <button
                                           type="button"
                                           onClick={() => setCollapsed((p) => ({ ...p, [gKey]: !gClosed }))}
-                                          className="flex min-w-0 items-center gap-1 cursor-pointer"
+                                          className="flex min-h-[24px] min-w-[24px] items-center gap-1 cursor-pointer"
                                         >
                                           {gClosed ? <ChevronRight className="h-3 w-3 shrink-0" /> : <ChevronDown className="h-3 w-3 shrink-0" />}
                                           <FolderKanban className="h-3 w-3 shrink-0 text-[#0EA5E9]" />

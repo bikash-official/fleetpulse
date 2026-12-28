@@ -119,7 +119,7 @@ export default function SecurityPage() {
           {setupData && (
             <div className="space-y-3 rounded-xl border bg-slate-50 p-4 dark:border-[#1E3354] dark:bg-[#10213A]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={setupData.qrDataUrl} alt="TOTP QR code" className="h-36 w-36 rounded bg-white p-1" />
+              <img src={setupData.qrDataUrl} alt="TOTP QR code" width={144} height={144} className="h-36 w-36 rounded bg-white p-1" />
               <div className="font-mono text-[11px]">Secret: <strong>{setupData.secret}</strong></div>
               <div className="flex flex-wrap gap-1.5 font-mono text-[10px]">
                 {setupData.backupCodes.map((c) => <span key={c} className="rounded bg-white px-2 py-0.5 border">{c}</span>)}

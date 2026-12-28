@@ -314,20 +314,21 @@ const NATURELINK_NL01_WIRING = [
   { wire: '12-pin · P12 · RS485-B/CANH', color: 'White', connectTo: 'CAN High or RS485-B', note: 'SKU variant; RS485 supports camera' },
 ];
 
-// Verified from Naturelink NL02 User Manual v1.01 (Mar 12, 2025), Section 3.3 pin table.
+// Verified from Naturelink NL02 User Manual v1.01 (Mar 12, 2025), Section 3.3 pin table — all 13 physical wires preserved (2 separate GND wires).
 const NATURELINK_NL02_WIRING = [
-  { wire: 'VCC (+)', color: 'Red', connectTo: 'Constant 10–90V DC fused (1A–5A)', note: 'Permanent vehicle battery feed' },
-  { wire: 'GND (-)', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Clean bare metal (2 GND pins on harness)' },
-  { wire: '1-Wire / DIN6', color: 'Green', connectTo: 'DS18B20 temp (max 8) / iButton / door / buzzer', note: 'Configurable 1-Wire, DIN6 or DOUT2' },
-  { wire: 'DOUT1', color: 'Yellow', connectTo: 'Relay coil (12V/24V) / buzzer / LED', note: 'Open collector 0.1–0.5A; safe fuel cut-off' },
-  { wire: 'AIN1 / DIN4', color: 'Blue', connectTo: 'Analog fuel sensor (0–30V) or door sensor', note: 'Configurable DIN4' },
-  { wire: 'AIN2 / DIN5', color: 'Orange', connectTo: 'Analog fuel sensor (0–30V) or door sensor', note: 'Configurable DIN5' },
-  { wire: 'DIN1 / AIN3', color: 'White', connectTo: 'ACC / door sensor / SOS panic button', note: 'Default negative trigger' },
-  { wire: 'DIN2 / AIN4', color: 'Grey', connectTo: 'Switched ignition (ACC detection)', note: 'Default ACC input' },
-  { wire: 'DIN3', color: 'Brown', connectTo: 'ACC / door / SOS / rotation sensor', note: 'Default negative trigger' },
-  { wire: 'RS232-RX', color: 'Black-white', connectTo: 'RFID reader TX or ultrasonic fuel TX', note: 'Default RFID' },
-  { wire: 'RS232-TX', color: 'Purple', connectTo: 'RFID reader RX or ultrasonic fuel RX', note: 'Default RFID' },
-  { wire: '5V AUX', color: 'Pink', connectTo: 'Sensor power output (5V DC)', note: 'Max load <500mA' },
+  { wire: 'P1 · VCC (+)', color: 'Red', connectTo: 'Constant 10–90V DC fused (1A–5A)', note: 'Permanent vehicle battery feed' },
+  { wire: 'P2 · GND', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Clean bare metal (GND #1)' },
+  { wire: 'P3 · 1-Wire / DIN6', color: 'Green', connectTo: 'DS18B20 temp (max 8) / iButton / door / buzzer', note: 'Configurable 1-Wire, DIN6 or DOUT2' },
+  { wire: 'P4 · DOUT1', color: 'Yellow', connectTo: 'Relay coil (12V/24V) / buzzer / LED', note: 'Open collector 0.1–0.5A; safe fuel cut-off' },
+  { wire: 'P5 · AIN1 / DIN4', color: 'Blue', connectTo: 'Analog fuel sensor (0–30V) or door sensor', note: 'Configurable DIN4' },
+  { wire: 'P6 · AIN2 / DIN5', color: 'Orange', connectTo: 'Analog fuel sensor (0–30V) or door sensor', note: 'Configurable DIN5' },
+  { wire: 'P7 · DIN1 / AIN3', color: 'White', connectTo: 'ACC / door sensor / SOS panic button', note: 'Default negative trigger' },
+  { wire: 'P8 · DIN2 / AIN4', color: 'Grey', connectTo: 'Switched ignition (ACC detection)', note: 'Default ACC input' },
+  { wire: 'P9 · DIN3', color: 'Brown', connectTo: 'ACC / door / SOS / rotation sensor', note: 'Default negative trigger' },
+  { wire: 'P10 · GND', color: 'Black', connectTo: 'Chassis ground bolt', note: 'Clean bare metal (GND #2)' },
+  { wire: 'P11 · RS232-RX', color: 'Black-white', connectTo: 'RFID reader TX or ultrasonic fuel TX', note: 'Default RFID' },
+  { wire: 'P12 · RS232-TX', color: 'Purple', connectTo: 'RFID reader RX or ultrasonic fuel RX', note: 'Default RFID' },
+  { wire: 'P13 · 5V AUX', color: 'Pink', connectTo: 'Sensor power output (5V DC)', note: 'Max load <500mA' },
 ];
 
 // 12 existing verified models (8 DB + 4 AU candidates) + 2 Naturelink models = 14 honest rows.
@@ -602,7 +603,7 @@ const DEVICE_MODELS = [
       geofences128: true,
       ip67: true,
       singleCable12Pin: true,
-      cableHarness: 'Single 12-pin harness',
+      cableHarness: 'Single extension harness (13 wire rows, 2× GND)',
       accDin2: true,
       relayDout1: true,
       fuelAnalogRs232: true,
@@ -611,7 +612,7 @@ const DEVICE_MODELS = [
     smsTemplates: ['Pending official Naturelink Protocol PDF / raw TCP hex capture'],
     limitations: [
       'PENDING_PROTOCOL_CONFIRMATION: verify whether NL02 emits standard JT/T 808 (0x7e…0x7e) or proprietary framing.',
-      '1x RS232, internal GNSS, 200mAh, IP67, single 12-pin harness. Camera/snapshot not supported on NL02 (NL01 only); NO RS485/CANBUS; NO 3.5mm audio. RCM & Telstra IPv6 SS unverified.',
+      '1x RS232, internal GNSS, 200mAh, IP67, 13-wire harness (2× GND). Camera/snapshot not supported on NL02 (NL01 only); NO RS485/CANBUS; NO 3.5mm audio. RCM & Telstra IPv6 SS unverified.',
     ],
     wiringDiagram: NATURELINK_NL02_WIRING,
     source: 'NATURELINK_MANUAL_V1_01',

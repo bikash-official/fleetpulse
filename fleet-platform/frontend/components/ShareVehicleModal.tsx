@@ -153,7 +153,7 @@ export function ShareVehicleModal({
             <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 dark:border-emerald-900/50 dark:bg-emerald-950/20">
               <div className="flex items-center justify-center">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={result.qrDataUrl} alt={`QR code for ${plate}`} className="h-36 w-36 rounded-lg border bg-white p-1" />
+                <img src={result.qrDataUrl} alt={`QR code for ${plate}`} width={144} height={144} className="h-36 w-36 rounded-lg border bg-white p-1" />
               </div>
               <div className="break-all rounded border bg-white px-2 py-1 font-mono text-[10px] text-slate-700 dark:border-[#1E3354] dark:bg-[#0B182C] dark:text-slate-200">
                 {result.shareUrl}

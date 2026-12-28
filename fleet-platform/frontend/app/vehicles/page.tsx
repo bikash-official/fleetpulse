@@ -308,7 +308,7 @@ export default function VehiclesPage() {
 
       {/* 18-Column Data Table */}
       <section className="fp-card overflow-hidden">
-        <div className="max-h-[580px] overflow-auto">
+        <div className="max-h-[580px] min-h-[420px] overflow-auto">
           <table className="w-full text-left text-xs">
             <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-700 dark:border-[#1E3354] dark:bg-[#10213A] dark:text-slate-200">
               <tr>
@@ -452,7 +452,7 @@ export default function VehiclesPage() {
           <div className="w-full max-w-xs space-y-3 rounded-2xl border bg-white p-5 text-center shadow-2xl dark:border-[#1E3354] dark:bg-[#0F1E35]" onClick={(e) => e.stopPropagation()}>
             <h2 className="font-mono text-sm font-bold">{qrPreview.plate} · Pairing QR</h2>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={qrPreview.url} alt={`QR code for ${qrPreview.plate}`} className="mx-auto h-48 w-48 rounded-lg border p-2 bg-white" />
+            <img src={qrPreview.url} alt={`QR code for ${qrPreview.plate}`} width={192} height={192} className="mx-auto h-48 w-48 rounded-lg border p-2 bg-white" />
             <a href={qrPreview.url} download={`fleetpulse-qr-${qrPreview.plate}.png`} className="block w-full rounded-lg bg-[#0B1E3B] py-2 text-xs font-semibold text-white">Download PNG</a>
           </div>
         </div>

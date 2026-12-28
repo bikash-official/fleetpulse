@@ -38,28 +38,9 @@ import {
   X,
 } from "lucide-react";
 import { API_BASE_URL, getAuthHeaders, type TrackingVehicle, type VehicleStatus } from "@/lib/api";
+import { DEFAULT_RAIL_ORDER } from "@/lib/tracking-constants";
 
-export const DEFAULT_RAIL_ORDER = [
-  "summary",
-  "actionStrip",
-  "network",
-  "security",
-  "location",
-  "objectInfo",
-  "alert",
-  "fuel",
-  "deviceInfo",
-  "todayActivity",
-  "deviceParams",
-  "fuelConsumption",
-  "speed",
-  "temperature",
-  "nearBy",
-  "documents",
-  "driverActivity",
-  "tpms",
-  "ble",
-] as const;
+export { DEFAULT_RAIL_ORDER };
 
 export const CUSTOMER_SIMPLE_WIDGETS = new Set([
   "summary",

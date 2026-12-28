@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { booleanPointInPolygon, point, polygon } from "@turf/turf";
 import {
@@ -22,21 +23,56 @@ import {
   VolumeX,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { GeofenceModal } from "@/components/GeofenceModal";
-import { LiveMap, type GeofenceOverlayItem, type LiveMapLayer } from "@/components/LiveMap";
-import { ShareVehicleModal } from "@/components/ShareVehicleModal";
+import type { GeofenceOverlayItem, LiveMapLayer } from "@/components/LiveMap";
 import {
   TrackingPlaybackBar,
   type PlaybackOverlayState,
   type PlaybackPreset,
 } from "@/components/TrackingPlaybackBar";
-import {
-  DEFAULT_TREE_COLS,
-  TrackingPreferencesModal,
-  type TreeColumnPrefs,
-} from "@/components/TrackingPreferencesModal";
+import type { TreeColumnPrefs } from "@/components/TrackingPreferencesModal";
 import { TrackingTree, type TrackingSortBy } from "@/components/TrackingTree";
-import { DEFAULT_RAIL_ORDER, VehicleWidgetRail } from "@/components/VehicleWidgetRail";
+import { DEFAULT_RAIL_ORDER, DEFAULT_TREE_COLS } from "@/lib/tracking-constants";
+
+const LiveMap = dynamic(
+  () => import("@/components/LiveMap").then((m) => m.LiveMap),
+  {
+    ssr: false,
+    loading: () => (
+      <div
+        className="h-full min-h-[380px] w-full animate-pulse bg-slate-100 dark:bg-[#0B182C]"
+        aria-label="Loading live fleet map"
+      />
+    ),
+  },
+);
+
+const VehicleWidgetRail = dynamic(
+  () => import("@/components/VehicleWidgetRail").then((m) => m.VehicleWidgetRail),
+  {
+    ssr: false,
+    loading: () => (
+      <aside
+        aria-label="Loading vehicle telemetry rail"
+        className="hidden h-full w-[300px] shrink-0 animate-pulse border-l border-slate-200 bg-white lg:block dark:border-[#1E3354] dark:bg-[#0B182C]"
+      />
+    ),
+  },
+);
+
+const GeofenceModal = dynamic(
+  () => import("@/components/GeofenceModal").then((m) => m.GeofenceModal),
+  { ssr: false },
+);
+
+const ShareVehicleModal = dynamic(
+  () => import("@/components/ShareVehicleModal").then((m) => m.ShareVehicleModal),
+  { ssr: false },
+);
+
+const TrackingPreferencesModal = dynamic(
+  () => import("@/components/TrackingPreferencesModal").then((m) => m.TrackingPreferencesModal),
+  { ssr: false },
+);
 import {
   DEFAULT_TENANT_ID,
   FALLBACK_SYDNEY_VEHICLES,

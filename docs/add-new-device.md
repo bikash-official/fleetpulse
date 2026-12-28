@@ -65,7 +65,7 @@ The **Ingestion Endpoints** tab updates PostgreSQL `ingestion_endpoints` immedia
 | GNSS Antenna | External | Internal |
 | Backup Battery | 500 mAh | 200 mAh |
 | Ingress Rating | Standard | IP67 |
-| Cable Harness | **14-pin AND 12-pin cables** | **Single 12-pin harness** |
+| Cable Harness | **14-pin AND 12-pin cables (26 pins)** | **Single extension harness (13 wire rows, 2× GND)** |
 | Lifecycle Status | `UNVERIFIED_ON_BENCH` | `UNVERIFIED_ON_BENCH` |
 
 ## Teltonika Pinouts (Official Wiki Sources — `UNVERIFIED_ON_BENCH`)
