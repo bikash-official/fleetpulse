@@ -7,14 +7,16 @@ import { CanonicalRole, isPlatformOwner, isResellerOrAbove, normalizeRole } from
 import { AdminRegistryController } from '../device-compatibility/admin-registry.controller.js';
 import { ProtocolsController, DeviceModelsController, DeviceCompatibilityController } from '../device-compatibility/device-compatibility.module.js';
 import { DeviceOnboardingService } from '../device-onboarding/device-onboarding.service.js';
+import { DeviceOnboardingController } from '../device-onboarding/device-onboarding.controller.js';
 import { AdminController } from '../admin/admin.module.js';
 import { GpsSimulatorController } from '../simulator/gps-simulator.module.js';
 import { TroubleshootingController } from '../troubleshooting/troubleshooting.module.js';
 import { ViewModeController } from '../vehicles/view-mode.service.js';
+import { VehiclesController } from '../vehicles/vehicles.module.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 
-function makeGuardFor(targetClass: object, handlerName?: string) {
-  const handler = handlerName ? (targetClass as Record<string, unknown>)[handlerName] : undefined;
+function makeGuardFor(targetClass: { prototype: Record<string, unknown> }, handlerName?: string) {
+  const handler = handlerName ? targetClass.prototype[handlerName] : undefined;
   const reflector = new Reflector();
   const guard = new JwtAuthGuard(reflector);
   const run = (role: string, path = '/api/test') => {
@@ -112,5 +114,28 @@ describe('Phase 1 — 5-Rung Role Ladder & Default-Deny Enforcement', () => {
     expect(() =>
       ctrl.setUserMode('t1', { mode: 'FULL' }, { userId: 'u2', tenantId: 't1', email: 'm@t.au', role: 'DISPATCHER', name: 'M' }),
     ).toThrow(ForbiddenException);
+  });
+
+  it('allows SUPER_ADMIN on Device Integration endpoints while rejecting legacy ADMIN (-> OWNER) with 403', () => {
+    const g = makeGuardFor(AdminRegistryController);
+    expect(g.run('SUPER_ADMIN', '/api/admin/protocols')).toBe(true);
+    expect(() => g.run('ADMIN', '/api/admin/protocols')).toThrow(ForbiddenException);
+    expect(() => g.run('OWNER', '/api/admin/protocols')).toThrow(ForbiddenException);
+    expect(() => g.run('DISPATCHER', '/api/admin/protocols')).toThrow(ForbiddenException);
+    expect(() => g.run('DRIVER', '/api/admin/protocols')).toThrow(ForbiddenException);
+  });
+
+  it('locks pair-device APIs strictly to SUPER_ADMIN and RESELLER (OWNER/ADMIN/MANAGER/DRIVER -> 403)', () => {
+    const choicesGuard = makeGuardFor(DeviceOnboardingController, 'listDeviceChoices');
+    const pairGuard = makeGuardFor(VehiclesController, 'pairDevice');
+    for (const guard of [choicesGuard, pairGuard]) {
+      expect(guard.run('SUPER_ADMIN')).toBe(true);
+      expect(guard.run('RESELLER')).toBe(true);
+      expect(() => guard.run('OWNER')).toThrow(ForbiddenException);
+      expect(() => guard.run('ADMIN')).toThrow(ForbiddenException);
+      expect(() => guard.run('MANAGER')).toThrow(ForbiddenException);
+      expect(() => guard.run('DISPATCHER')).toThrow(ForbiddenException);
+      expect(() => guard.run('DRIVER')).toThrow(ForbiddenException);
+    }
   });
 });

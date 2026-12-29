@@ -3,8 +3,20 @@
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useMemo, useState, useSyncExternalStore } from "react";
 import useSWR from "swr";
+import {
+  getStoredUserRoleServerSnapshot,
+  getStoredUserRoleSnapshot,
+  subscribeStoredUserRole,
+} from "@/lib/navigation";
+import {
+  getEffectiveRole,
+  getViewAsServerSnapshot,
+  getViewAsSnapshot,
+  isResellerOrAboveRole,
+  subscribeViewAs,
+} from "@/lib/roles";
 
 const VehicleCalibrationChart = dynamic(
   () => import("@/components/VehicleCalibrationChart").then((m) => m.VehicleCalibrationChart),
@@ -77,6 +89,9 @@ interface WorkspacePayload {
 function VehicleWorkspaceInner() {
   const params = useParams<{ id: string }>();
   const id = params?.id ?? "";
+  const rawRole = useSyncExternalStore(subscribeStoredUserRole, getStoredUserRoleSnapshot, getStoredUserRoleServerSnapshot);
+  const viewAsCustomer = useSyncExternalStore(subscribeViewAs, getViewAsSnapshot, getViewAsServerSnapshot);
+  const isPlatformStaff = Boolean(rawRole) && isResellerOrAboveRole(getEffectiveRole(rawRole, viewAsCustomer));
   const [tab, setTab] = useState<TabId>("general");
   const [general, setGeneral] = useState<Record<string, unknown>>({});
   const [profile, setProfile] = useState<Record<string, unknown>>({});
@@ -387,20 +402,24 @@ function VehicleWorkspaceInner() {
               </div>
             </div>
 
+            {isPlatformStaff && (
+              <div className="space-y-3">
+                <h3 className="border-b pb-2 text-xs font-bold uppercase tracking-wider text-slate-500">GPS Tracker & Calibration</h3>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block font-semibold">Tracker ID<input readOnly value={String(general.trackerId ?? "Unpaired")} className="mt-1 w-full rounded-lg border bg-slate-50 px-3 py-1.5 font-mono text-slate-500 dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
+                  <label className="block font-semibold">Tracker Serial<input value={String(general.trackerSerial ?? "")} onChange={(e) => setGeneral({ ...general, trackerSerial: e.target.value })} className="mt-1 w-full rounded-lg border px-3 py-1.5 font-mono font-normal dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block font-semibold">Device Type<input value={String(general.deviceType ?? "")} onChange={(e) => setGeneral({ ...general, deviceType: e.target.value })} className="mt-1 w-full rounded-lg border px-3 py-1.5 font-normal dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
+                  <label className="block font-semibold">IMEI (Masked / 15-digit edit)<input value={String(general.imei ?? general.imeiMasked ?? "")} onChange={(e) => setGeneral({ ...general, imei: e.target.value })} placeholder="••••1234" className="mt-1 w-full rounded-lg border px-3 py-1.5 font-mono font-normal dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block font-semibold">Satellite IMEI<input value={String(general.satelliteImei ?? "")} onChange={(e) => setGeneral({ ...general, satelliteImei: e.target.value })} className="mt-1 w-full rounded-lg border px-3 py-1.5 font-mono font-normal dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
+                  <label className="block font-semibold">Secondary SIM<input value={String(general.secondarySimNumber ?? general.secondarySimMasked ?? "")} onChange={(e) => setGeneral({ ...general, secondarySimNumber: e.target.value })} className="mt-1 w-full rounded-lg border px-3 py-1.5 font-mono font-normal dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
+                </div>
+              </div>
+            )}
             <div className="space-y-3">
-              <h3 className="border-b pb-2 text-xs font-bold uppercase tracking-wider text-slate-500">GPS Tracker & Calibration</h3>
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block font-semibold">Tracker ID<input readOnly value={String(general.trackerId ?? "Unpaired")} className="mt-1 w-full rounded-lg border bg-slate-50 px-3 py-1.5 font-mono text-slate-500 dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
-                <label className="block font-semibold">Tracker Serial<input value={String(general.trackerSerial ?? "")} onChange={(e) => setGeneral({ ...general, trackerSerial: e.target.value })} className="mt-1 w-full rounded-lg border px-3 py-1.5 font-mono font-normal dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block font-semibold">Device Type<input value={String(general.deviceType ?? "")} onChange={(e) => setGeneral({ ...general, deviceType: e.target.value })} className="mt-1 w-full rounded-lg border px-3 py-1.5 font-normal dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
-                <label className="block font-semibold">IMEI (Masked / 15-digit edit)<input value={String(general.imei ?? general.imeiMasked ?? "")} onChange={(e) => setGeneral({ ...general, imei: e.target.value })} placeholder="••••1234" className="mt-1 w-full rounded-lg border px-3 py-1.5 font-mono font-normal dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block font-semibold">Satellite IMEI<input value={String(general.satelliteImei ?? "")} onChange={(e) => setGeneral({ ...general, satelliteImei: e.target.value })} className="mt-1 w-full rounded-lg border px-3 py-1.5 font-mono font-normal dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
-                <label className="block font-semibold">Secondary SIM<input value={String(general.secondarySimNumber ?? general.secondarySimMasked ?? "")} onChange={(e) => setGeneral({ ...general, secondarySimNumber: e.target.value })} className="mt-1 w-full rounded-lg border px-3 py-1.5 font-mono font-normal dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
-              </div>
               <div>
                 <span className="block font-semibold">Speed Detection</span>
                 <div className="mt-1 flex gap-4">

@@ -14,7 +14,7 @@ export class DeviceOnboardingController {
     return this.service.listDeviceModels();
   }
 
-  @Roles('SUPER_ADMIN', 'RESELLER', 'OWNER')
+  @Roles('SUPER_ADMIN', 'RESELLER')
   @Get('device-choices')
   listDeviceChoices() {
     return this.service.listCustomerDeviceChoices();

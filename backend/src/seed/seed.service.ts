@@ -340,13 +340,33 @@ export class SeedService {
       process.env.SEED_ADMIN_PASSWORD ?? 'FleetPulse!2026',
       10,
     );
-    const ensureSeedUser = async (email: string, name: string, role: string) => {
+    const superAdminPasswordHash = await bcrypt.hash(
+      process.env.SEED_SUPER_ADMIN_PASSWORD ?? process.env.SEED_ADMIN_PASSWORD ?? 'FleetPulse!2026',
+      10,
+    );
+    const forceRotateOnCreate =
+      process.env.NODE_ENV === 'production' || process.env.SEED_FORCE_PASSWORD_CHANGE === 'true';
+
+    const ensureSeedUser = async (
+      email: string,
+      name: string,
+      role: string,
+      hashToUse = defaultPasswordHash,
+      mustChangeOnCreate = false,
+    ) => {
       const existing = await this.prisma.user.findUnique({
         where: { tenantId_email: { tenantId, email } },
       });
       if (!existing) {
         return this.prisma.user.create({
-          data: { tenantId, email, name, role, passwordHash: defaultPasswordHash },
+          data: {
+            tenantId,
+            email,
+            name,
+            role,
+            passwordHash: hashToUse,
+            mustChangePassword: mustChangeOnCreate,
+          },
         });
       }
       const needsHashUpgrade = !existing.passwordHash.startsWith('$2');
@@ -356,12 +376,19 @@ export class SeedService {
           name,
           role,
           deletedAt: null,
-          ...(needsHashUpgrade ? { passwordHash: defaultPasswordHash } : {}),
+          ...(needsHashUpgrade ? { passwordHash: hashToUse } : {}),
         },
       });
     };
 
-    const [adminUser, dispatchUser] = await Promise.all([
+    const [, adminUser, dispatchUser] = await Promise.all([
+      ensureSeedUser(
+        'super@fleetpulse.com.au',
+        'Platform Owner',
+        'SUPER_ADMIN',
+        superAdminPasswordHash,
+        forceRotateOnCreate,
+      ),
       ensureSeedUser('admin@fleetpulse.com.au', 'Sarah Jenkins', 'ADMIN'),
       ensureSeedUser('dispatch@fleetpulse.com.au', 'David Chen', 'DISPATCHER'),
     ]);
