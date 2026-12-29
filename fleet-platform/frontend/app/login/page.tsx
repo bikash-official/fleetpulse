@@ -2,9 +2,16 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { Activity, ArrowRight, Lock, Mail, ShieldAlert, ShieldCheck } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Activity, ArrowLeft, ArrowRight, CheckCircle2, Lock, Mail, ShieldAlert, ShieldCheck } from "lucide-react";
 import { API_BASE_URL } from "@/lib/api";
+
+function mapOAuthError(raw: string): string {
+  if (raw === "google_not_configured") {
+    return "Google sign-in is not configured yet. Please use email and password.";
+  }
+  return raw;
+}
 
 export default function LoginPage() {
   const router = useRouter();
@@ -13,6 +20,91 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [suspended, setSuspended] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [forgotMode, setForgotMode] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [forgotStatus, setForgotStatus] = useState<{ message: string; note?: string } | null>(null);
+  const [forgotError, setForgotError] = useState<string | null>(null);
+  const [forgotBusy, setForgotBusy] = useState(false);
+
+  // Handle Google OAuth callback hash fragment or ?error= query param
+  useEffect(() => {
+    try {
+      const search = new URLSearchParams(window.location.search);
+      const errParam = search.get("error");
+      if (errParam) {
+        void Promise.resolve().then(() => setError(mapOAuthError(errParam)));
+        window.history.replaceState({}, "", "/login");
+      }
+
+      const rawHash = window.location.hash.startsWith("#")
+        ? window.location.hash.slice(1)
+        : "";
+      if (!rawHash) return;
+      const hash = new URLSearchParams(rawHash);
+      const accessToken = hash.get("oauth_token");
+      const refreshToken = hash.get("refresh_token");
+      if (!accessToken) return;
+
+      window.history.replaceState({}, "", "/login");
+      void (async () => {
+        try {
+          const meRes = await fetch(`${API_BASE_URL}/api/auth/me`, {
+            headers: { Authorization: `Bearer ${accessToken}` },
+          });
+          if (!meRes.ok) {
+            setError("Google sign-in session could not be verified.");
+            return;
+          }
+          const meData = (await meRes.json()) as { user?: Record<string, unknown> };
+          if (!meData.user) {
+            setError("Google sign-in did not return a user profile.");
+            return;
+          }
+          window.localStorage.setItem("fleetpulse_access_token", accessToken);
+          if (refreshToken) {
+            window.localStorage.setItem("fleetpulse_refresh_token", refreshToken);
+          }
+          window.localStorage.setItem("fleetpulse_user", JSON.stringify(meData.user));
+          router.push("/dashboard");
+        } catch {
+          setError("FleetPulse authentication server is unreachable.");
+        }
+      })();
+    } catch {
+      // Ignore URL parsing issues
+    }
+  }, [router]);
+
+  const handleForgotSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setForgotBusy(true);
+    setForgotError(null);
+    setForgotStatus(null);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/auth/forgot-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: forgotEmail }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        message?: string;
+        note?: string;
+      };
+      if (!res.ok) {
+        setForgotError(data.message ?? "Unable to request password reset.");
+        return;
+      }
+      setForgotStatus({
+        message:
+          data.message ?? "If an account exists for that email, a reset link has been sent.",
+        note: data.note,
+      });
+    } catch {
+      setForgotError("FleetPulse authentication server is unreachable.");
+    } finally {
+      setForgotBusy(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -153,6 +245,86 @@ export default function LoginPage() {
                 </button>
               </div>
             </div>
+          ) : forgotMode ? (
+            <div className="space-y-5" data-testid="forgot-password-panel">
+              <div>
+                <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                  Reset your password
+                </h1>
+                <p className="mt-1 text-sm text-slate-500">
+                  Enter your work email and we&apos;ll send a single-use reset link valid for 15 minutes.
+                </p>
+              </div>
+
+              <form onSubmit={handleForgotSubmit} className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="fp-forgot-email"
+                    className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                  >
+                    Work Email
+                  </label>
+                  <div className="relative">
+                    <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      id="fp-forgot-email"
+                      required
+                      type="email"
+                      data-testid="forgot-email-input"
+                      placeholder="you@company.com.au"
+                      value={forgotEmail}
+                      onChange={(e) => setForgotEmail(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-3 text-sm text-slate-900 focus:border-[#1D4ED8] focus:bg-white focus:outline-none dark:border-[#1E3354] dark:bg-[#0F1E35] dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                {forgotError && (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+                    {forgotError}
+                  </div>
+                )}
+
+                {forgotStatus && (
+                  <div
+                    role="status"
+                    data-testid="forgot-status"
+                    className="space-y-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900"
+                  >
+                    <p className="inline-flex items-center gap-1.5 font-semibold">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                      {forgotStatus.message}
+                    </p>
+                    {forgotStatus.note && (
+                      <p className="text-[11px] text-amber-800">{forgotStatus.note}</p>
+                    )}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  data-testid="forgot-submit-button"
+                  disabled={forgotBusy}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0B1E3B] py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#16335F] disabled:opacity-60 cursor-pointer"
+                >
+                  {forgotBusy ? "Sending reset link..." : "Send Reset Link"}
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </form>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setForgotMode(false);
+                  setForgotError(null);
+                  setForgotStatus(null);
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                Back to sign in
+              </button>
+            </div>
           ) : (
             <>
               <div>
@@ -182,9 +354,23 @@ export default function LoginPage() {
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Password
-              </label>
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Password
+                </label>
+                <button
+                  type="button"
+                  data-testid="forgot-password-link"
+                  onClick={() => {
+                    setForgotEmail(email);
+                    setForgotMode(true);
+                    setError(null);
+                  }}
+                  className="text-xs font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+                >
+                  Forgot password?
+                </button>
+              </div>
               <div className="relative">
                 <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
@@ -199,7 +385,11 @@ export default function LoginPage() {
             </div>
 
             {error && (
-              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+              <div
+                role="alert"
+                data-testid="login-error"
+                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700"
+              >
                 {error}
               </div>
             )}
@@ -213,6 +403,38 @@ export default function LoginPage() {
               <ArrowRight className="h-4 w-4" />
             </button>
           </form>
+
+          <div className="flex items-center gap-3 text-[11px] font-medium uppercase tracking-wide text-slate-400">
+            <span className="h-px flex-1 bg-slate-200 dark:bg-[#1E3354]" />
+            <span>or</span>
+            <span className="h-px flex-1 bg-slate-200 dark:bg-[#1E3354]" />
+          </div>
+
+          <a
+            href={`${API_BASE_URL}/api/auth/google`}
+            data-testid="google-signin-button"
+            className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-slate-300 bg-white py-2.5 text-sm font-semibold text-slate-800 shadow-xs transition-colors hover:bg-slate-50 dark:border-[#1E3354] dark:bg-[#0F1E35] dark:text-slate-100 dark:hover:bg-[#162845]"
+          >
+            <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+              <path
+                fill="#4285F4"
+                d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+              />
+              <path
+                fill="#34A853"
+                d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+              />
+              <path
+                fill="#EA4335"
+                d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+              />
+            </svg>
+            Continue with Google
+          </a>
 
           <div className="flex items-center justify-between border-t border-slate-200 pt-4 text-xs text-slate-500 dark:border-[#1E3354]">
             <span>

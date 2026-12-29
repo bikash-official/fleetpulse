@@ -52,11 +52,15 @@ export class DeviceOnboardingController {
     body: {
       imei: string;
       serialNumber?: string;
+      deviceName?: string;
       modelId?: string;
       model?: string;
       protocol?: string;
       simCardId?: string;
       vehicleId?: string;
+      installationDate?: string;
+      technicianId?: string;
+      notes?: string;
       hasElock?: boolean;
     },
   ) {
@@ -78,9 +82,9 @@ export class DeviceOnboardingController {
     @TenantId() tenantId: string,
     @CurrentUser() user: AuthenticatedUser | null,
     @Param('id') id: string,
-    @Body() body: { vehicleId: string },
+    @Body() body: { vehicleId: string; reassign?: boolean },
   ) {
-    return this.service.assignVehicle(tenantId, id, body.vehicleId, user?.email);
+    return this.service.assignVehicle(tenantId, id, body.vehicleId, user?.email, { reassign: Boolean(body.reassign) });
   }
 
   @Post('devices/:id/assign-sim')
@@ -159,8 +163,12 @@ export class DeviceOnboardingController {
     body: {
       iccid: string;
       imsi?: string;
+      phoneNumber?: string;
       carrier: string;
       apn?: string;
+      apnUser?: string;
+      apnPassword?: string;
+      notes?: string;
       dataLimitMb?: number;
       dataUsedMb?: number;
       status?: string;

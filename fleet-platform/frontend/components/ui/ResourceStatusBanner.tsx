@@ -2,25 +2,34 @@
 
 import Link from "next/link";
 import { ErrorState } from "@/components/ErrorState";
-import { LoadingSkeleton } from "@/components/LoadingSkeleton";
+import { CardSkeleton } from "@/components/Skeleton";
+import { useIsOffline } from "@/lib/connectivity";
 import type { ApiResourceResult } from "@/lib/use-api-resource";
 
 interface ResourceStatusBannerProps {
-  resources: Array<Pick<ApiResourceResult<unknown>, "isLoading" | "isAuthError" | "errorMessage" | "retry">>;
+  resources: Array<
+    Pick<
+      ApiResourceResult<unknown>,
+      "isLoading" | "isInitialLoad" | "isGracePeriod" | "isAuthError" | "errorMessage" | "retry"
+    >
+  >;
   title?: string;
 }
 
 /**
- * Compact shared loading / 401-auth / error+retry banner for pages consuming one or more
- * `useApiResource()` hooks without duplicating boilerplate per page.
+ * Compact shared skeleton / 401-auth / error+retry banner for pages consuming one or more
+ * `useApiResource()` hooks. Suppresses per-component network errors while the global
+ * `OfflineBanner` is active or during the initial 500ms load grace window.
  */
 export function ResourceStatusBanner({
   resources,
   title = "Unable to load live data",
 }: ResourceStatusBannerProps) {
+  const isOffline = useIsOffline();
   const hasAuthError = resources.some((r) => r.isAuthError);
   const firstErr = resources.find((r) => r.errorMessage && !r.isAuthError);
-  const isInitialLoading = resources.some((r) => r.isLoading);
+  const isInitialLoading = resources.some((r) => r.isInitialLoad ?? r.isLoading);
+  const inGrace = resources.some((r) => r.isGracePeriod);
 
   if (hasAuthError) {
     return (
@@ -44,6 +53,22 @@ export function ResourceStatusBanner({
     );
   }
 
+  // Global slim amber OfflineBanner handles offline communication — avoid per-component spam
+  if (isOffline) {
+    return null;
+  }
+
+  if (isInitialLoading || (firstErr && inGrace)) {
+    return (
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" data-testid="initial-skeleton">
+        <CardSkeleton />
+        <CardSkeleton />
+        <CardSkeleton />
+        <CardSkeleton />
+      </div>
+    );
+  }
+
   if (firstErr) {
     return (
       <ErrorState
@@ -54,10 +79,6 @@ export function ResourceStatusBanner({
         }}
       />
     );
-  }
-
-  if (isInitialLoading) {
-    return <LoadingSkeleton rows={3} columns={4} />;
   }
 
   return null;

@@ -136,7 +136,7 @@ export default function BmsPage() {
         <div className="space-y-5 lg:col-span-9">
           {!activeVehicle || !latest ? (
             <div className="fp-card p-12 text-center text-sm text-slate-500">
-              No EV BMS telemetry matched the filter. Seed the fleet or clear filters.
+              We haven&apos;t received any EV battery data matching your filter yet. Check your tracker wiring or clear filters.
             </div>
           ) : (
             <>

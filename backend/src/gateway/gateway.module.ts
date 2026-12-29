@@ -20,17 +20,16 @@ import { timingSafeEqual } from 'node:crypto';
 import { createServer, type Server as TcpServer, type Socket } from 'node:net';
 import { AlertsModule } from '../alerts/alerts.module.js';
 import { Public, Roles } from '../auth/jwt-auth.guard.js';
+import { maskImei } from '../common/imei.js';
 import { CurrentUser, TenantId, type AuthenticatedUser } from '../common/tenant.decorator.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RealtimeModule } from '../realtime/realtime.module.js';
-import { ConcoxGt06Adapter } from './concox-gt06.adapter.js';
 import { evaluateDeviceStatus } from './device-status.engine.js';
 import { parseOsmAndPayload } from './osmand-http.adapter.js';
 import { OutboxWorkerService } from './outbox-worker.service.js';
+import { ProtocolAdapterRegistry } from './protocol-adapter.registry.js';
 import type { NormalizedTelemetryPacket, ProtocolAdapter } from './protocol-adapter.types.js';
-import { Jt808Adapter } from './protocols/jt808/jt808.adapter.js';
 import { PacketReliabilityGuard } from './telemetry-reliability.guard.js';
-import { TeltonikaCodec8Adapter } from './teltonika-codec8.adapter.js';
 
 export interface GatewayMetrics {
   enabled: boolean;
@@ -48,18 +47,22 @@ export interface GatewayMetrics {
   listeners: Array<{ protocol: string; port: number; listening: boolean }>;
 }
 
+export interface LiveSocketInfo {
+  protocol: string;
+  connectedAt: string;
+  lastPacketAt: string | null;
+  remoteFamily: string | null;
+}
+
 const MAX_SOCKET_BUFFER = 65_536;
 
 @Injectable()
 export class GatewayService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(GatewayService.name);
   private readonly reliability = new PacketReliabilityGuard();
-  private readonly adapters: ProtocolAdapter[] = [
-    new TeltonikaCodec8Adapter(),
-    new ConcoxGt06Adapter(),
-    new Jt808Adapter(),
-  ];
+  readonly adapterRegistry: ProtocolAdapterRegistry;
   private readonly servers: Array<{ adapter: ProtocolAdapter; port: number; server: TcpServer; listening: boolean }> = [];
+  private readonly liveSockets = new Map<string, { socket: Socket; protocol: string; connectedAt: Date; lastPacketAt: Date | null }>();
   private latencySamples: number[] = [];
 
   readonly metrics = {
@@ -75,18 +78,122 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
     disconnections: 0,
   };
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    adapterRegistry?: ProtocolAdapterRegistry,
+  ) {
+    this.adapterRegistry = adapterRegistry ?? new ProtocolAdapterRegistry();
+  }
 
   onModuleInit(): void {
     if (process.env.NODE_ENV === 'test' || process.env.GATEWAY_ENABLED !== 'true') {
       return;
     }
-    const teltonikaPort = Number(process.env.GATEWAY_TELTONIKA_PORT ?? 6027);
-    const gt06Port = Number(process.env.GATEWAY_GT06_PORT ?? process.env.GATEWAY_CONCOX_PORT ?? 6023);
-    const jt808Port = Number(process.env.GATEWAY_JT808_PORT ?? 6015);
-    this.startTcpListener(this.adapters[0], teltonikaPort);
-    this.startTcpListener(this.adapters[1], gt06Port);
-    this.startTcpListener(this.adapters[2], jt808Port);
+    for (const adapter of this.adapterRegistry.listAdapters()) {
+      const port = this.adapterRegistry.getInternalListenerPort(adapter.name) ?? adapter.defaultPort;
+      this.startTcpListener(adapter, port);
+    }
+  }
+
+  getLiveSocketInfo(imei: string): LiveSocketInfo | null {
+    const entry = this.liveSockets.get(imei);
+    if (!entry) return null;
+    return {
+      protocol: entry.protocol,
+      connectedAt: entry.connectedAt.toISOString(),
+      lastPacketAt: entry.lastPacketAt?.toISOString() ?? null,
+      remoteFamily: entry.socket.remoteFamily ?? null,
+    };
+  }
+
+  async resolveAuthorizedDevice(imei: string): Promise<
+    | { ok: true; device: { id: string; tenantId: string; vehicleId: string | null; registrationNumber: string | null; lastPositionAt: Date | null } }
+    | { ok: false; reason: 'UNKNOWN_DEVICE' | 'AMBIGUOUS_IMEI_OWNERSHIP' }
+  > {
+    if (typeof this.prisma.gpsDevice?.findMany === 'function') {
+      const matches = await this.prisma.gpsDevice.findMany({
+        where: { imei },
+        include: { vehicle: { select: { id: true, registrationNumber: true, lastPositionAt: true } } },
+        take: 2,
+      });
+      if (matches.length === 0) return { ok: false, reason: 'UNKNOWN_DEVICE' };
+      if (matches.length > 1) return { ok: false, reason: 'AMBIGUOUS_IMEI_OWNERSHIP' };
+      const d = matches[0];
+      return {
+        ok: true,
+        device: {
+          id: d.id,
+          tenantId: d.tenantId,
+          vehicleId: d.vehicleId,
+          registrationNumber: d.vehicle?.registrationNumber ?? null,
+          lastPositionAt: d.vehicle?.lastPositionAt ?? null,
+        },
+      };
+    }
+    const single = await this.prisma.gpsDevice.findFirst({
+      where: { imei },
+      include: { vehicle: { select: { id: true, registrationNumber: true, lastPositionAt: true } } },
+    });
+    if (!single) return { ok: false, reason: 'UNKNOWN_DEVICE' };
+    return {
+      ok: true,
+      device: {
+        id: single.id,
+        tenantId: single.tenantId,
+        vehicleId: single.vehicleId,
+        registrationNumber: single.vehicle?.registrationNumber ?? null,
+        lastPositionAt: single.vehicle?.lastPositionAt ?? null,
+      },
+    };
+  }
+
+  private async touchHeartbeat(params: {
+    tenantId: string;
+    deviceId: string;
+    now: Date;
+    tcpConnected: boolean;
+    connectionState: string;
+    packetType?: string;
+    gpsValid?: boolean;
+    lat?: number;
+    lon?: number;
+    speedKmh?: number;
+    ignition?: boolean;
+    gsmSignal?: number;
+    lastError?: string | null;
+  }): Promise<void> {
+    if (typeof this.prisma.deviceHeartbeat?.upsert !== 'function') return;
+    const isFix = params.packetType === 'POSITION' && params.gpsValid !== false && typeof params.lat === 'number' && typeof params.lon === 'number';
+    await this.prisma.deviceHeartbeat.upsert({
+      where: { deviceId: params.deviceId },
+      update: {
+        tcpConnected: params.tcpConnected,
+        connectionState: params.connectionState,
+        lastPacketAt: params.now,
+        ...(params.packetType !== 'ERROR' ? { lastHeartbeatAt: params.now, communicationStatus: 'ONLINE', status: 'ONLINE', missedHeartbeats: 0 } : {}),
+        ...(params.packetType === 'LOGIN' ? { registeredAt: params.now, authenticatedAt: params.now } : {}),
+        ...(isFix ? { lastGpsFixAt: params.now, lastValidPositionAt: params.now, gpsStatus: 'VALID_FIX', lastLatitude: params.lat, lastLongitude: params.lon, lastSpeedKmh: params.speedKmh ?? 0, ...(params.ignition !== undefined ? { lastIgnition: params.ignition } : {}) } : {}),
+        ...(typeof params.gsmSignal === 'number' ? { gsmSignal: params.gsmSignal, cellularStatus: params.gsmSignal > 0 ? 'CONNECTED' : 'NO_SERVICE' } : {}),
+        ...(params.lastError !== undefined ? { lastError: params.lastError, lastErrorAt: params.lastError ? params.now : null } : {}),
+      },
+      create: {
+        tenantId: params.tenantId,
+        deviceId: params.deviceId,
+        tcpConnected: params.tcpConnected,
+        connectionState: params.connectionState,
+        communicationStatus: params.packetType === 'ERROR' ? 'OFFLINE' : 'ONLINE',
+        status: params.packetType === 'ERROR' ? 'OFFLINE' : 'ONLINE',
+        gpsStatus: isFix ? 'VALID_FIX' : 'NEVER_RECEIVED',
+        lastPacketAt: params.now,
+        lastHeartbeatAt: params.packetType === 'ERROR' ? null : params.now,
+        ...(params.packetType === 'LOGIN' ? { registeredAt: params.now, authenticatedAt: params.now } : {}),
+        ...(isFix ? { lastGpsFixAt: params.now, lastValidPositionAt: params.now, lastLatitude: params.lat, lastLongitude: params.lon, lastSpeedKmh: params.speedKmh ?? 0, ...(params.ignition !== undefined ? { lastIgnition: params.ignition } : {}) } : {}),
+        ...(typeof params.gsmSignal === 'number' ? { gsmSignal: params.gsmSignal, cellularStatus: params.gsmSignal > 0 ? 'CONNECTED' : 'NO_SERVICE' } : {}),
+        ...(params.lastError ? { lastError: params.lastError, lastErrorAt: params.now } : {}),
+      },
+    }).catch((err: unknown) => {
+      this.logger.warn(`Heartbeat update failed (${maskImei(params.deviceId)}): ${err instanceof Error ? err.message : String(err)}`);
+    });
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -119,6 +226,8 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
     this.metrics.connectedSockets += 1;
     let buffer = Buffer.alloc(0);
     let sessionImei: string | null = null;
+    let sessionAuthorized = false;
+    let boundDevice: { id: string; tenantId: string } | null = null;
 
     socket.on('data', (chunk) => {
       if (buffer.length + chunk.length > MAX_SOCKET_BUFFER) {
@@ -129,34 +238,83 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
       }
       buffer = Buffer.concat([buffer, chunk]);
 
-      while (buffer.length > 0) {
-        const t0 = performance.now();
-        const res = adapter.decode(buffer, sessionImei);
-        if (res.bytesConsumed === 0) break;
-        buffer = buffer.subarray(res.bytesConsumed);
+      void (async () => {
+        while (buffer.length > 0) {
+          const t0 = performance.now();
+          const res = adapter.decode(buffer, sessionImei);
+          if (res.bytesConsumed === 0) break;
+          buffer = buffer.subarray(res.bytesConsumed);
 
-        if (res.error) {
-          this.metrics.malformedFrames += 1;
-          this.logger.warn(`[${adapter.name}] Malformed frame: ${res.error}`);
-        }
-        if (res.identifiedImei) {
-          if (sessionImei !== res.identifiedImei) {
-            this.logger.log(`[${adapter.name}] IMEI handshake identified: ••••${res.identifiedImei.slice(-4)}`);
+          if (res.error) {
+            this.metrics.malformedFrames += 1;
+            this.logger.warn(`[${adapter.name}] Malformed frame: ${res.error}`);
+            if (boundDevice) {
+              await this.touchHeartbeat({
+                tenantId: boundDevice.tenantId,
+                deviceId: boundDevice.id,
+                now: new Date(),
+                tcpConnected: true,
+                connectionState: 'PROTOCOL_ERROR',
+                packetType: 'ERROR',
+                lastError: `PROTOCOL_ERROR: ${res.error.slice(0, 120)}`,
+              });
+            }
           }
-          sessionImei = res.identifiedImei;
-        }
-        if (res.ack) socket.write(res.ack);
+          if (res.identifiedImei && sessionImei !== res.identifiedImei) {
+            this.logger.log(`[${adapter.name}] IMEI handshake identified: ${maskImei(res.identifiedImei)}`);
+            sessionImei = res.identifiedImei;
+            const auth = await this.resolveAuthorizedDevice(res.identifiedImei);
+            if (auth.ok) {
+              sessionAuthorized = true;
+              boundDevice = { id: auth.device.id, tenantId: auth.device.tenantId };
+              this.liveSockets.set(res.identifiedImei, { socket, protocol: adapter.name, connectedAt: new Date(), lastPacketAt: new Date() });
+              await this.touchHeartbeat({
+                tenantId: auth.device.tenantId,
+                deviceId: auth.device.id,
+                now: new Date(),
+                tcpConnected: true,
+                connectionState: 'AUTHENTICATED',
+                packetType: 'LOGIN',
+                lastError: null,
+              });
+            } else {
+              sessionAuthorized = false;
+              boundDevice = null;
+              this.metrics.authFailures += 1;
+              this.logger.warn(`[${adapter.name}] Denied handshake ${maskImei(res.identifiedImei)}: ${auth.reason}`);
+              // Auth-before-ACK: do NOT send registration/auth success ACK for unknown/ambiguous IMEIs.
+              if (res.ack) continue;
+            }
+          } else if (res.identifiedImei && sessionAuthorized) {
+            const live = this.liveSockets.get(res.identifiedImei);
+            if (live) live.lastPacketAt = new Date();
+          }
 
-        for (const pkt of res.packets) {
-          this.recordLatency(performance.now() - t0);
-          void this.persistNormalizedPacket(pkt);
+          if (res.ack && (sessionAuthorized || !res.identifiedImei)) {
+            socket.write(res.ack);
+          }
+
+          for (const pkt of res.packets) {
+            this.recordLatency(performance.now() - t0);
+            void this.persistNormalizedPacket(pkt);
+          }
         }
-      }
+      })();
     });
 
     socket.on('close', () => {
       this.metrics.connectedSockets = Math.max(0, this.metrics.connectedSockets - 1);
       this.metrics.disconnections += 1;
+      if (sessionImei) {
+        const cur = this.liveSockets.get(sessionImei);
+        if (cur?.socket === socket) this.liveSockets.delete(sessionImei);
+      }
+      if (boundDevice && typeof this.prisma.deviceHeartbeat?.updateMany === 'function') {
+        void this.prisma.deviceHeartbeat.updateMany({
+          where: { deviceId: boundDevice.id },
+          data: { tcpConnected: false },
+        }).catch(() => undefined);
+      }
     });
 
     socket.on('error', () => {
@@ -172,14 +330,15 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
   async persistNormalizedPacket(packet: NormalizedTelemetryPacket) {
     this.metrics.packetsReceived += 1;
     try {
-      const device = await this.prisma.gpsDevice.findFirst({
-        where: { imei: packet.deviceImei },
-        include: { vehicle: { select: { id: true, registrationNumber: true, lastPositionAt: true } } },
-      });
-      if (!device) {
+      const auth = await this.resolveAuthorizedDevice(packet.deviceImei);
+      if (!auth.ok) {
         this.metrics.authFailures += 1;
-        return { accepted: false, reason: 'UNKNOWN_DEVICE' as const };
+        if (auth.reason === 'AMBIGUOUS_IMEI_OWNERSHIP') {
+          this.logger.warn(`Refused packet for ambiguous cross-tenant IMEI ${maskImei(packet.deviceImei)}`);
+        }
+        return { accepted: false, reason: auth.reason };
       }
+      const device = auth.device;
 
       // Always refresh lastCommunicationAt on valid frame (even heartbeat / invalid GPS!)
       await this.prisma.gpsDevice.update({
@@ -187,7 +346,7 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
         data: { lastCommunicationAt: packet.serverReceivedAt, isOnline: true },
       });
 
-      const outcome = this.reliability.evaluate(packet, device.vehicle?.lastPositionAt ?? null);
+      const outcome = this.reliability.evaluate(packet, device.lastPositionAt ?? null);
       if (!outcome.accepted) {
         if (outcome.reason === 'DUPLICATE') this.metrics.duplicatesDropped += 1;
         else this.metrics.packetsInvalid += 1;
@@ -196,6 +355,27 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
 
       this.metrics.packetsValid += 1;
       if (outcome.isOutOfOrder) this.metrics.outOfOrderAccepted += 1;
+
+      const isFix =
+        packet.packetType === 'POSITION' &&
+        packet.gpsValid !== false &&
+        typeof packet.latitude === 'number' &&
+        typeof packet.longitude === 'number';
+      await this.touchHeartbeat({
+        tenantId: device.tenantId,
+        deviceId: device.id,
+        now: packet.serverReceivedAt,
+        tcpConnected: this.liveSockets.has(packet.deviceImei),
+        connectionState: isFix ? 'ONLINE' : packet.packetType === 'LOGIN' ? 'AUTHENTICATED' : 'CONNECTED',
+        packetType: packet.packetType,
+        gpsValid: packet.gpsValid,
+        lat: packet.latitude,
+        lon: packet.longitude,
+        speedKmh: packet.speedKmh,
+        ignition: packet.ignition,
+        gsmSignal: packet.gsmSignal,
+        lastError: null,
+      });
 
       const shouldPersistPosition =
         device.vehicleId &&
@@ -208,7 +388,9 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
         const ingestionSource =
           typeof packet.attributes?.source === 'string' && packet.attributes.source === 'TRACCAR_BRIDGE'
             ? 'TRACCAR_BRIDGE'
-            : 'NATIVE_GATEWAY';
+            : typeof packet.attributes?.source === 'string' && packet.attributes.source === 'SIMULATOR'
+              ? 'SIMULATOR'
+              : 'NATIVE_GATEWAY';
         const positionData = {
           tenantId: device.tenantId,
           gpsDeviceId: device.id,
@@ -220,6 +402,7 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
           course: packet.heading ?? 0,
           ignition: Boolean(packet.ignition),
           valid: packet.gpsValid !== false,
+          dataSource: ingestionSource === 'SIMULATOR' ? 'SIMULATOR' : 'LIVE',
           attributes: {
             ...packet.attributes,
             source: ingestionSource,
@@ -236,9 +419,10 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
         const outboxPayload = {
           deviceId: device.id,
           vehicleId: device.vehicleId,
-          imei: packet.deviceImei,
-          registrationNumber: device.vehicle?.registrationNumber ?? undefined,
+          imei: maskImei(packet.deviceImei),
+          registrationNumber: device.registrationNumber ?? undefined,
           source: ingestionSource,
+          dataSource: ingestionSource === 'SIMULATOR' ? 'SIMULATOR' : 'LIVE',
           latitude: packet.latitude ?? 0,
           longitude: packet.longitude ?? 0,
           heading: packet.heading ?? 0,
@@ -324,13 +508,15 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
   }
 
   getProtocols() {
-    return [
-      { name: 'teltonika', aliases: [], version: 'Codec 8 / 8E', transport: 'TCP', defaultPort: 5027, devPort: Number(process.env.GATEWAY_TELTONIKA_PORT ?? 6027), crc: 'CRC-16/IBM', models: ['FMB920', 'FMB140', 'FMC130', 'FTM927', 'FMM920', 'FMC920', 'FTC961'], status: 'NATIVE_ADAPTER' },
-      { name: 'gt06', aliases: ['concox'], version: 'GT06 (0x01/0x12/0x13/0x22)', transport: 'TCP', defaultPort: 5023, devPort: Number(process.env.GATEWAY_GT06_PORT ?? process.env.GATEWAY_CONCOX_PORT ?? 6023), crc: 'CRC-ITU (X.25)', models: ['GT06', 'JM-LL01', 'CRX1', 'JV200'], status: 'NATIVE_ADAPTER' },
-      { name: 'jt808', aliases: ['huabao', 'jt/t808'], version: 'JT/T 808 (2013/2019: 0x0100/0x0002/0x0200/0x0212)', transport: 'TCP', defaultPort: 5015, devPort: Number(process.env.GATEWAY_JT808_PORT ?? 6015), crc: 'XOR-8', models: ['JT/T 808-2013', 'JT/T 808-2019', 'NL01 (UNVERIFIED)', 'NL02 (UNVERIFIED)'], status: 'NATIVE_ADAPTER' },
-      { name: 'osmand', aliases: ['fp-http'], version: 'HTTP v1 (Query / JSON)', transport: 'HTTP', defaultPort: 5055, devPort: Number(process.env.PORT ?? 3011), crc: 'HTTPS/TLS', models: ['Smartphones', 'HTTP Trackers', 'Dev Simulator'], status: 'NATIVE_ADAPTER' },
-      { name: 'traccar-bridge', aliases: [], version: '6.18.1 (Apache 2.0)', transport: 'TCP/UDP/HTTP', defaultPort: 5000, devPort: 8082, crc: 'Per protocol', models: ['269 Protocol Classes (GL200, CalAmp, Ruptela, JT808, H02, etc.)'], status: 'HYBRID_EXTERNAL' },
-    ];
+    return this.adapterRegistry.listRegisteredDecoders().map((d) => ({
+      name: d.key,
+      aliases: d.aliases,
+      version: d.packetFormat,
+      transport: d.transport,
+      defaultPort: d.defaultPublicPort,
+      models: d.supportedModels,
+      status: d.engine === 'NATIVE' ? 'NATIVE_ADAPTER' : 'HYBRID_EXTERNAL',
+    }));
   }
 
   async getDeviceStatuses(tenantId: string) {
@@ -445,7 +631,7 @@ export class GatewayController {
 @Module({
   imports: [AlertsModule, forwardRef(() => RealtimeModule)],
   controllers: [GatewayController],
-  providers: [GatewayService, OutboxWorkerService],
-  exports: [GatewayService, OutboxWorkerService],
+  providers: [ProtocolAdapterRegistry, GatewayService, OutboxWorkerService],
+  exports: [ProtocolAdapterRegistry, GatewayService, OutboxWorkerService],
 })
 export class GatewayModule {}

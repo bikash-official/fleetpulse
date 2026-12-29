@@ -54,10 +54,10 @@ export default function MaintenancePage() {
   };
 
   return (
-    <AppShell title="AI Predictive Maintenance" subtitle="Heuristic-v1 risk scoring from odometer, service intervals, and fault codes (ML v2 requires 12+ mo failure history)">
+    <AppShell title="Maintenance" subtitle="Upcoming service reminders, work orders, and risk checks">
       <ResourceStatusBanner resources={[predsRes, schedulesRes, recordsRes]} />
       <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
-        <strong>Model Transparency:</strong> Predictions below use <code>heuristic-v1</code> rules. Real ML survival modeling activates after 12+ months of historical repair telemetry.
+        <strong>Note:</strong> Predictions below use simple rules (<code>heuristic-v1</code>). More advanced forecasts unlock after 12+ months of repair data.
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

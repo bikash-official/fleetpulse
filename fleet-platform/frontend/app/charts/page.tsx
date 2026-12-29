@@ -145,7 +145,7 @@ export default function ChartsPage() {
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="3. Data Frequency" subtitle="Telemetry ping intervals" csvName="data-frequency" rows={freq?.data ?? []}>
+        <ChartCard title="3. Data Frequency" subtitle="Tracker update intervals" csvName="data-frequency" rows={freq?.data ?? []}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={freq?.data ?? []}>
               <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.4} />

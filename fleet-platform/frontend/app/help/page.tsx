@@ -25,8 +25,8 @@ const TELEMETRY_HOST =
 
 const FAQS = [
   {
-    q: "How do I pair a new GPS tracker?",
-    a: "Open Pair Device (/pair-device) for the guided 5-step pairing wizard (IMEI, tracker model, SIM card, vehicle, and live verification), or use Device Onboarding (/onboarding) to assign an installer and download the QR setup card.",
+    q: "How do I add a new GPS tracker?",
+    a: "Open Add Tracker (/pair-device) for the guided 5-step setup (IMEI, tracker model, SIM card, vehicle, and live check), or use Tracker Setup (/onboarding) to assign an installer and download the QR setup card.",
   },
   {
     q: "Which TCP/UDP ports do hardware GPS devices use?",
@@ -46,7 +46,7 @@ const FAQS = [
   },
   {
     q: "How do I restart the interactive product tour?",
-    a: "Click 'Take Tour Again' below to re-launch the guided 4-step setup tour (Vehicles, Pair Device, Geofences, Alerts) from your Dashboard.",
+    a: "Click 'Take Tour Again' below to re-launch the guided 4-step setup tour (Vehicles, Add Tracker, Geofences, Alerts) from your Dashboard.",
   },
 ];
 
@@ -167,7 +167,7 @@ export default function HelpCenterPage() {
         </div>
         <div className="fp-card p-5 text-xs">
           <BookOpen className="h-5 w-5 text-[#f59e0b]" aria-hidden="true" />
-          <h3 className="mt-2 font-bold">Telemetry Host &amp; Chat</h3>
+          <h3 className="mt-2 font-bold">Server Address &amp; Support</h3>
           <p className="mt-1 text-slate-600 dark:text-slate-300">
             Tracker host:{" "}
             <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] dark:bg-[#10213A]">

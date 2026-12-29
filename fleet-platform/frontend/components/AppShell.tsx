@@ -18,6 +18,7 @@ import {
 } from "@/lib/roles";
 import { BottomNav } from "./BottomNav";
 import { CommandPalette } from "./CommandPalette";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { IconSidebar } from "./IconSidebar";
 import { OfflineBanner } from "./OfflineBanner";
 import { OnboardingWizard } from "./OnboardingWizard";
@@ -72,9 +73,9 @@ export function AppShell({
       >
         Skip to main content
       </a>
-      <OfflineBanner />
       <IconSidebar />
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <OfflineBanner />
         {showPreviewBanner && (
           <div
             role="status"
@@ -106,12 +107,12 @@ export function AppShell({
           </main>
         ) : fullBleed ? (
           <main id="main-content" className="fp-no-pull-refresh flex min-h-0 flex-1 flex-col overflow-hidden pb-16 md:pb-0">
-            {children}
+            <ErrorBoundary key={pathname}>{children}</ErrorBoundary>
           </main>
         ) : (
           <main id="main-content" className="flex-1 overflow-y-auto">
             <div className="mx-auto w-full max-w-[1440px] space-y-6 p-4 pb-24 sm:p-6 md:pb-6">
-              {children}
+              <ErrorBoundary key={pathname}>{children}</ErrorBoundary>
             </div>
           </main>
         )}

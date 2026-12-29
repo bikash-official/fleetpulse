@@ -1,13 +1,13 @@
 {
-  "name": "FleetPulse Telematics",
+  "name": "FleetPulse",
   "short_name": "FleetPulse",
   "description": "Multi-tenant GPS fleet telematics, live tracking, EV BMS, DVIR inspections, and NHVR E-Log compliance.",
-  "theme_color": "#0B1E3B",
+  "theme_color": "#2563eb",
   "background_color": "#ffffff",
   "display": "standalone",
   "orientation": "any",
   "scope": "/",
-  "start_url": "/?source=pwa",
+  "start_url": "/",
   "id": "au.com.fleetpulse.telematics",
   "categories": ["business", "navigation", "productivity"],
   "icons": [

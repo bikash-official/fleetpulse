@@ -2102,7 +2102,7 @@ export function SettingsWorkspace({ initialTab = "general" }: { initialTab?: Set
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
                   <div>
                     <div className="font-semibold text-slate-900">Guided Setup Tour</div>
-                    <div className="text-slate-600">Replay the 4-step walkthrough (Vehicles, Pair Device, Geofence, Alerts)</div>
+                    <div className="text-slate-600">Replay the 4-step walkthrough (Vehicles, Add Tracker, Geofence, Alerts)</div>
                   </div>
                   <button
                     type="button"

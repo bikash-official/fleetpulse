@@ -29,7 +29,7 @@ export interface DashboardLayoutDto {
 }
 
 export const WIDGET_CATALOG: Array<{ id: string; label: string; category: string }> = [
-  { id: "OBJECT_AVAILABILITY", label: "Object Availability", category: "KPI" },
+  { id: "OBJECT_AVAILABILITY", label: "Fleet Status", category: "KPI" },
   { id: "FLEET_STATUS", label: "Fleet Status Breakdown", category: "KPI" },
   { id: "IMMOBILIZE_STATUS", label: "Immobilize Status", category: "Security" },
   { id: "DATA_FREQUENCY", label: "Data Frequency", category: "Telemetry" },

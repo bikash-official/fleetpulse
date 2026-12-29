@@ -10,6 +10,8 @@ import {
   Query,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { maskImei } from '../common/imei.js';
+import { maskIccid } from '../common/secret-box.js';
 import { TenantId } from '../common/tenant.decorator.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { PositionsWsService } from '../realtime/positions-ws.service.js';
@@ -17,6 +19,7 @@ import { RealtimeModule } from '../realtime/realtime.module.js';
 import { RedisService } from '../redis/redis.service.js';
 import {
   evaluateCanonicalDeviceStatus,
+  resolveConnectionLifecycleState,
   type CommunicationStatus,
   type DeviceProfile,
 } from './canonical-device-status.js';
@@ -101,6 +104,14 @@ export class DeviceStatusService implements OnModuleInit, OnModuleDestroy {
       where: { tenantId },
       include: {
         heartbeat: true,
+        deviceModel: {
+          select: {
+            heartbeatIntervalSec: true,
+            defaultReportingIntervalSec: true,
+            offlineThresholdSec: true,
+            gpsStaleThresholdSec: true,
+          },
+        },
         vehicle: { select: { lastPositionAt: true, registrationNumber: true } },
       },
     });
@@ -110,7 +121,13 @@ export class DeviceStatusService implements OnModuleInit, OnModuleDestroy {
 
     for (const d of devices) {
       const profile = (d.heartbeat?.deviceProfile as DeviceProfile | undefined) ?? 'CONTINUOUS';
-      const expected = d.heartbeat?.expectedIntervalSec ?? (profile === 'SLEEPING_ASSET' ? 43_200 : 180);
+      const expected =
+        d.deviceModel?.heartbeatIntervalSec ??
+        d.heartbeat?.expectedIntervalSec ??
+        (profile === 'SLEEPING_ASSET' ? 43_200 : 180);
+      const reporting = d.deviceModel?.defaultReportingIntervalSec ?? d.heartbeat?.reportingIntervalSec ?? 60;
+      const gpsStale = d.deviceModel?.gpsStaleThresholdSec ?? d.heartbeat?.gpsStaleThresholdSec ?? 300;
+      const offlineThreshold = d.deviceModel?.offlineThresholdSec ?? null;
       const lastHb = d.lastCommunicationAt ?? d.heartbeat?.lastHeartbeatAt ?? null;
       const lastPos = d.vehicle?.lastPositionAt ?? d.heartbeat?.lastValidPositionAt ?? null;
 
@@ -118,16 +135,31 @@ export class DeviceStatusService implements OnModuleInit, OnModuleDestroy {
         lastHeartbeatAt: lastHb,
         lastValidPositionAt: lastPos,
         expectedIntervalSec: expected,
-        reportingIntervalSec: d.heartbeat?.reportingIntervalSec ?? 60,
-        gpsStaleThresholdSec: d.heartbeat?.gpsStaleThresholdSec ?? 300,
+        reportingIntervalSec: reporting,
+        offlineThresholdSec: offlineThreshold,
+        gpsStaleThresholdSec: gpsStale,
         deviceProfile: profile,
         batteryPct: d.heartbeat?.batteryPct ?? null,
+        gsmSignal: d.heartbeat?.gsmSignal ?? null,
         nowMs,
+      });
+
+      const nextConnectionState = resolveConnectionLifecycleState({
+        hasModelAndProtocol: Boolean(d.protocol && (d.modelId || d.model)),
+        tcpConnected: Boolean(d.heartbeat?.tcpConnected && canonical.communication === 'ONLINE'),
+        registeredAt: d.heartbeat?.registeredAt ?? null,
+        authenticatedAt: d.heartbeat?.authenticatedAt ?? null,
+        lastPacketAt: d.heartbeat?.lastPacketAt ?? lastHb,
+        lastGpsFixAt: d.heartbeat?.lastGpsFixAt ?? lastPos,
+        lastError: d.heartbeat?.lastError ?? null,
+        communication: canonical.communication,
+        gps: canonical.gps,
       });
 
       const changed =
         !d.heartbeat ||
         d.heartbeat.communicationStatus !== canonical.communication ||
+        d.heartbeat.connectionState !== nextConnectionState ||
         d.heartbeat.gpsStatus !== canonical.gps ||
         d.heartbeat.powerStatus !== canonical.power ||
         d.heartbeat.cellularStatus !== canonical.cellular ||
@@ -140,9 +172,13 @@ export class DeviceStatusService implements OnModuleInit, OnModuleDestroy {
           update: {
             lastHeartbeatAt: lastHb,
             lastValidPositionAt: lastPos,
+            expectedIntervalSec: expected,
+            reportingIntervalSec: reporting,
+            gpsStaleThresholdSec: gpsStale,
             missedHeartbeats: canonical.missedHeartbeats,
-            tcpConnected: canonical.communication === 'ONLINE',
+            tcpConnected: Boolean(d.heartbeat?.tcpConnected && canonical.communication === 'ONLINE'),
             status: canonical.communication,
+            connectionState: nextConnectionState,
             communicationStatus: canonical.communication,
             gpsStatus: canonical.gps,
             powerStatus: canonical.power,
@@ -152,18 +188,27 @@ export class DeviceStatusService implements OnModuleInit, OnModuleDestroy {
             tenantId,
             deviceId: d.id,
             expectedIntervalSec: expected,
+            reportingIntervalSec: reporting,
+            gpsStaleThresholdSec: gpsStale,
             deviceProfile: profile,
             lastHeartbeatAt: lastHb,
             lastValidPositionAt: lastPos,
             missedHeartbeats: canonical.missedHeartbeats,
-            tcpConnected: canonical.communication === 'ONLINE',
+            tcpConnected: false,
             status: canonical.communication,
+            connectionState: nextConnectionState,
             communicationStatus: canonical.communication,
             gpsStatus: canonical.gps,
             powerStatus: canonical.power,
             cellularStatus: canonical.cellular,
           },
         });
+        if (canonical.communication === 'OFFLINE' && d.isOnline) {
+          await this.prisma.gpsDevice.update({
+            where: { id: d.id },
+            data: { isOnline: false },
+          });
+        }
         updated += 1;
 
         if (d.heartbeat && previousStatus !== canonical.communication) {
@@ -171,7 +216,7 @@ export class DeviceStatusService implements OnModuleInit, OnModuleDestroy {
           await this.wsService.publishDeviceStatus({
             tenantId,
             deviceId: d.id,
-            imei: d.imei,
+            imei: maskImei(d.imei),
             registrationNumber: d.vehicle?.registrationNumber ?? null,
             previousStatus,
             status: canonical.communication,
@@ -278,18 +323,32 @@ export class DeviceStatusService implements OnModuleInit, OnModuleDestroy {
       total,
       items: rows.map((r) => ({
         deviceId: r.deviceId,
-        imei: r.device.imei,
+        imei: maskImei(r.device.imei),
+        imeiMasked: maskImei(r.device.imei),
         model: r.device.model ?? 'Unknown',
         protocol: r.device.protocol,
         registrationNumber: r.device.vehicle?.registrationNumber ?? 'UNASSIGNED',
         branchName: r.device.vehicle?.branchName ?? '—',
         status: r.communicationStatus,
+        connectionState: r.connectionState,
         dimensions: {
           communication: r.communicationStatus,
           gps: r.gpsStatus,
           power: r.powerStatus,
           cellular: r.cellularStatus,
         },
+        tcpConnected: r.tcpConnected,
+        registeredAt: r.registeredAt?.toISOString() ?? null,
+        authenticatedAt: r.authenticatedAt?.toISOString() ?? null,
+        lastPacketAt: r.lastPacketAt?.toISOString() ?? null,
+        lastGpsFixAt: r.lastGpsFixAt?.toISOString() ?? null,
+        lastLatitude: r.lastLatitude,
+        lastLongitude: r.lastLongitude,
+        lastSpeedKmh: r.lastSpeedKmh,
+        lastIgnition: r.lastIgnition,
+        gsmSignal: r.gsmSignal,
+        lastError: r.lastError,
+        lastErrorAt: r.lastErrorAt?.toISOString() ?? null,
         deviceProfile: r.deviceProfile,
         expectedIntervalSec: r.expectedIntervalSec,
         reportingIntervalSec: r.reportingIntervalSec,
@@ -300,10 +359,14 @@ export class DeviceStatusService implements OnModuleInit, OnModuleDestroy {
         lastValidPositionAt: r.lastValidPositionAt?.toISOString() ?? null,
         missedHeartbeats: r.missedHeartbeats,
         batteryPct: r.batteryPct,
-        tcpConnected: r.tcpConnected,
         isFaulty: r.device.isFaulty,
         dataSource: r.dataSource,
-        sim: r.device.simCards[0] ?? null,
+        sim: r.device.simCards[0]
+          ? {
+              ...r.device.simCards[0],
+              iccid: maskIccid(r.device.simCards[0].iccid),
+            }
+          : null,
       })),
     };
   }

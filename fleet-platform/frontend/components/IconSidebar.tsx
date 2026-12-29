@@ -5,14 +5,12 @@ import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Activity,
-  BarChart3,
   Pin,
   PinOff,
   ShieldCheck,
   X,
 } from "lucide-react";
 import {
-  BACKOFFICE_NAVIGATION_MODULES,
   getStoredUserRoleServerSnapshot,
   getStoredUserRoleSnapshot,
   getViewModeServerSnapshot,
@@ -21,10 +19,8 @@ import {
   subscribeStoredUserRole,
   subscribeViewMode,
   type NavModule,
-  type NavSubItem,
 } from "@/lib/navigation";
 import {
-  getEffectiveRole,
   getViewAsServerSnapshot,
   getViewAsSnapshot,
   subscribeViewAs,
@@ -33,32 +29,6 @@ import {
 const PIN_STORAGE_KEY = "fleetpulse_icon_sidebar_pinned";
 const OPEN_ID_STORAGE_KEY = "fleetpulse_icon_sidebar_open_id";
 const RAIL_SCROLL_KEY = "fleetpulse_icon_sidebar_scroll";
-
-function buildBackOfficeChildren(): NavSubItem[] {
-  const items: NavSubItem[] = [];
-  const seen = new Set<string>();
-  for (const mod of BACKOFFICE_NAVIGATION_MODULES) {
-    if (!seen.has(mod.href)) {
-      seen.add(mod.href);
-      items.push({
-        label: mod.label === "Dashboard" ? "Overview" : mod.label,
-        href: mod.href,
-        icon: mod.icon,
-        iconColor: mod.iconColor,
-        railIconColor: mod.railIconColor,
-      });
-    }
-    for (const child of mod.children ?? []) {
-      if (!seen.has(child.href)) {
-        seen.add(child.href);
-        items.push(child);
-      }
-    }
-  }
-  return items;
-}
-
-const BACKOFFICE_SUBITEMS = buildBackOfficeChildren();
 
 function readPinned(): boolean {
   if (typeof window === "undefined") return false;
@@ -158,39 +128,10 @@ export function IconSidebar() {
     };
   }, []);
 
-  const effectiveRole = role ? getEffectiveRole(role, viewAsCustomer) : null;
-  const isSimple =
-    viewMode === "CUSTOMER_SIMPLE" ||
-    (!viewMode && Boolean(effectiveRole) && ["MANAGER", "DRIVER"].includes(effectiveRole ?? ""));
-
-  const railModules: NavModule[] = useMemo(() => {
-    const base = getVisibleNavigationModules(role, viewMode, viewAsCustomer).map((mod) =>
-      mod.id === "admin"
-        ? {
-            ...mod,
-            label: "Super Admin",
-            children: BACKOFFICE_SUBITEMS,
-          }
-        : mod,
-    );
-    if (isSimple) return base;
-
-    // Insert dedicated Charts shortcut icon directly after Reports for compact parity
-    const reportsIdx = base.findIndex((m) => m.id === "reports");
-    if (reportsIdx >= 0 && !base.some((m) => m.id === "charts-shortcut")) {
-      const chartsMod: NavModule = {
-        id: "charts-shortcut",
-        label: "Charts",
-        href: "/charts",
-        icon: BarChart3,
-        iconColor: "text-indigo-500",
-        railIconColor: "text-indigo-400",
-        group: "analytics",
-      };
-      return [...base.slice(0, reportsIdx + 1), chartsMod, ...base.slice(reportsIdx + 1)];
-    }
-    return base;
-  }, [isSimple, role, viewMode, viewAsCustomer]);
+  const railModules: NavModule[] = useMemo(
+    () => getVisibleNavigationModules(role, viewMode, viewAsCustomer),
+    [role, viewMode, viewAsCustomer],
+  );
 
   const isRouteActive = (href: string, exactOnly = false) => {
     if (href === "/dashboard" && pathname === "/") return true;
@@ -200,11 +141,8 @@ export function IconSidebar() {
   };
 
   const isModuleActive = (mod: NavModule) => {
-    if (mod.id === "admin") {
-      return pathname === "/admin" || pathname.startsWith("/admin/");
-    }
-    if (mod.id === "charts-shortcut") {
-      return pathname === "/charts";
+    if (mod.id === "settings" && (pathname === "/admin" || pathname.startsWith("/admin/"))) {
+      return true;
     }
     if (mod.children && mod.children.length > 0) {
       return isRouteActive(mod.href, true) || mod.children.some((c) => isRouteActive(c.href, c.href === mod.href));
@@ -311,12 +249,12 @@ export function IconSidebar() {
               setHoveredTooltip({ label: mod.label, top: rect.top + rect.height / 2 });
             };
 
-            const baseClasses = `group relative flex h-11 w-11 items-center justify-center rounded-xl transition-all duration-200 ease-in-out cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] ${
+            const baseClasses = `group relative flex h-11 w-11 items-center justify-center rounded-xl transition-colors duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] ${
               active || isOpen
-                ? "bg-[#142C52] shadow-[0_0_16px_rgba(56,189,248,0.22)] ring-1 ring-inset ring-sky-400/30"
+                ? "bg-[#16335F]"
                 : "hover:bg-[#112749]"
             }`;
-            const iconClass = `h-5 w-5 transition-transform duration-150 group-hover:scale-105 ${
+            const iconClass = `h-5 w-5 ${
               mod.railIconColor ?? (active || isOpen ? "text-[#38BDF8]" : "text-slate-300")
             }`;
 
@@ -466,43 +404,51 @@ export function IconSidebar() {
             </div>
 
             <div className="fp-dark-scroll flex-1 space-y-0.5 overflow-y-auto px-2.5 py-3">
-              {activeFlyoutMod.children?.map((child) => {
+              {activeFlyoutMod.children?.map((child, idx, arr) => {
                 const ChildIcon = child.icon;
                 const activeChild = pathname === child.href;
+                const prevSection = idx > 0 ? arr[idx - 1]?.section : undefined;
+                const showSectionHeader = Boolean(child.section && child.section !== prevSection);
                 return (
-                  <Link
-                    key={child.href}
-                    href={child.href}
-                    scroll={false}
-                    aria-current={activeChild ? "page" : undefined}
-                    onClick={() => {
-                      if (!pinned && window.innerWidth < 1024) {
-                        setOpenId(null);
-                      }
-                    }}
-                    className={`group flex items-start gap-2.5 rounded-lg px-2.5 py-2 text-xs transition-colors ${
-                      activeChild
-                        ? "bg-[#1D4ED8] font-semibold text-white shadow-sm"
-                        : "text-slate-200 hover:bg-[#14305B] hover:text-white"
-                    }`}
-                  >
-                    <ChildIcon
-                      className={`mt-0.5 h-3.5 w-3.5 shrink-0 transition-transform duration-150 group-hover:scale-105 ${
+                  <div key={child.href}>
+                    {showSectionHeader && (
+                      <div className={`${idx > 0 ? "mt-3 border-t border-[#16335F] pt-2.5" : "mb-1"} px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400`}>
+                        {child.section}
+                      </div>
+                    )}
+                    <Link
+                      href={child.href}
+                      scroll={false}
+                      aria-current={activeChild ? "page" : undefined}
+                      onClick={() => {
+                        if (!pinned && window.innerWidth < 1024) {
+                          setOpenId(null);
+                        }
+                      }}
+                      className={`group flex items-start gap-2.5 rounded-lg px-2.5 py-2 text-xs transition-colors ${
                         activeChild
-                          ? "text-white"
-                          : (child.railIconColor ?? activeFlyoutMod.railIconColor ?? "text-slate-300")
+                          ? "bg-[#1D4ED8] font-semibold text-white"
+                          : "text-slate-200 hover:bg-[#14305B] hover:text-white"
                       }`}
-                      aria-hidden="true"
-                    />
-                    <div className="min-w-0">
-                      <div className="truncate font-medium">{child.label}</div>
-                      {child.description && (
-                        <div className={`truncate text-[10px] ${activeChild ? "text-sky-100" : "text-slate-400"}`}>
-                          {child.description}
-                        </div>
-                      )}
-                    </div>
-                  </Link>
+                    >
+                      <ChildIcon
+                        className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                          activeChild
+                            ? "text-white"
+                            : (child.railIconColor ?? activeFlyoutMod.railIconColor ?? "text-slate-300")
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate font-medium">{child.label}</div>
+                        {child.description && (
+                          <div className={`truncate text-[10px] ${activeChild ? "text-sky-100" : "text-slate-400"}`}>
+                            {child.description}
+                          </div>
+                        )}
+                      </div>
+                    </Link>
+                  </div>
                 );
               })}
             </div>

@@ -7,6 +7,7 @@ import { AlertTriangle, Check, Copy, Radio, Wifi } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { PrivacyLockBadge } from "@/components/PrivacyLockBadge";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { VehicleTypeSearchSelect } from "@/components/VehicleTypeSearchSelect";
 import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
 import {
   getStoredUserRoleServerSnapshot,
@@ -99,6 +100,7 @@ export default function PairDevicePage() {
   const [model, setModel] = useState("FMC130");
   const [simIccid, setSimIccid] = useState("");
   const [vehicleId, setVehicleId] = useState("");
+  const [vehicleType, setVehicleType] = useState<string>("CAR");
   const [result, setResult] = useState<PairResult | null>(null);
   const [onlineState, setOnlineState] = useState<boolean | null>(null);
   const [copied, setCopied] = useState(false);
@@ -249,6 +251,12 @@ export default function PairDevicePage() {
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error((body as { message?: string }).message ?? `HTTP ${res.status}`);
+      // Best-effort update of selected vehicle type for Live Map icon rendering
+      await fetch(`${API_BASE_URL}/api/vehicles/${vehicleId}/workspace`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ profile: { vehicleType: vehicleType || "UNKNOWN" } }),
+      }).catch(() => undefined);
       setResult(body as PairResult);
       setStep(5);
     } catch (e) {
@@ -264,14 +272,14 @@ export default function PairDevicePage() {
 
   return (
     <AppShell
-      title="Pair GPS Device"
+      title="Add Tracker"
       subtitle={
         isRegistryViewer
-          ? "5-step atomic pairing wizard backed by the live FleetPulse registry"
-          : "Guided 5-step wizard to pair a GPS tracker with your vehicle"
+          ? "5-step guided setup to link a GPS tracker to a vehicle"
+          : "Simple 5-step guide to connect a GPS tracker to your vehicle"
       }
     >
-      <PageHeader breadcrumbs={[{ label: "Vehicles", href: "/vehicles" }, { label: "Pair Device" }]} title="Pair Device Wizard" />
+      <PageHeader breadcrumbs={[{ label: "Vehicles", href: "/vehicles" }, { label: "Add Tracker" }]} title="Add Tracker" />
 
       <div className="flex flex-wrap gap-2 text-xs">
         {stepLabels.map((lbl, idx) => (
@@ -446,6 +454,7 @@ export default function PairDevicePage() {
                 {(grid?.rows ?? []).map((v) => <option key={v.id} value={v.id}>{v.PlateNumber} — {v.VehicleName}</option>)}
               </select>
             </label>
+            <VehicleTypeSearchSelect value={vehicleType} onChange={setVehicleType} label="Vehicle Type (Map Icon)" />
             <div className="flex gap-2">
               <button type="button" onClick={() => setStep(3)} className="rounded-lg border px-4 py-2 font-semibold cursor-pointer">← Back</button>
               <button type="button" disabled={busy || !vehicleId} onClick={() => void submitPair()} className="rounded-lg bg-[#1D4ED8] px-5 py-2 font-bold text-white disabled:opacity-40 cursor-pointer">
@@ -522,7 +531,7 @@ export default function PairDevicePage() {
                     {checkingOnline ? "Checking..." : "Verify Device Online"}
                   </button>
                   <Link href={`/vehicles/${result.vehicleId}`} className="rounded-lg bg-[#0B1E3B] px-3 py-1.5 font-semibold text-white">Open Workspace</Link>
-                  <Link href="/tracking" className="rounded-lg border px-3 py-1.5 font-semibold">Live Tracking</Link>
+                  <Link href="/tracking" className="rounded-lg border px-3 py-1.5 font-semibold">Live Map</Link>
                 </div>
               </div>
             </div>

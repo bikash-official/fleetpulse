@@ -1,3 +1,5 @@
+import { reportBackendConnectivity } from "./connectivity";
+
 export type VehicleStatus =
   | "RUNNING"
   | "IDLE"
@@ -37,6 +39,7 @@ export interface TrackingVehicle {
   make: string | null;
   model: string | null;
   year?: number | null;
+  vehicleType?: string | null;
   vin?: string | null;
   fuelType?: string;
   isEv?: boolean;
@@ -66,6 +69,8 @@ export interface TrackingVehicle {
   latitude: number;
   longitude: number;
   lastPositionAt: string | null;
+  dataSource?: string;
+  gpsStaleThresholdSec?: number;
 }
 
 export const API_BASE_URL =
@@ -136,20 +141,38 @@ export async function fetchWithAuthRetry(
     return headers;
   };
 
-  let res = await fetch(`${API_BASE_URL}${path}`, {
-    ...init,
-    headers: buildHeaders(),
-    cache: init.cache ?? "no-store",
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers: buildHeaders(),
+      cache: init.cache ?? "no-store",
+    });
+    if (res.status === 503) {
+      const probe = (await res.clone().json().catch(() => null)) as { offline?: boolean; error?: string } | null;
+      reportBackendConnectivity(!(probe?.offline === true || probe?.error === "BACKEND_UNREACHABLE"));
+    } else {
+      reportBackendConnectivity(true);
+    }
+  } catch (err) {
+    reportBackendConnectivity(false);
+    throw err;
+  }
 
   if (res.status === 401 && typeof window !== "undefined") {
     const renewed = await refreshAccessToken();
     if (renewed) {
-      res = await fetch(`${API_BASE_URL}${path}`, {
-        ...init,
-        headers: buildHeaders(),
-        cache: init.cache ?? "no-store",
-      });
+      try {
+        res = await fetch(`${API_BASE_URL}${path}`, {
+          ...init,
+          headers: buildHeaders(),
+          cache: init.cache ?? "no-store",
+        });
+        reportBackendConnectivity(true);
+      } catch (err) {
+        reportBackendConnectivity(false);
+        throw err;
+      }
     }
   }
 

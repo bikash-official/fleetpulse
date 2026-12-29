@@ -44,3 +44,18 @@ FROM users
 WHERE email IN ('super@fleetpulse.com.au', 'admin@fleetpulse.com.au', 'dispatch@fleetpulse.com.au')
 ORDER BY role, email;
 ```
+
+---
+
+## Disposable QA Sandbox Accounts (`fleetpulse_phase2_disposable` ONLY)
+
+> **Never present in `fleetdb`.** Used only for local isolated testing against `fleetpulse_phase2_disposable`:
+
+| Persona | Email | Role | Purpose |
+| --- | --- | --- | --- |
+| **Disposable Super Admin** | `super@fleetpulse.test` | `SUPER_ADMIN` | Local `fleetpulse_phase2_disposable` admin & `/onboarding` QA (dev password `FleetPulse!2026`). |
+| **Disposable Customer Owner** | `owner@fleetpulse.test` | `OWNER` | Local `CUSTOMER_SIMPLE` vehicle emoji & RBAC QA (dev password `FleetPulse!2026`). |
+| **Isolation Tenant A** | `brother@acme.test` | `OWNER` | Created via **Create Customer** form for two-tenant isolation QA (sees only Acme vehicle). |
+| **Isolation Tenant B** | `sister@beta.test` | `OWNER` | Created via **Create Customer** form for two-tenant isolation QA (sees only Beta vehicle). |
+
+See [CREATE_CUSTOMER.md](CREATE_CUSTOMER.md) for the exact onboarding workflow.

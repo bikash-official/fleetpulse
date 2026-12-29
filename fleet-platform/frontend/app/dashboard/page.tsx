@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import useSWR from "swr";
 import {
   Bar,
@@ -20,15 +20,15 @@ import {
 import {
   AlertTriangle,
   BarChart3,
+  BellRing,
   Calendar,
   Clock,
   Database,
   Lock,
-  MapPin,
+  Map as MapIcon,
   PauseCircle,
   PlayCircle,
   RefreshCw,
-  ShieldAlert,
   Square,
   Truck,
   WifiOff,
@@ -41,7 +41,9 @@ import { ErrorState } from "@/components/ErrorState";
 import { FleetHealthCard } from "@/components/FleetHealthCard";
 import { LoadingSkeleton } from "@/components/LoadingSkeleton";
 import { MultiDashboardBar } from "@/components/MultiDashboardBar";
+import { CardSkeleton } from "@/components/Skeleton";
 import { Breadcrumbs } from "@/components/ui/Breadcrumbs";
+import { useIsOffline } from "@/lib/connectivity";
 import {
   getStoredUserRoleServerSnapshot,
   getStoredUserRoleSnapshot,
@@ -84,10 +86,17 @@ const DONUT_COLORS = [
 
 export default function DashboardPage() {
   const router = useRouter();
+  const isOffline = useIsOffline();
   const [mode, setMode] = useState<DataMode>("live");
   const [dateWindow, setDateWindow] = useState<"today" | "7d" | "30d">("today");
   const [seeding, setSeeding] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [graceElapsed, setGraceElapsed] = useState(false);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setGraceElapsed(true), 500);
+    return () => window.clearTimeout(t);
+  }, []);
   const rawRole = useSyncExternalStore(
     subscribeStoredUserRole,
     getStoredUserRoleSnapshot,
@@ -134,6 +143,8 @@ export default function DashboardPage() {
   const isAuthError = allChartErrors.some(
     (err) => err instanceof ApiHttpError && err.status === 401,
   );
+  const isInitialMetricsLoad =
+    mode === "live" && !liveMetrics && !metricsError && !isAuthError;
   const chartOfflineError = allChartErrors.find(Boolean);
 
   const handleSeedFullFleet = async () => {
@@ -144,7 +155,7 @@ export default function DashboardPage() {
       await mutateMetrics();
       setMode("live");
       setFeedback(
-        `Seeded ${result.seededVehicles} vehicles and full business telemetry into PostgreSQL.`,
+        `Seeded ${result.seededVehicles} vehicles and fleet data into PostgreSQL.`,
       );
     } catch {
       setFeedback("Backend API offline. Ensure NestJS is running to seed tenant data.");
@@ -175,7 +186,7 @@ export default function DashboardPage() {
   const maxInactiveBucket = Math.max(1, ...inactiveBuckets.map((b) => b.count));
 
   const fleetStatusCards = [
-    { label: "Total Objects", count: metrics.totalVehicles, color: "#1D4ED8", icon: Truck, iconClass: "text-slate-700 dark:text-slate-200", subtitle: "Registered fleet" },
+    { label: "Total Vehicles", count: metrics.totalVehicles, color: "#1D4ED8", icon: Truck, iconClass: "text-slate-600 dark:text-slate-200", subtitle: "Registered fleet" },
     { label: "Running", count: metrics.running, color: "#22c55e", icon: PlayCircle, iconClass: "text-emerald-500", subtitle: `${pct(metrics.running)}% of fleet` },
     { label: "Idle", count: metrics.idle, color: "#f59e0b", icon: PauseCircle, iconClass: "text-amber-500", subtitle: `${pct(metrics.idle)}% of fleet` },
     { label: "Stopped", count: metrics.stopped, color: "#ef4444", icon: Square, iconClass: "text-red-500", subtitle: `${pct(metrics.stopped)}% of fleet` },
@@ -185,8 +196,8 @@ export default function DashboardPage() {
 
   return (
     <AppShell
-      title="Executive Fleet Dashboard"
-      subtitle="Live fleet availability, hardware diagnostics, CRM tickets, and telemetry analytics"
+      title="Dashboard"
+      subtitle="Live fleet status, tracker health, tickets, and insights"
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs font-medium dark:border-[#1E3354] dark:bg-[#10213A]">
@@ -268,9 +279,9 @@ export default function DashboardPage() {
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-100"
         >
           <div>
-            <p className="font-bold">Sign in required for live fleet telemetry</p>
+            <p className="font-bold">Sign in to see live fleet data</p>
             <p className="mt-0.5 text-amber-900 dark:text-amber-200">
-              Your session is missing or expired. Sign in to load live data from PostgreSQL, or switch to the benchmark snapshot.
+              Your session has expired. Sign in to load live data, or view the sample snapshot.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -291,10 +302,10 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {mode === "live" && !isAuthError && chartOfflineError && (
+      {mode === "live" && !isAuthError && !isOffline && graceElapsed && chartOfflineError && (
         <ErrorState
-          title="Live fleet telemetry unavailable"
-          message="Some dashboard metrics could not reach the FleetPulse API. Showing the last available snapshot until reconnected."
+          title="Live fleet data unavailable"
+          message="We couldn't reach the server right now. Showing your last saved snapshot until we reconnect."
           onRetry={() => void Promise.all([mutateMetrics(), mutateFreq(), mutateBrand(), mutateGroup(), mutateUsage(), mutateTickets(), mutateErrors()])}
           supportHref="/help"
           supportLabel="Contact Support"
@@ -326,17 +337,17 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Hero Object Availability Card */}
+      {/* Hero Fleet Status Card */}
       <section className="fp-card p-6">
         <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
           <div className="space-y-2.5">
             <div className="flex items-center gap-2.5">
               <h2 className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-                Object Availability
+                Fleet Status
               </h2>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-800">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#22c55e] animate-pulse" />
-                {mode === "live" && liveMetrics ? "Live PostgreSQL · SWR 10s" : "Benchmark Snapshot"}
+                {mode === "live" && liveMetrics ? "Live Data · Updated every 10s" : "Benchmark Snapshot"}
               </span>
             </div>
 
@@ -345,7 +356,7 @@ export default function DashboardPage() {
                 {metrics.availabilityPercentage.toFixed(2)}%
               </span>
               <span className="text-sm font-medium text-slate-500 tabular-nums dark:text-slate-400">
-                {metrics.availableVehicles.toLocaleString()} of {metrics.totalVehicles.toLocaleString()} Objects reporting
+                {metrics.availableVehicles.toLocaleString()} of {metrics.totalVehicles.toLocaleString()} vehicles reporting
               </span>
             </div>
 
@@ -393,21 +404,23 @@ export default function DashboardPage() {
       </section>
 
       {/* 6 Status KPI Cards */}
-      <section className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6">
-        {fleetStatusCards.map((card) => {
+      <section className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6" data-testid={isInitialMetricsLoad ? "dashboard-kpi-skeleton" : "dashboard-kpi-grid"}>
+        {isInitialMetricsLoad
+          ? Array.from({ length: 6 }).map((_, idx) => <CardSkeleton key={idx} />)
+          : fleetStatusCards.map((card) => {
           const Icon = card.icon;
-          const share = card.label === "Total Objects" ? 100 : Number(pct(card.count));
+          const share = card.label === "Total Vehicles" ? 100 : Number(pct(card.count));
           return (
             <div
               key={card.label}
-              className="group fp-card p-5"
+              className="fp-card p-5"
               style={{ borderTopWidth: "3px", borderTopColor: card.color }}
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                   {card.label}
                 </span>
-                <Icon className={`h-4 w-4 transition-transform duration-150 group-hover:scale-105 ${card.iconClass}`} aria-hidden="true" />
+                <Icon className={`h-4 w-4 ${card.iconClass}`} aria-hidden="true" />
               </div>
               <div className="mt-3 text-4xl font-bold tracking-tight text-slate-900 tabular-nums dark:text-white">
                 {card.count.toLocaleString()}
@@ -470,10 +483,10 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        <Link href="/alerts" className="group fp-card p-5 lg:col-span-3 flex flex-col justify-between">
+        <Link href="/alerts" className="fp-card p-5 lg:col-span-3 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Alerts</h3>
-            <ShieldAlert className="h-4 w-4 text-red-500 transition-transform duration-150 group-hover:scale-105" aria-hidden="true" />
+            <BellRing className="h-4 w-4 text-red-500" aria-hidden="true" />
           </div>
           <div className="my-4 text-4xl font-bold text-slate-900 tabular-nums dark:text-white">
             {metrics.alertsCount.toLocaleString()}
@@ -510,7 +523,7 @@ export default function DashboardPage() {
           <div className="mt-3 h-56">
             {freqError || (freqRes && freqRes.data.length === 0) ? (
               <div className="flex h-full flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-center text-xs text-slate-600 dark:border-[#1E3354] dark:bg-[#10213A]/60 dark:text-slate-300">
-                <span>{freqError ? "Live telemetry unavailable — reconnect API to load chart." : "No reporting interval data yet."}</span>
+                <span>{freqError ? "We couldn't load live data right now. Try again in a moment." : "We haven't received any tracker update intervals yet."}</span>
                 {freqError && <button type="button" onClick={() => void mutateFreq()} className="mt-2 rounded-md bg-[#0B1E3B] px-3 py-1 text-[11px] font-semibold text-white cursor-pointer">Retry</button>}
               </div>
             ) : (
@@ -533,9 +546,9 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* Object Brand Model Donut with Center 957 */}
+        {/* Vehicle Make / Model Donut */}
         <div className="fp-card p-5 lg:col-span-4">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Object Brand / Model</h3>
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Vehicle Make / Model</h3>
           <p className="text-[11px] text-slate-500">Manufacturer mix including EV fleet</p>
           <div className="relative mt-3 h-56">
             {brandError || (brandRes && brandRes.data.length === 0) ? (
@@ -559,7 +572,7 @@ export default function DashboardPage() {
                 {(brandRes?.data ?? []).length > 0 && (
                   <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-7">
                     <span className="text-xl font-bold text-slate-900 tabular-nums dark:text-white">{metrics.totalVehicles}</span>
-                    <span className="text-[9px] font-semibold uppercase text-slate-400">Objects</span>
+                    <span className="text-[9px] font-semibold uppercase text-slate-400">Vehicles</span>
                   </div>
                 )}
               </>
@@ -567,9 +580,9 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* Object Group */}
+        {/* Vehicle Groups */}
         <div className="fp-card p-5 lg:col-span-4">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Object Group</h3>
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Vehicle Groups</h3>
           <p className="text-[11px] text-slate-500">Operational division allocation</p>
           <div className="mt-3 h-56">
             {groupError || (groupRes && groupRes.data.length === 0) ? (
@@ -732,32 +745,32 @@ export default function DashboardPage() {
         </div>
 
         {/* Device Status & Pairing Summary (customer-safe — no gateway/port links) */}
-        <div className="group fp-card flex flex-col justify-between p-5 lg:col-span-4">
+        <div className="fp-card flex flex-col justify-between p-5 lg:col-span-4">
           <div>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
-                <MapPin className="h-4 w-4 text-blue-500 transition-transform duration-150 group-hover:scale-105" aria-hidden="true" />
+                <MapIcon className="h-4 w-4 text-blue-500" aria-hidden="true" />
                 <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Tracker Connectivity</h3>
               </div>
               {isPlatformStaff && (
                 <div className="flex items-center gap-2">
-                  <Link href="/pair-device" className="text-[11px] font-semibold text-emerald-700 hover:underline dark:text-emerald-300">Pair Tracker</Link>
+                  <Link href="/pair-device" className="text-[11px] font-semibold text-emerald-700 hover:underline dark:text-emerald-300">Add Tracker</Link>
                   <Link href="/gateway" className="text-[11px] font-semibold text-[#1D4ED8] hover:underline">Gateway</Link>
                 </div>
               )}
             </div>
-            <p className="text-[11px] text-slate-500">Live 60s heartbeat summary</p>
+            <p className="text-[11px] text-slate-500">Live 60s check-in summary</p>
             {hbLoading ? (
               <div className="mt-3"><LoadingSkeleton rows={2} columns={2} /></div>
             ) : hbSummary && hbSummary.total === 0 ? (
               <div className="mt-3 rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs dark:border-[#1E3354]">
                 <p className="text-slate-600 dark:text-slate-300">
                   {isPlatformStaff
-                    ? "No GPS trackers paired yet."
-                    : "No GPS trackers active yet. Hardware is provisioned by FleetPulse support."}
+                    ? "We haven't received any data from a tracker yet. Add a tracker and check the wiring."
+                    : "No trackers are active yet. Your FleetPulse team will link your hardware."}
                 </p>
                 {isPlatformStaff && (
-                  <Link href="/pair-device" className="mt-2 inline-block rounded-lg bg-[#0B1E3B] px-3 py-1.5 font-semibold text-white">Pair a GPS tracker</Link>
+                  <Link href="/pair-device" className="mt-2 inline-block rounded-lg bg-[#0B1E3B] px-3 py-1.5 font-semibold text-white">Add Tracker</Link>
                 )}
               </div>
             ) : (
@@ -773,7 +786,7 @@ export default function DashboardPage() {
             href="/tracking"
             className="mt-4 inline-flex w-fit items-center gap-1.5 rounded-lg bg-[#0B1E3B] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#16335F]"
           >
-            Open Live Tracking →
+            Open Live Map →
           </Link>
         </div>
       </section>

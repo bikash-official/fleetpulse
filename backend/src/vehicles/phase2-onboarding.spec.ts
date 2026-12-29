@@ -29,6 +29,7 @@ function makePairFixture() {
       }),
     },
     gpsDevice: {
+      findMany: vi.fn().mockResolvedValue([]),
       findUnique: vi.fn().mockResolvedValue(null),
       create: vi.fn(({ data }: { data: Record<string, unknown> }) => {
         createdDevices.push(data);
@@ -54,7 +55,7 @@ describe('Phase 2 — pair-device port-injection guard & tour persistence', () =
     const resOwner = await ownerFixture.ctrl.pairDevice(
       'tenant_a',
       'veh-1',
-      { imei: '352093080001234', model: 'NL02', protocol: 'teltonika', port: 5027 },
+      { imei: '352093080001232', model: 'NL02', protocol: 'teltonika', port: 5027 },
       { userId: 'u-own', tenantId: 'tenant_a', email: 'owner@t.au', role: 'OWNER', name: 'Owner' },
     );
     expect(ownerFixture.createdDevices[0]?.protocol).toBe('jt808');
@@ -65,7 +66,7 @@ describe('Phase 2 — pair-device port-injection guard & tour persistence', () =
     const resAdmin = await adminFixture.ctrl.pairDevice(
       'tenant_a',
       'veh-1',
-      { imei: '352093080001234', model: 'NL02', protocol: 'teltonika', port: 5027 },
+      { imei: '352093080001232', model: 'NL02', protocol: 'teltonika', port: 5027 },
       { userId: 'u-adm', tenantId: 'tenant_a', email: 'admin@t.au', role: 'ADMIN', name: 'Legacy Admin' },
     );
     expect(adminFixture.createdDevices[0]?.protocol).toBe('jt808');
@@ -77,7 +78,7 @@ describe('Phase 2 — pair-device port-injection guard & tour persistence', () =
     const res = await saFixture.ctrl.pairDevice(
       'tenant_a',
       'veh-1',
-      { imei: '352093080001234', model: 'NL02', protocol: 'teltonika', port: 5027 },
+      { imei: '352093080001232', model: 'NL02', protocol: 'teltonika', port: 5027 },
       { userId: 'u-sa', tenantId: 'tenant_a', email: 'sa@fp.au', role: 'SUPER_ADMIN', name: 'Platform Owner' },
     );
     expect(saFixture.createdDevices[0]?.protocol).toBe('teltonika');

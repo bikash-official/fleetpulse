@@ -86,4 +86,40 @@ describe('TrackingWorkspaceController', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
     await expect(ctrl.vehicleRail('t-other', 'v-1')).rejects.toBeInstanceOf(NotFoundException);
   });
+
+  it('returns real trip replay points, distance, duration, and rejects invalid dates / cross-tenant', async () => {
+    const positions = [
+      { latitude: -33.8688, longitude: 151.2093, speedKmh: 0, course: 0, fixTime: new Date('2026-12-29T01:00:00.000Z') },
+      { latitude: -33.8588, longitude: 151.2093, speedKmh: 45, course: 360, fixTime: new Date('2026-12-29T01:10:00.000Z') },
+      { latitude: -33.8488, longitude: 151.2193, speedKmh: 55, course: 45, fixTime: new Date('2026-12-29T01:20:00.000Z') },
+      { latitude: 0, longitude: 0, speedKmh: 0, course: 0, fixTime: new Date('2026-12-29T01:25:00.000Z') },
+    ];
+    const findFirst = vi.fn(({ where }: { where: { tenantId: string; id: string } }) =>
+      where.tenantId === 't-au' && where.id === 'v-car'
+        ? Promise.resolve({ id: 'v-car', name: 'Sydney Fleet Car', registrationNumber: 'EMO-CAR', vehicleType: 'CAR' })
+        : Promise.resolve(null),
+    );
+    const findMany = vi.fn(() => Promise.resolve(positions));
+    const prisma = { vehicle: { findFirst }, position: { findMany } } as unknown as PrismaService;
+    const ctrl = new TrackingWorkspaceController(prisma, {} as DashboardService, {} as ViewModeService);
+
+    const res = await ctrl.trips('t-au', 'v-car', '2026-12-29');
+    expect(res.plate).toBe('EMO-CAR');
+    expect(res.date).toBe('2026-12-29');
+    expect(res.points).toHaveLength(3); // (0,0) null-island point filtered out
+    expect(res.duration).toBe(1200);
+    expect(res.totalDistance).toBeGreaterThan(2);
+    expect(res.maxSpeed).toBe(55);
+    expect(res.points[1].heading).toBe(0);
+
+    await expect(ctrl.trips('t-au', 'v-car', '2026-13-01')).rejects.toBeInstanceOf(BadRequestException);
+    await expect(ctrl.trips('t-other', 'v-car', '2026-12-29')).rejects.toBeInstanceOf(NotFoundException);
+
+    const summary = await ctrl.tripsSummary('t-au', 'v-car');
+    expect(summary.dates).toHaveLength(1);
+    expect(summary.dates[0].date).toBe('2026-12-29');
+    expect(summary.dates[0].pointCount).toBe(3);
+    expect(summary.dates[0].tripCount).toBe(1);
+    await expect(ctrl.tripsSummary('t-other', 'v-car')).rejects.toBeInstanceOf(NotFoundException);
+  });
 });

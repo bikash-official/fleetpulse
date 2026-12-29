@@ -1,67 +1,89 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Wifi, WifiOff } from "lucide-react";
+import { AlertTriangle, Wifi } from "lucide-react";
+import { useIsOffline } from "@/lib/connectivity";
 import { getOfflineQueueCount } from "@/lib/offline-sync";
 
+export { reportBackendConnectivity, useIsOffline } from "@/lib/connectivity";
+
 export function OfflineBanner() {
-  const [online, setOnline] = useState(true);
+  const isOffline = useIsOffline();
   const [queued, setQueued] = useState(0);
-  const [justSynced, setJustSynced] = useState(false);
+  const [wasOffline, setWasOffline] = useState(false);
+  const [justRestored, setJustRestored] = useState(false);
 
   useEffect(() => {
-    const refresh = () => {
-      setOnline(navigator.onLine);
+    if (isOffline) {
       void getOfflineQueueCount().then(setQueued);
-    };
-    const handleOnline = () => {
-      setOnline(true);
-      setJustSynced(true);
-      setTimeout(() => setJustSynced(false), 3500);
-      void getOfflineQueueCount().then(setQueued);
-    };
-    const handleOffline = () => {
-      setOnline(false);
-      void getOfflineQueueCount().then(setQueued);
-    };
+      void Promise.resolve().then(() => {
+        setWasOffline(true);
+        setJustRestored(false);
+      });
+      return;
+    }
+
+    if (wasOffline) {
+      void Promise.resolve().then(() => {
+        setJustRestored(true);
+        setWasOffline(false);
+        void getOfflineQueueCount().then(setQueued);
+      });
+    }
+  }, [isOffline, wasOffline]);
+
+  useEffect(() => {
+    if (!justRestored) return;
+    const timer = window.setTimeout(() => setJustRestored(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, [justRestored]);
+
+  useEffect(() => {
     const handleSwMsg = (e: MessageEvent) => {
       if (e.data?.type === "SYNC_COMPLETE") {
-        setJustSynced(true);
         setQueued(0);
-        setTimeout(() => setJustSynced(false), 3500);
+        setJustRestored(true);
+        window.setTimeout(() => setJustRestored(false), 3000);
       }
     };
-
-    void Promise.resolve().then(refresh);
-    window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
     navigator.serviceWorker?.addEventListener("message", handleSwMsg);
     return () => {
-      window.removeEventListener("online", handleOnline);
-      window.removeEventListener("offline", handleOffline);
       navigator.serviceWorker?.removeEventListener("message", handleSwMsg);
     };
   }, []);
 
-  if (online && !justSynced) return null;
+  if (!isOffline && !justRestored) {
+    return (
+      <div
+        className="h-7 w-full shrink-0 bg-white dark:bg-[#0B182C]"
+        aria-hidden="true"
+      />
+    );
+  }
 
   return (
     <div
       role="status"
       aria-live="polite"
-      className={`fixed inset-x-0 top-0 z-[110] flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white shadow-md ${
-        online ? "bg-emerald-700" : "bg-[#b91c1c]"
+      data-testid="offline-banner"
+      className={`flex h-7 w-full shrink-0 items-center justify-center gap-2 px-4 text-xs font-semibold transition-colors ${
+        isOffline
+          ? "bg-amber-400 text-amber-950"
+          : "bg-emerald-600 text-white"
       }`}
-      style={{ paddingTop: "max(0.5rem, env(safe-area-inset-top, 0px))" }}
     >
-      {online ? (
+      {isOffline ? (
         <>
-          <Wifi className="h-3.5 w-3.5" /> Back online — queued changes synced.
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            You&apos;re offline. Some data may be stale.
+            {queued > 0 ? ` (${queued} queued)` : ""}
+          </span>
         </>
       ) : (
         <>
-          <WifiOff className="h-3.5 w-3.5" /> You are offline. Changes will sync when connected
-          {queued > 0 ? ` (${queued} queued).` : "."}
+          <Wifi className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Back online — live telemetry restored.</span>
         </>
       )}
     </div>

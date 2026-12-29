@@ -89,12 +89,12 @@ export default function DeviceCompatibilityPage() {
   );
 
   return (
-    <AppShell title="Device Compatibility Catalog" subtitle="Live Protocol Registry: supported GPS trackers, TCP/UDP/HTTP endpoints, AU Band 28 & lifecycle status">
+    <AppShell title="Device Library" subtitle="Supported GPS trackers, server ports, AU Band 28, and test status">
       <PageHeader
-        breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Devices", href: "/devices" }, { label: "Compatibility" }]}
-        title="Device Compatibility Catalog"
+        breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Vehicles", href: "/vehicles" }, { label: "Device Library" }]}
+        title="Device Library"
         badge={`${models.length} Models · ${protocols.length} Protocols`}
-        description="Pulled dynamically from FleetPulse ProtocolFamily and IngestionEndpoint registry records."
+        description="Browse supported GPS trackers and setup instructions."
       />
 
       <div className="fp-card flex flex-wrap items-center gap-3 p-3 text-xs">
@@ -127,7 +127,7 @@ export default function DeviceCompatibilityPage() {
       ) : error ? (
         <div className="fp-card p-6 text-xs text-red-700">{error.message}</div>
       ) : models.length === 0 ? (
-        <div className="fp-card p-4"><EmptyState title="No devices match" description="Clear search or filter options above." /></div>
+        <div className="fp-card p-4"><EmptyState title="No trackers match your filters" description="Try clearing the search box or filters above to see the full Device Library." /></div>
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {models.map((d) => {

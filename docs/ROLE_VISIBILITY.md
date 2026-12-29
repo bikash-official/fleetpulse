@@ -26,6 +26,7 @@ Legend: **✅** = visible / allowed · **—** = hidden / blocked (API returns `
 | **Finance, Support & Developer Portal** | `/expenses`, `/invoices`, `/crm`, `/integrations`, `/developer`, `/help` | ✅ | ✅ |
 | **Settings** *(11 customer items)* | `/settings/{general,master,geofences,technical,billing,bulk,developer,profile}`, `/security`, `/audit-logs`, `/terms` | ✅ | ✅ |
 | **Settings → Device Integration** *(12th item)* | `/settings/device-integration` | ✅ *(full CRUD)* | — *(redirects to `/dashboard`; API `403`)* |
+| **Settings → Admin Tools → Create Customer** | `/admin/customers?create=1` | ✅ *(atomic Tenant + OWNER creation)* | — *(redirects to `/dashboard`; API `403`)* |
 | **Back Office / Super Admin Console** | `/admin/**` *(Customers, Users, Partners, Logs, Subscriptions, Support, Troubleshoot)* | ✅ | — *(redirects to `/dashboard`; API `403`)* |
 | **Topbar `View As Customer` Toggle** | Topbar profile menu | ✅ *(preview only)* | — |
 
