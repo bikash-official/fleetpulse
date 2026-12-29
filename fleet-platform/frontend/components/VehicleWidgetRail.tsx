@@ -278,11 +278,15 @@ export function VehicleWidgetRail({
 
   const id = vehicle?.id ?? null;
   const isReal = Boolean(id && !id.startsWith("fallback-"));
-  const { data: rail, mutate } = useSWR<RailPayload>(
+  const { data: rawRail, mutate } = useSWR<RailPayload>(
     isReal ? `/api/tracking/vehicles/${id}/rail` : null,
     jsonFetcher,
     { refreshInterval: 15000, revalidateOnFocus: false },
   );
+  const rail =
+    rawRail && rawRail.location && rawRail.summary && rawRail.network && rawRail.security
+      ? rawRail
+      : undefined;
 
   if (!vehicle) return null;
 
@@ -402,8 +406,8 @@ export function VehicleWidgetRail({
     }
   };
 
-  const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${(rail?.location.latitude ?? vehicle.latitude)},${(rail?.location.longitude ?? vehicle.longitude)}`;
-  const odoDigits = String(rail?.summary.odometerKm ?? Math.round(vehicle.odometerKm ?? 0)).padStart(6, "0").slice(-6).split("");
+  const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${(rail?.location?.latitude ?? vehicle.latitude)},${(rail?.location?.longitude ?? vehicle.longitude)}`;
+  const odoDigits = String(rail?.summary?.odometerKm ?? Math.round(vehicle.odometerKm ?? 0)).padStart(6, "0").slice(-6).split("");
 
   const renderWidget = (key: string): { title: string; icon: React.ComponentType<{ className?: string }>; body: React.ReactNode } | null => {
     switch (key) {

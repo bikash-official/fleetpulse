@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Bell, CheckCircle2, Megaphone, Plus, Send } from "lucide-react";
+import { BellRing, CheckCircle2, Megaphone, Plus, Send } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { PushNotificationManager } from "@/components/PushNotificationManager";
+import { ListSkeleton } from "@/components/Skeleton";
 import { ResourceStatusBanner } from "@/components/ui/ResourceStatusBanner";
 import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
 import { useApiResource } from "@/lib/use-api-resource";
@@ -167,7 +168,7 @@ export default function AlertsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex gap-2">
           <button type="button" onClick={() => setTab("notifications")} className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold cursor-pointer ${tab === "notifications" ? "bg-[#0B1E3B] text-white" : "bg-slate-100 text-slate-700"}`}>
-            <Bell className="h-3.5 w-3.5" /> Notifications ({alerts.length})
+            <BellRing className="h-3.5 w-3.5 text-red-500" /> Notifications ({alerts.length})
           </button>
           <button type="button" onClick={() => setTab("announcements")} className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold cursor-pointer ${tab === "announcements" ? "bg-[#0B1E3B] text-white" : "bg-slate-100 text-slate-700"}`}>
             <Megaphone className="h-3.5 w-3.5" /> Announcements ({announcements.length})
@@ -196,6 +197,9 @@ export default function AlertsPage() {
 
       {tab === "notifications" && (
         <section className="fp-card overflow-hidden">
+          {alertsRes.isInitialLoad ? (
+            <ListSkeleton rows={5} />
+          ) : (
           <table className="w-full text-left text-xs">
             <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-[#1E3354] dark:bg-[#10213A]">
               <tr>
@@ -235,6 +239,7 @@ export default function AlertsPage() {
               })}
             </tbody>
           </table>
+          )}
         </section>
       )}
 
@@ -279,7 +284,7 @@ export default function AlertsPage() {
             {rules.map((r) => (
               <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
                 <div className="flex items-center gap-2">
-                  <Bell className="h-4 w-4 text-amber-500" />
+                  <BellRing className="h-4 w-4 text-red-500" />
                   <span className="font-semibold">{r.name}</span>
                   <span className="font-mono text-[10px] text-slate-400">{r.ruleType} ({r.thresholdValue ?? "—"} {r.thresholdUnit ?? ""})</span>
                 </div>

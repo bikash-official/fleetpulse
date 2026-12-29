@@ -188,5 +188,74 @@ describe('AdminController Back Office API & Resilience', () => {
     await expect(
       ctrl.createTenant(adminUser, { companyName: 'Bad', ownerEmail: 'ok@b.au', maxVehicles: 0 }),
     ).rejects.toThrow(BadRequestException);
-  });
+  }, 15000);
+
+  it('creates a customer tenant with operator-supplied password, optional ABN, masked audit log, and strict RBAC', async () => {
+    const txTenantCreate = vi.fn().mockResolvedValue({
+      id: 'tenant_brother_1',
+      name: 'Acme Freight',
+      slug: 'acme-freight-xyz',
+      abn: '51 824 753 556',
+      region: 'ap-southeast-2',
+      planCode: 'PLAN-STARTER',
+      billingStatus: 'ACTIVE',
+      isActive: true,
+      createdAt: new Date(),
+    });
+    const txUserCreate = vi.fn().mockImplementation(async ({ data }) => ({
+      id: 'u-bro-1',
+      email: data.email,
+      name: data.name,
+      role: data.role,
+      mustChangePassword: data.mustChangePassword,
+    }));
+    const txAuditCreate = vi.fn().mockResolvedValue({ id: 'aud-bro-1' });
+    const ctrl = makeController({
+      user: {
+        findMany: vi.fn().mockResolvedValue([]),
+        findFirst: vi.fn().mockResolvedValue(null),
+      },
+      $transaction: vi.fn().mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) =>
+        cb({
+          tenant: { create: txTenantCreate },
+          user: { create: txUserCreate },
+          auditLog: { create: txAuditCreate },
+        }),
+      ),
+    });
+
+    const res = await ctrl.createTenant(adminUser, {
+      companyName: 'Acme Freight',
+      abn: '51824753556',
+      contactName: 'Brother Test',
+      email: 'brother@acme.test',
+      password: 'Strong!Password2026',
+      region: 'ap-southeast-2',
+      vehicleLimit: 25,
+    });
+
+    expect(res.tenant.abn).toBe('51 824 753 556');
+    expect(res.tenant.maxVehicles).toBe(25);
+    expect(res.owner.email).toBe('brother@acme.test');
+    expect(res.owner.role).toBe('OWNER');
+    expect(res.owner.mustChangePassword).toBe(false);
+    expect(res.welcomeEmail.status).toBe('CREDENTIALS_READY');
+    expect(txUserCreate.mock.calls[0][0].data.passwordHash).toMatch(/^\$2/);
+    expect(txAuditCreate.mock.calls[0][0].data.meta).not.toHaveProperty('password');
+    expect(txAuditCreate.mock.calls[0][0].data.meta.ownerEmailMasked).toBe('b***@acme.test');
+
+    // Invalid ABN / weak password / non-SUPER_ADMIN denied
+    await expect(
+      ctrl.createTenant(adminUser, { companyName: 'Bad ABN', email: 'x@y.test', abn: '12345678901', password: 'Strong!Password2026' }),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      ctrl.createTenant(adminUser, { companyName: 'Weak Pwd', email: 'x@y.test', password: 'weak' }),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      ctrl.createTenant({ ...viewerUser, role: 'MANAGER' }, { companyName: 'No', email: 'x@y.test', password: 'Strong!Password2026' }),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(
+      ctrl.createTenant({ ...viewerUser, role: 'DRIVER' }, { companyName: 'No', email: 'x@y.test', password: 'Strong!Password2026' }),
+    ).rejects.toThrow(ForbiddenException);
+  }, 15000);
 });

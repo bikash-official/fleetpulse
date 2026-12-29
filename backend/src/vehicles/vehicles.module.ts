@@ -28,6 +28,7 @@ import type { Response } from 'express';
 import QRCode from 'qrcode';
 import { Roles } from '../auth/jwt-auth.guard.js';
 import { isResellerOrAbove } from '../auth/roles.js';
+import { maskImei, parseValidImei } from '../common/imei.js';
 import { CurrentUser, TenantId, type AuthenticatedUser } from '../common/tenant.decorator.js';
 import {
   assertNonEmptyString,
@@ -305,6 +306,7 @@ export class VehiclesController {
         Branch: v.branchName,
         VehicleName: v.name,
         PlateNumber: v.registrationNumber,
+        VehicleType: v.vehicleType ?? 'UNKNOWN',
         IMEI: maskTail(v.gpsDevice?.imei) ?? '—',
         SIM: maskTail(
           v.gpsDevice?.simCards?.[0]?.phoneNumber ??
@@ -565,10 +567,17 @@ export class VehiclesController {
     const seats = toOptNum(p.passengerSeats, 'passengerSeats', 0, 200);
     const warranty = toOptNum(p.gpsWarrantyYears, 'gpsWarrantyYears', 0, 25);
 
-    // Optional full IMEI update strictly validated when supplied
-    const rawImei = typeof g.imei === 'string' && !g.imei.startsWith('••••') ? g.imei.replace(/\D/g, '') : null;
-    if (rawImei !== null && rawImei !== '' && !/^\d{15}$/.test(rawImei)) {
-      throw new BadRequestException('IMEI must be exactly 15 numeric digits.');
+    // Optional full IMEI update strictly validated with Luhn + global uniqueness when supplied
+    const rawImeiInput = typeof g.imei === 'string' && !g.imei.startsWith('••••') && g.imei.trim() !== '' ? g.imei : null;
+    let rawImei: string | null = null;
+    if (rawImeiInput !== null) {
+      const parsed = parseValidImei(rawImeiInput);
+      if (!parsed.ok) throw new BadRequestException(parsed.reason);
+      rawImei = parsed.imei;
+      if (existing.gpsDevice && rawImei !== existing.gpsDevice.imei) {
+        const dup = await this.prisma.gpsDevice.findMany({ where: { imei: rawImei, id: { not: existing.gpsDevice.id } }, take: 1, select: { id: true } });
+        if (dup.length > 0) throw new ConflictException(`IMEI ${maskImei(rawImei)} is already registered on the platform.`);
+      }
     }
 
     await this.prisma.$transaction(async (tx) => {
@@ -898,10 +907,11 @@ export class VehiclesController {
     },
     @CurrentUser() user?: AuthenticatedUser,
   ) {
-    const cleanImei = String(body?.imei ?? '').replace(/\D/g, '');
-    if (!/^\d{15}$/.test(cleanImei)) {
-      throw new BadRequestException('IMEI must be exactly 15 numeric digits.');
+    const parsedImei = parseValidImei(body?.imei);
+    if (!parsedImei.ok) {
+      throw new BadRequestException(parsedImei.reason);
     }
+    const cleanImei = parsedImei.imei;
     const vehicle = await this.prisma.vehicle.findFirst({
       where: { id: vehicleId, tenantId, deletedAt: null },
       include: { gpsDevice: true },
@@ -933,9 +943,15 @@ export class VehiclesController {
       : (modelRow?.protocolFamily?.endpoints?.[0]?.port ?? modelRow?.defaultPort ?? null);
 
     const endpoint = await this.resolveEndpointFor(resolvedProtocol, resolvedPortOverride);
-    const conflictDev = await this.prisma.gpsDevice.findUnique({
-      where: { tenantId_imei: { tenantId, imei: cleanImei } },
+    const globalMatches = await this.prisma.gpsDevice.findMany({
+      where: { imei: cleanImei },
+      take: 2,
     });
+    const crossTenantOwner = globalMatches.find((d) => d.tenantId && d.tenantId !== tenantId);
+    if (crossTenantOwner) {
+      throw new ConflictException(`IMEI ${maskImei(cleanImei)} is already registered to another customer.`);
+    }
+    const conflictDev = globalMatches.find((d) => !d.tenantId || d.tenantId === tenantId) ?? null;
     if (conflictDev && conflictDev.vehicleId && conflictDev.vehicleId !== vehicleId) {
       throw new ConflictException('That IMEI is already paired with another vehicle.');
     }
@@ -1151,7 +1167,7 @@ export class VehiclesController {
         make: assertOptionalString(body.make, 'make', 60) ?? null,
         model: assertOptionalString(body.model, 'model', 60) ?? null,
         year: body.year ? Number(body.year) : null,
-        vehicleType: assertOptionalString(body.vehicleType, 'vehicleType', 60) ?? 'RIGID',
+        vehicleType: assertOptionalString(body.vehicleType, 'vehicleType', 60)?.toUpperCase() ?? 'UNKNOWN',
         vin: assertOptionalString(body.vin, 'vin', 40) ?? null,
         fuelType: assertOptionalString(body.fuelType, 'fuelType', 30) ?? 'DIESEL',
         isEv: Boolean(body.isEv),

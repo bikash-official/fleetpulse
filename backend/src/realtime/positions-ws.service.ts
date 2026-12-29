@@ -16,6 +16,8 @@ export interface LivePositionBroadcast {
   status: string;
   previousStatus?: string;
   ignition?: boolean;
+  dataSource?: string;
+  fixTime?: string;
   timestamp: string;
 }
 

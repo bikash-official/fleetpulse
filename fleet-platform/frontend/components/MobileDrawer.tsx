@@ -112,16 +112,26 @@ export function MobileDrawer() {
                     </div>
                     {hasChildren && isOpen && (
                       <div className="ms-5 space-y-0.5 border-s border-[#1E3A66] ps-2.5">
-                        {mod.children!.map((child) => (
-                          <Link
-                            key={child.href}
-                            href={child.href}
-                            onClick={() => setOpen(false)}
-                            className="flex min-h-[40px] items-center rounded-md px-2.5 text-xs font-medium text-slate-300 hover:bg-[#142C52] hover:text-white"
-                          >
-                            {child.label}
-                          </Link>
-                        ))}
+                        {mod.children!.map((child, idx, arr) => {
+                          const prevSection = idx > 0 ? arr[idx - 1]?.section : undefined;
+                          const showSection = Boolean(child.section && child.section !== prevSection);
+                          return (
+                            <div key={child.href}>
+                              {showSection && (
+                                <div className="mt-2 px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                  {child.section}
+                                </div>
+                              )}
+                              <Link
+                                href={child.href}
+                                onClick={() => setOpen(false)}
+                                className="flex min-h-[40px] items-center rounded-md px-2.5 text-xs font-medium text-slate-300 hover:bg-[#142C52] hover:text-white"
+                              >
+                                {child.label}
+                              </Link>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </div>

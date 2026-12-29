@@ -20,7 +20,11 @@ import { AppShell } from "@/components/AppShell";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SummaryCardGrid } from "@/components/ui/SummaryCardGrid";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { VehicleTypeSearchSelect } from "@/components/VehicleTypeSearchSelect";
+import { getVehicleTypeEntry } from "@/lib/vehicle-type-registry";
+import { TableRowSkeleton } from "@/components/Skeleton";
+import { API_BASE_URL, DEFAULT_TENANT_ID, fetchWithAuthRetry, getAuthHeaders } from "@/lib/api";
+import { useIsOffline } from "@/lib/connectivity";
 import {
   getEffectiveRole,
   getViewAsServerSnapshot,
@@ -46,6 +50,7 @@ interface GridRow {
   Branch: string;
   VehicleName: string;
   PlateNumber: string;
+  VehicleType?: string | null;
   IMEI: string;
   SIM: string;
   DeviceType: string;
@@ -135,7 +140,9 @@ export default function VehiclesPage() {
   const [reg, setReg] = useState("");
   const [vName, setVName] = useState("");
   const [newDriverId, setNewDriverId] = useState("");
+  const isOffline = useIsOffline();
   const [newGroup, setNewGroup] = useState("");
+  const [newVehicleType, setNewVehicleType] = useState<string>("CAR");
   const [notice, setNotice] = useState<string | null>(null);
 
   const qs = new URLSearchParams({ page: String(page), size: "25", sortBy, sortDir });
@@ -149,7 +156,7 @@ export default function VehiclesPage() {
   const { data, isLoading, error, mutate } = useSWR<GridResponse>(
     `/api/vehicles/grid?${qs.toString()}`,
     async (p: string) => {
-      const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
+      const res = await fetchWithAuthRetry(p, DEFAULT_TENANT_ID);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json();
     },
@@ -202,6 +209,7 @@ export default function VehiclesPage() {
       body: JSON.stringify({
         registrationNumber: reg,
         name: vName,
+        vehicleType: newVehicleType || "UNKNOWN",
         ...(newGroup ? { vehicleGroup: newGroup } : {}),
         ...(newDriverId ? { driverId: newDriverId } : {}),
       }),
@@ -210,11 +218,12 @@ export default function VehiclesPage() {
       setNotice(`Create failed (HTTP ${res.status})`);
       return;
     }
-    setNotice(`Vehicle ${reg.toUpperCase()} created.`);
+    setNotice(`Vehicle ${reg.toUpperCase()} (${getVehicleTypeEntry(newVehicleType).label}) created.`);
     setReg("");
     setVName("");
     setNewDriverId("");
     setNewGroup("");
+    setNewVehicleType("CAR");
     setAddOpen(false);
     await mutate();
   };
@@ -243,7 +252,7 @@ export default function VehiclesPage() {
     >
       <PageHeader
         breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Vehicles" }]}
-        title="Vehicles & Objects"
+        title="Vehicles"
         description={isSimple ? "View active vehicles and compliance dates." : "Click any plate to open the 4-tab Vehicle Workspace (General, Profile, Sensors, Document)."}
         actions={
           !isSimple && (
@@ -253,7 +262,7 @@ export default function VehiclesPage() {
               </Link>
               {isPlatformStaff && (
                 <Link href="/pair-device" className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#1D4ED8] bg-blue-50 px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] hover:bg-blue-100">
-                  <Link2 className="h-3.5 w-3.5" /> Pair Device
+                  <Link2 className="h-3.5 w-3.5" /> Add Tracker
                 </Link>
               )}
               <button type="button" onClick={() => setAddOpen(true)} className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#0B1E3B] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#16335F] cursor-pointer">
@@ -265,7 +274,7 @@ export default function VehiclesPage() {
       />
 
       {notice && <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-medium text-emerald-900">{notice}</div>}
-      {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-xs text-red-800">Unable to load vehicle grid: {error.message}</div>}
+      {error && !isOffline && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-xs text-red-800">Unable to load vehicle grid: {error.message}</div>}
 
       <SummaryCardGrid
         columns={4}
@@ -364,10 +373,8 @@ export default function VehiclesPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-[#1E3354]">
-              {isLoading ? (
-                Array.from({ length: 8 }).map((_, i) => (
-                  <tr key={i}><td colSpan={visibleCols.length + 2} className="px-4 py-3"><div className="h-5 animate-pulse rounded bg-slate-100 dark:bg-[#10213A]" /></td></tr>
-                ))
+              {isLoading && !data ? (
+                <TableRowSkeleton columns={visibleCols.length + 2} rows={8} />
               ) : rows.length === 0 ? (
                 <tr><td colSpan={visibleCols.length + 2} className="px-6 py-12 text-center text-slate-500">No vehicles match your current filters.</td></tr>
               ) : (
@@ -399,6 +406,17 @@ export default function VehiclesPage() {
                               <span className={`h-2 w-2 rounded-full ${STATUS_DOT[row.status] ?? "bg-slate-400"}`} />
                               {row.PlateNumber}
                             </Link>
+                          </td>
+                        );
+                      }
+                      if (c.key === "VehicleName") {
+                        const entry = getVehicleTypeEntry(row.VehicleType);
+                        return (
+                          <td key={c.key} className="whitespace-nowrap px-3 py-2">
+                            <span className="inline-flex items-center gap-1.5" title={entry.label}>
+                              <span className="text-base leading-none" aria-hidden="true">{entry.emoji}</span>
+                              <span>{row.VehicleName}</span>
+                            </span>
                           </td>
                         );
                       }
@@ -450,7 +468,7 @@ export default function VehiclesPage() {
                 <button type="button" onClick={() => setAddOpen(true)} className="inline-flex items-center gap-1 rounded-lg bg-[#0B1E3B] px-2.5 py-1.5 font-semibold text-white cursor-pointer"><Plus className="h-3 w-3" /> Add</button>
                 <button type="button" disabled={selected.size === 0} onClick={() => setBulkDeleteOpen(true)} className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1.5 font-semibold text-red-700 disabled:opacity-40 cursor-pointer"><Trash2 className="h-3 w-3" /> Archive ({selected.size})</button>
                 {isPlatformStaff && (
-                  <Link href="/pair-device" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold dark:border-[#1E3354] dark:bg-[#0B182C]"><Link2 className="h-3 w-3" /> Bulk Pair</Link>
+                  <Link href="/pair-device" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold dark:border-[#1E3354] dark:bg-[#0B182C]"><Link2 className="h-3 w-3" /> Add Tracker</Link>
                 )}
                 <Link href="/vehicle-groups" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold dark:border-[#1E3354] dark:bg-[#0B182C]"><FolderKanban className="h-3 w-3" /> Bulk Group</Link>
               </>
@@ -468,29 +486,32 @@ export default function VehiclesPage() {
 
       {addOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4" role="dialog" aria-modal="true" onClick={() => setAddOpen(false)}>
-          <div className="w-full max-w-md rounded-2xl border bg-white p-6 shadow-2xl dark:border-[#1E3354] dark:bg-[#0F1E35]" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between"><h2 className="text-sm font-bold">Add Vehicle</h2><button type="button" aria-label="Close" onClick={() => setAddOpen(false)}><X className="h-4 w-4" /></button></div>
-            <form onSubmit={(e) => void createVehicle(e)} className="mt-4 space-y-3 text-xs">
-              <label className="block font-semibold">Plate <span className="text-red-600">*</span><input required value={reg} onChange={(e) => setReg(e.target.value)} placeholder="e.g. NSW-990" className="mt-1 w-full rounded-lg border px-2.5 py-1.5 font-normal dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
-              <label className="block font-semibold">Name <span className="text-red-600">*</span><input required value={vName} onChange={(e) => setVName(e.target.value)} placeholder="e.g. Delivery Van #12" className="mt-1 w-full rounded-lg border px-2.5 py-1.5 font-normal dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
-              <label className="block font-semibold">Driver
-                <select value={newDriverId} onChange={(e) => setNewDriverId(e.target.value)} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5 font-normal dark:border-[#1E3354] dark:bg-[#10213A]">
-                  <option value="">Unassigned</option>
-                  {(Array.isArray(driversList) ? driversList : []).map((d) => (
-                    <option key={d.id} value={d.id}>{d.name}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="block font-semibold">Group
-                <select value={newGroup} onChange={(e) => setNewGroup(e.target.value)} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5 font-normal dark:border-[#1E3354] dark:bg-[#10213A]">
-                  <option value="">No group</option>
-                  {(data?.filters.groups ?? []).map((g) => (
-                    <option key={g.id} value={g.name}>{g.name}</option>
-                  ))}
-                </select>
-              </label>
+          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border bg-white p-6 shadow-2xl dark:border-[#1E3354] dark:bg-[#0F1E35]" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between"><h2 className="text-sm font-bold">Add Vehicle</h2><button type="button" aria-label="Close" onClick={() => setAddOpen(false)} className="cursor-pointer"><X className="h-4 w-4" /></button></div>
+            <form onSubmit={(e) => void createVehicle(e)} className="mt-4 space-y-4 text-xs">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="block font-semibold">Plate <span className="text-red-600">*</span><input required value={reg} onChange={(e) => setReg(e.target.value)} placeholder="e.g. NSW-990" className="mt-1 w-full rounded-lg border px-2.5 py-1.5 font-normal dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
+                <label className="block font-semibold">Name <span className="text-red-600">*</span><input required value={vName} onChange={(e) => setVName(e.target.value)} placeholder="e.g. Delivery Van #12" className="mt-1 w-full rounded-lg border px-2.5 py-1.5 font-normal dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
+                <label className="block font-semibold">Driver
+                  <select value={newDriverId} onChange={(e) => setNewDriverId(e.target.value)} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5 font-normal dark:border-[#1E3354] dark:bg-[#10213A]">
+                    <option value="">Unassigned</option>
+                    {(Array.isArray(driversList) ? driversList : []).map((d) => (
+                      <option key={d.id} value={d.id}>{d.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block font-semibold">Group
+                  <select value={newGroup} onChange={(e) => setNewGroup(e.target.value)} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5 font-normal dark:border-[#1E3354] dark:bg-[#10213A]">
+                    <option value="">No group</option>
+                    {(data?.filters.groups ?? []).map((g) => (
+                      <option key={g.id} value={g.name}>{g.name}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <VehicleTypeSearchSelect value={newVehicleType} onChange={setNewVehicleType} />
               <p className="text-[11px] text-slate-500">GPS hardware is assigned separately by platform administrators.</p>
-              <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={() => setAddOpen(false)} className="rounded-lg border px-3 py-1.5">Cancel</button><button type="submit" className="rounded-lg bg-[#0B1E3B] px-4 py-1.5 font-semibold text-white cursor-pointer">Create</button></div>
+              <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={() => setAddOpen(false)} className="rounded-lg border px-3 py-1.5 cursor-pointer">Cancel</button><button type="submit" className="rounded-lg bg-[#0B1E3B] px-4 py-1.5 font-semibold text-white cursor-pointer">Create</button></div>
             </form>
           </div>
         </div>
@@ -510,7 +531,7 @@ export default function VehiclesPage() {
       <ConfirmDialog
         open={bulkDeleteOpen}
         title={`Archive ${selected.size} selected vehicle(s)?`}
-        description="Vehicles are archived softly (preserving all trips, alerts, and telemetry history) and hidden from the active workspace grid."
+        description="Vehicles are archived softly (preserving all trips, alerts, and tracking history) and hidden from the active list."
         confirmLabel="Archive Selected"
         destructive
         onClose={() => setBulkDeleteOpen(false)}

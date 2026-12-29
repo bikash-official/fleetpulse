@@ -14,6 +14,7 @@ export interface OutboxPositionPayload {
   imei: string;
   registrationNumber?: string;
   source?: string;
+  dataSource?: string;
   latitude?: number;
   longitude?: number;
   heading?: number;
@@ -212,6 +213,12 @@ export class OutboxWorkerService implements OnModuleInit, OnModuleDestroy {
     });
 
     if (typeof p.latitude === 'number' && typeof p.longitude === 'number') {
+      const normalizedSource =
+        p.dataSource === 'SIMULATOR' || p.source === 'SIMULATOR'
+          ? 'SIMULATOR'
+          : p.source === 'TRACCAR_BRIDGE'
+            ? 'TRACCAR_BRIDGE'
+            : 'LIVE';
       await this.wsService.publishUpdate({
         tenantId,
         vehicleId: p.vehicleId,
@@ -221,7 +228,9 @@ export class OutboxWorkerService implements OnModuleInit, OnModuleDestroy {
         speedKmh: p.speedKmh,
         heading: p.heading ?? 0,
         status: p.speedKmh > 3 ? 'RUNNING' : p.ignition ? 'IDLE' : 'STOPPED',
-        timestamp: new Date().toISOString(),
+        dataSource: normalizedSource,
+        fixTime: p.fixTime,
+        timestamp: p.fixTime,
       });
     }
   }

@@ -18,7 +18,7 @@ import { CurrentUser, TenantId, type AuthenticatedUser } from '../common/tenant.
 import { parsePagination } from '../common/validation.js';
 import { DashboardService } from '../dashboard/dashboard.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { analyzePlaybackPoints, type PlaybackPoint } from '../trips/trips.module.js';
+import { analyzePlaybackPoints, haversineKm, type PlaybackPoint } from '../trips/trips.module.js';
 import { ViewModeService } from './view-mode.service.js';
 import { resolveAuditUserId } from './workspace-sub.controllers.js';
 
@@ -613,6 +613,217 @@ export class TrackingWorkspaceController {
         };
       }),
       ble: bleBindings,
+    };
+  }
+
+  @Roles('SUPER_ADMIN', 'RESELLER', 'OWNER', 'MANAGER')
+  @Get('trips/summary')
+  async tripsSummary(
+    @TenantId() tenantId: string,
+    @Query('vehicleId') vehicleIdRaw?: string,
+  ) {
+    const vehicleId = (vehicleIdRaw ?? '').trim();
+    if (!vehicleId) throw new BadRequestException('vehicleId is required.');
+
+    const vehicle = await this.prisma.vehicle.findFirst({
+      where: { id: vehicleId, tenantId, deletedAt: null },
+      select: { id: true, name: true, registrationNumber: true, vehicleType: true },
+    });
+    if (!vehicle) throw new NotFoundException('Vehicle not found.');
+
+    const rows = await this.prisma.position.findMany({
+      where: { tenantId, vehicleId, valid: true },
+      orderBy: { fixTime: 'asc' },
+      take: 10000,
+      select: { latitude: true, longitude: true, speedKmh: true, fixTime: true },
+    });
+
+    type DayBucket = {
+      date: string;
+      totalDistance: number;
+      tripCount: number;
+      firstMs: number;
+      lastMs: number;
+      pointCount: number;
+      prevLat: number;
+      prevLng: number;
+      prevMs: number;
+      inTrip: boolean;
+      stopStartMs: number | null;
+    };
+
+    const byDate = new Map<string, DayBucket>();
+    for (const r of rows) {
+      if (
+        !Number.isFinite(r.latitude) ||
+        !Number.isFinite(r.longitude) ||
+        Math.abs(r.latitude) > 90 ||
+        Math.abs(r.longitude) > 180 ||
+        (r.latitude === 0 && r.longitude === 0)
+      ) {
+        continue;
+      }
+      const dateKey = r.fixTime.toISOString().slice(0, 10);
+      const ms = r.fixTime.getTime();
+      const moving = r.speedKmh > 1;
+      let bucket = byDate.get(dateKey);
+      if (!bucket) {
+        bucket = {
+          date: dateKey,
+          totalDistance: 0,
+          tripCount: moving ? 1 : 0,
+          firstMs: ms,
+          lastMs: ms,
+          pointCount: 1,
+          prevLat: r.latitude,
+          prevLng: r.longitude,
+          prevMs: ms,
+          inTrip: moving,
+          stopStartMs: moving ? null : ms,
+        };
+        byDate.set(dateKey, bucket);
+        continue;
+      }
+
+      const dtSec = Math.max(0, (ms - bucket.prevMs) / 1000);
+      const stepKm = haversineKm(bucket.prevLat, bucket.prevLng, r.latitude, r.longitude);
+      if (stepKm <= 50 && dtSec <= 3600 * 6) {
+        bucket.totalDistance += stepKm;
+      }
+
+      if (moving) {
+        const longGap = dtSec > 15 * 60;
+        const longStop = bucket.stopStartMs !== null && ms - bucket.stopStartMs > 5 * 60_000;
+        if (!bucket.inTrip && (bucket.tripCount === 0 || longGap || longStop)) {
+          bucket.tripCount += 1;
+        }
+        bucket.inTrip = true;
+        bucket.stopStartMs = null;
+      } else {
+        if (bucket.stopStartMs === null) bucket.stopStartMs = ms;
+        if (ms - bucket.stopStartMs > 5 * 60_000) bucket.inTrip = false;
+      }
+
+      bucket.lastMs = ms;
+      bucket.pointCount += 1;
+      bucket.prevLat = r.latitude;
+      bucket.prevLng = r.longitude;
+      bucket.prevMs = ms;
+    }
+
+    const dates = Array.from(byDate.values())
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .map((b) => ({
+        date: b.date,
+        totalDistance: Number(b.totalDistance.toFixed(1)),
+        tripCount: Math.max(1, b.tripCount),
+        duration: Math.max(0, Math.round((b.lastMs - b.firstMs) / 1000)),
+        pointCount: b.pointCount,
+      }));
+
+    return {
+      vehicleId: vehicle.id,
+      vehicleName: vehicle.name,
+      plate: vehicle.registrationNumber,
+      vehicleType: vehicle.vehicleType ?? 'UNKNOWN',
+      dates,
+    };
+  }
+
+  @Roles('SUPER_ADMIN', 'RESELLER', 'OWNER', 'MANAGER')
+  @Get('trips')
+  async trips(
+    @TenantId() tenantId: string,
+    @Query('vehicleId') vehicleIdRaw?: string,
+    @Query('date') dateRaw?: string,
+  ) {
+    const vehicleId = (vehicleIdRaw ?? '').trim();
+    const date = (dateRaw ?? '').trim();
+    if (!vehicleId) throw new BadRequestException('vehicleId is required.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw new BadRequestException('date must be in YYYY-MM-DD format.');
+    }
+    const start = new Date(`${date}T00:00:00.000Z`);
+    if (Number.isNaN(start.getTime()) || start.toISOString().slice(0, 10) !== date) {
+      throw new BadRequestException('Invalid calendar date.');
+    }
+    const end = new Date(`${date}T23:59:59.999Z`);
+
+    const vehicle = await this.prisma.vehicle.findFirst({
+      where: { id: vehicleId, tenantId, deletedAt: null },
+      select: { id: true, name: true, registrationNumber: true, vehicleType: true },
+    });
+    if (!vehicle) throw new NotFoundException('Vehicle not found.');
+
+    const rows = await this.prisma.position.findMany({
+      where: {
+        tenantId,
+        vehicleId,
+        valid: true,
+        fixTime: { gte: start, lte: end },
+      },
+      orderBy: { fixTime: 'asc' },
+      take: 5000,
+      select: {
+        latitude: true,
+        longitude: true,
+        speedKmh: true,
+        course: true,
+        fixTime: true,
+      },
+    });
+
+    const points = rows
+      .filter(
+        (r) =>
+          Number.isFinite(r.latitude) &&
+          Number.isFinite(r.longitude) &&
+          Math.abs(r.latitude) <= 90 &&
+          Math.abs(r.longitude) <= 180 &&
+          !(r.latitude === 0 && r.longitude === 0),
+      )
+      .map((r) => ({
+        lat: r.latitude,
+        lng: r.longitude,
+        timestamp: r.fixTime.toISOString(),
+        speed: Number((Number.isFinite(r.speedKmh) ? r.speedKmh : 0).toFixed(1)),
+        heading: Number((Number.isFinite(r.course) ? ((r.course % 360) + 360) % 360 : 0).toFixed(1)),
+      }));
+
+    let totalDistance = 0;
+    let maxSpeed = 0;
+    for (let i = 0; i < points.length; i++) {
+      if (points[i].speed > maxSpeed) maxSpeed = points[i].speed;
+      if (i === 0) continue;
+      const stepKm = haversineKm(points[i - 1].lat, points[i - 1].lng, points[i].lat, points[i].lng);
+      if (stepKm <= 50) totalDistance += stepKm;
+    }
+
+    const duration =
+      points.length >= 2
+        ? Math.max(
+            0,
+            Math.round(
+              (new Date(points[points.length - 1].timestamp).getTime() -
+                new Date(points[0].timestamp).getTime()) /
+                1000,
+            ),
+          )
+        : 0;
+    const avgSpeed =
+      duration > 0 ? Number((totalDistance / (duration / 3600)).toFixed(1)) : 0;
+
+    return {
+      vehicleId: vehicle.id,
+      vehicleName: vehicle.name,
+      plate: vehicle.registrationNumber,
+      vehicleType: vehicle.vehicleType ?? 'UNKNOWN',
+      date,
+      points,
+      totalDistance: Number(totalDistance.toFixed(1)),
+      duration,
+      avgSpeed,
+      maxSpeed: Number(maxSpeed.toFixed(1)),
     };
   }
 

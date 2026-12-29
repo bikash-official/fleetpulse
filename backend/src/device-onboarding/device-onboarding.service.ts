@@ -7,6 +7,8 @@ import {
 import { resolve } from 'node:path';
 import pdfmake from 'pdfmake';
 import QRCode from 'qrcode';
+import { maskImei, parseValidImei } from '../common/imei.js';
+import { encryptSecret, maskIccid } from '../common/secret-box.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 export const AU_CARRIERS = [
@@ -200,24 +202,35 @@ export class DeviceOnboardingService {
     dto: {
       imei: string;
       serialNumber?: string;
+      deviceName?: string;
       modelId?: string;
       model?: string;
       protocol?: string;
       simCardId?: string;
       vehicleId?: string;
+      installationDate?: string;
+      technicianId?: string;
+      notes?: string;
       hasElock?: boolean;
     },
     actorEmail?: string,
   ) {
-    const cleanImei = String(dto.imei ?? '').replace(/\D/g, '');
-    if (!/^\d{14,16}$/.test(cleanImei)) {
-      throw new BadRequestException('IMEI must be 14–16 numeric digits.');
+    const parsedImei = parseValidImei(dto.imei);
+    if (!parsedImei.ok) {
+      throw new BadRequestException(parsedImei.reason);
     }
-    const existing = await this.prisma.gpsDevice.findUnique({
-      where: { tenantId_imei: { tenantId, imei: cleanImei } },
+    const cleanImei = parsedImei.imei;
+    const existingAny = await this.prisma.gpsDevice.findMany({
+      where: { imei: cleanImei },
+      take: 2,
+      select: { id: true, tenantId: true },
     });
-    if (existing) {
-      throw new ConflictException(`A device with IMEI ${cleanImei} already exists in this workspace.`);
+    if (existingAny.length > 0) {
+      throw new ConflictException(
+        existingAny[0].tenantId === tenantId
+          ? `A device with IMEI ${maskImei(cleanImei)} already exists in this workspace.`
+          : `A device with IMEI ${maskImei(cleanImei)} is already registered on the platform.`,
+      );
     }
 
     let modelRow = dto.modelId
@@ -225,8 +238,16 @@ export class DeviceOnboardingService {
       : null;
     if (!modelRow && dto.model) {
       modelRow = await this.prisma.gpsDeviceModel.findFirst({
-        where: { model: { contains: dto.model, mode: 'insensitive' } },
+        where: { model: { contains: dto.model.trim(), mode: 'insensitive' } },
       });
+    }
+    if (!modelRow) {
+      throw new BadRequestException('A valid device model (modelId or model) from the device catalog is required.');
+    }
+
+    const parsedInstallDate = dto.installationDate ? new Date(dto.installationDate) : null;
+    if (parsedInstallDate && Number.isNaN(parsedInstallDate.getTime())) {
+      throw new BadRequestException('installationDate must be a valid ISO date.');
     }
 
     const device = await this.prisma.gpsDevice.create({
@@ -234,9 +255,13 @@ export class DeviceOnboardingService {
         tenantId,
         imei: cleanImei,
         serialNumber: dto.serialNumber?.trim() || null,
-        modelId: modelRow?.id ?? null,
-        model: modelRow ? `${modelRow.brand} ${modelRow.model}` : (dto.model?.trim() || 'Teltonika FMB920'),
-        protocol: modelRow?.protocol ?? dto.protocol ?? 'teltonika',
+        deviceName: dto.deviceName?.trim() || null,
+        modelId: modelRow.id,
+        model: `${modelRow.brand} ${modelRow.model}`,
+        protocol: modelRow.protocol,
+        installationDate: parsedInstallDate,
+        technicianId: dto.technicianId?.trim() || null,
+        notes: dto.notes?.trim() || null,
         hasElock: Boolean(dto.hasElock),
         isOnline: false,
       },
@@ -257,12 +282,15 @@ export class DeviceOnboardingService {
         entity: 'GpsDevice',
         entityId: device.id,
         userEmail: actorEmail ?? 'system',
-        meta: { imei: cleanImei, model: device.model },
+        meta: { imeiMasked: maskImei(cleanImei), model: device.model, protocol: device.protocol },
       },
     });
-    await this.recordStep(tenantId, actorEmail ?? 'default', 'DEVICE_ADDED', { deviceId: device.id, imei: cleanImei });
+    await this.recordStep(tenantId, actorEmail ?? 'default', 'DEVICE_ADDED', {
+      deviceId: device.id,
+      imeiMasked: maskImei(cleanImei),
+    });
 
-    return device;
+    return { ...device, imeiMasked: maskImei(device.imei) };
   }
 
   async bulkImportDevices(
@@ -297,7 +325,13 @@ export class DeviceOnboardingService {
     return { total: rows.length, created, skipped, errors };
   }
 
-  async assignVehicle(tenantId: string, deviceId: string, vehicleId: string, actorEmail?: string) {
+  async assignVehicle(
+    tenantId: string,
+    deviceId: string,
+    vehicleId: string,
+    actorEmail?: string,
+    opts?: { reassign?: boolean },
+  ) {
     const device = await this.prisma.gpsDevice.findFirst({ where: { id: deviceId, tenantId } });
     if (!device) throw new NotFoundException('GPS device not found.');
     const vehicle = await this.prisma.vehicle.findFirst({ where: { id: vehicleId, tenantId } });
@@ -306,24 +340,53 @@ export class DeviceOnboardingService {
     const occupied = await this.prisma.gpsDevice.findFirst({
       where: { tenantId, vehicleId, id: { not: deviceId } },
     });
-    if (occupied) {
-      await this.prisma.gpsDevice.update({ where: { id: occupied.id }, data: { vehicleId: null } });
+    if (occupied && !opts?.reassign) {
+      throw new ConflictException(
+        `Vehicle ${vehicle.registrationNumber} already has an active paired device (${maskImei(occupied.imei)}). Pass reassign=true to swap explicitly.`,
+      );
     }
 
-    const updated = await this.prisma.gpsDevice.update({
-      where: { id: deviceId },
-      data: { vehicleId },
-      include: { vehicle: { select: { id: true, registrationNumber: true, name: true } } },
-    });
-    await this.prisma.auditLog.create({
-      data: {
-        tenantId,
-        action: 'ONBOARDING_DEVICE_ASSIGNED_VEHICLE',
-        entity: 'GpsDevice',
-        entityId: deviceId,
-        userEmail: actorEmail ?? 'system',
-        meta: { vehicleId, registrationNumber: vehicle.registrationNumber },
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (occupied) {
+        await tx.gpsDevice.update({ where: { id: occupied.id }, data: { vehicleId: null } });
+        await tx.auditLog.create({
+          data: {
+            tenantId,
+            action: 'DEVICE_UNPAIRED',
+            entity: 'GpsDevice',
+            entityId: occupied.id,
+            userEmail: actorEmail ?? 'system',
+            meta: {
+              vehicleId,
+              registrationNumber: vehicle.registrationNumber,
+              imeiMasked: maskImei(occupied.imei),
+              reason: 'REASSIGNED',
+              replacementDeviceId: deviceId,
+            },
+          },
+        });
+      }
+      const next = await tx.gpsDevice.update({
+        where: { id: deviceId },
+        data: { vehicleId },
+        include: { vehicle: { select: { id: true, registrationNumber: true, name: true } } },
+      });
+      await tx.auditLog.create({
+        data: {
+          tenantId,
+          action: occupied ? 'DEVICE_PAIRED' : 'ONBOARDING_DEVICE_ASSIGNED_VEHICLE',
+          entity: 'GpsDevice',
+          entityId: deviceId,
+          userEmail: actorEmail ?? 'system',
+          meta: {
+            vehicleId,
+            registrationNumber: vehicle.registrationNumber,
+            imeiMasked: maskImei(device.imei),
+            reassignedFromDeviceId: occupied?.id ?? null,
+          },
+        },
+      });
+      return next;
     });
     return updated;
   }
@@ -353,7 +416,7 @@ export class DeviceOnboardingService {
         entity: 'SimCard',
         entityId: simCardId,
         userEmail: actorEmail ?? 'system',
-        meta: { deviceId, imei: device.imei, iccid: sim.iccid },
+        meta: { deviceId, imeiMasked: maskImei(device.imei), iccidMasked: maskIccid(sim.iccid) },
       },
     });
     return updated;
@@ -443,7 +506,7 @@ export class DeviceOnboardingService {
         action: 'INSTALL_CARD_PDF_GENERATED',
         entity: 'GpsDevice',
         entityId: device.id,
-        meta: { imei: device.imei, hasApnPassword, serverHost, port },
+        meta: { imeiMasked: maskImei(device.imei), hasApnPassword, serverHost, port },
       },
     });
 
@@ -658,12 +721,13 @@ export class DeviceOnboardingService {
     );
     return {
       deviceId: device.id,
-      imei: device.imei,
+      imei: maskImei(device.imei),
+      imeiMasked: maskImei(device.imei),
       online: isReceiving,
       heartbeatStatus: device.heartbeat?.status ?? (isReceiving ? 'ONLINE' : 'NEVER_CONNECTED'),
       lastCommunicationAt: device.lastCommunicationAt?.toISOString() ?? null,
       lastPosition: lastPos,
-      sim: device.simCards[0] ?? null,
+      sim: device.simCards[0] ? { ...device.simCards[0], iccid: maskIccid(device.simCards[0].iccid) } : null,
       message: isReceiving
         ? 'Device is actively communicating with FleetPulse.'
         : 'No recent telemetry packet received yet. Check SIM activation, APN settings, server host/port, and outdoor sky view.',
@@ -705,8 +769,12 @@ export class DeviceOnboardingService {
     dto: {
       iccid: string;
       imsi?: string;
+      phoneNumber?: string;
       carrier: string;
       apn?: string;
+      apnUser?: string;
+      apnPassword?: string;
+      notes?: string;
       dataLimitMb?: number;
       dataUsedMb?: number;
       status?: string;
@@ -718,19 +786,26 @@ export class DeviceOnboardingService {
       throw new BadRequestException('ICCID must be at least 15 characters.');
     }
     const carrierMeta = AU_CARRIERS.find((c) => c.name === dto.carrier || c.code === dto.carrier);
-    return this.prisma.simCard.create({
+    const created = await this.prisma.simCard.create({
       data: {
         tenantId,
         iccid: cleanIccid,
         imsi: dto.imsi?.trim() || null,
+        phoneNumber: dto.phoneNumber?.trim() || null,
         carrier: carrierMeta?.name ?? dto.carrier,
         apn: dto.apn?.trim() || carrierMeta?.apn || 'iot.1nce.net',
+        apnUser: dto.apnUser?.trim() || null,
+        apnPassword: dto.apnPassword?.trim() ? encryptSecret(dto.apnPassword.trim()) : null,
+        notes: dto.notes?.trim() || null,
         dataLimitMb: dto.dataLimitMb ?? 500,
         dataUsedMb: dto.dataUsedMb ?? 0,
         status: dto.status ?? 'ACTIVE',
         expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
       },
     });
+    const safe = { ...created };
+    delete (safe as { apnPassword?: string | null }).apnPassword;
+    return { ...safe, hasApnPassword: Boolean(created.apnPassword), iccidMasked: maskIccid(created.iccid) };
   }
 
   async bulkImportSimCards(
@@ -858,7 +933,7 @@ export class DeviceOnboardingService {
         entity: 'DeviceInstallation',
         entityId: id,
         userEmail: actorEmail ?? 'technician',
-        meta: { deviceId: existing.deviceId, imei: existing.device.imei },
+        meta: { deviceId: existing.deviceId, imeiMasked: maskImei(existing.device.imei) },
       },
     });
     return updated;

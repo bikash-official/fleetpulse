@@ -85,12 +85,13 @@ describe('Vehicle Workspace Backend Suite', () => {
         findFirst: vi.fn().mockResolvedValue({ id: 'v1', tenantId: 't1', registrationNumber: 'NSW-001', gpsDevice: null }),
       },
       gpsDevice: {
-        findUnique: vi.fn().mockResolvedValue({ id: 'd1', vehicleId: 'v-other', imei: '352093080001234' }),
+        findMany: vi.fn().mockResolvedValue([{ id: 'd1', tenantId: 't1', vehicleId: 'v-other', imei: '352093080001232' }]),
+        findUnique: vi.fn().mockResolvedValue({ id: 'd1', vehicleId: 'v-other', imei: '352093080001232' }),
       },
     };
     const ctrl = new VehiclesController(prisma as never);
     await expect(
-      ctrl.pairDevice('t1', 'v1', { imei: '352093080001234', protocol: 'teltonika' }),
+      ctrl.pairDevice('t1', 'v1', { imei: '352093080001232', protocol: 'teltonika' }),
     ).rejects.toThrow(ConflictException);
   });
 

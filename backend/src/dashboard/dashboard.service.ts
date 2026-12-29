@@ -34,6 +34,7 @@ export interface TrackingVehicleDto {
   make: string | null;
   model: string | null;
   year: number | null;
+  vehicleType: string | null;
   vin: string | null;
   fuelType: string;
   isEv: boolean;
@@ -284,6 +285,7 @@ export class DashboardService {
       make: v.make,
       model: v.model,
       year: v.year ?? null,
+      vehicleType: v.vehicleType ?? 'UNKNOWN',
       vin: v.vin ?? null,
       fuelType: v.fuelType,
       isEv: v.isEv,

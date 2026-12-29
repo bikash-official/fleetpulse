@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { AlertTriangle, Cpu, ExternalLink, Network, Pencil, Plus, Radio, Trash2, X } from "lucide-react";
+import { AlertTriangle, Cpu, ExternalLink, Factory, Network, Pencil, Plus, Radio, ShieldCheck, Trash2, X } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -31,12 +31,43 @@ type LifecycleType =
   | "SUPPLY_UNCONFIRMED"
   | "END_OF_LIFE";
 
+interface ManufacturerRow {
+  id: string;
+  name: string;
+  slug: string;
+  websiteUrl: string | null;
+  supportEmail: string | null;
+  notes: string | null;
+  isActive: boolean;
+  _count?: { models: number };
+}
+
+interface DecoderRow {
+  key: string;
+  engine: "NATIVE" | "TRACCAR_BRIDGE" | "NONE";
+  transport: TransportType;
+  defaultPublicPort: number;
+  defaultInternalPort: number | null;
+  boundPort: number | null;
+  listening: boolean;
+  supportedModels: readonly string[];
+  aliases: readonly string[];
+  packetFormat: string;
+  authMethod: string;
+  status: "SUPPORTED" | "EXTERNAL_BRIDGE" | "CODE_ADAPTER_REQUIRED";
+}
+
 interface EndpointRow {
   id: string;
   protocolFamilyId: string;
   environment: EnvType;
   host: string;
   port: number;
+  internalPort?: number | null;
+  publicPort?: number;
+  resolvedInternalPort?: number | null;
+  decoderSupported?: boolean;
+  listenerActive?: boolean;
   transport: TransportType;
   tlsEnabled: boolean;
   isActive: boolean;
@@ -68,6 +99,13 @@ interface WiringPin {
   note: string;
 }
 
+interface CompatibilityChecklist {
+  benchLoginCaptured?: boolean;
+  benchGpsFixCaptured?: boolean;
+  offlineTransitionVerified?: boolean;
+  signedOffAt?: string | null;
+}
+
 interface DeviceModelRow {
   id: string;
   brand: string;
@@ -76,6 +114,17 @@ interface DeviceModelRow {
   protocol: string;
   defaultPort: number;
   protocolFamilyId: string | null;
+  manufacturerId?: string | null;
+  modelNumber?: string | null;
+  packetFormat?: string | null;
+  authMethod?: string | null;
+  heartbeatIntervalSec?: number;
+  defaultReportingIntervalSec?: number;
+  offlineThresholdSec?: number | null;
+  gpsStaleThresholdSec?: number;
+  documentationUrl?: string | null;
+  isActiveForCustomers?: boolean;
+  compatibilityChecklist?: CompatibilityChecklist | null;
   cellular: string | null;
   bands: string | null;
   auBand28: boolean;
@@ -85,6 +134,7 @@ interface DeviceModelRow {
   features: Record<string, unknown> | null;
   wiringDiagram: WiringPin[] | null;
   protocolFamily?: { id: string; code: string; displayName: string; engine: string } | null;
+  manufacturer?: { id: string; name: string; slug: string } | null;
 }
 
 /** Grounded in `backend/src/gateway/gateway.module.ts` native adapters. */
@@ -225,17 +275,24 @@ export function DeviceIntegrationConsole() {
   const effectiveRole = getEffectiveRole(rawRole, viewAsCustomer);
   const isSuperAdmin = effectiveRole === "SUPER_ADMIN";
 
-  const [tab, setTab] = useState<"protocols" | "models" | "endpoints">("protocols");
+  const [tab, setTab] = useState<"protocols" | "manufacturers" | "models" | "endpoints" | "decoders">("protocols");
   const [feedback, setFeedback] = useState<{ tone: "success" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Super Admin uses full CRUD endpoints; Reseller reads public registry safely (no 403 banners).
   const protocolsRes = useApiResource<ProtocolRow[]>(isSuperAdmin ? "/api/admin/protocols" : "/api/protocols");
+  const manufacturersRes = useApiResource<ManufacturerRow[]>(isSuperAdmin ? "/api/admin/manufacturers" : null);
   const modelsRes = useApiResource<DeviceModelRow[]>(isSuperAdmin ? "/api/admin/device-models" : "/api/device-models");
   const endpointsRes = useApiResource<EndpointRow[]>(isSuperAdmin ? "/api/admin/endpoints" : null);
+  const decodersRes = useApiResource<{ decoders: DecoderRow[] }>(isSuperAdmin ? "/api/admin/decoders" : null);
 
   const protocols = useMemo(() => protocolsRes.data ?? [], [protocolsRes.data]);
+  const manufacturers = useMemo(() => manufacturersRes.data ?? [], [manufacturersRes.data]);
   const models = useMemo(() => modelsRes.data ?? [], [modelsRes.data]);
+  const decoders = useMemo(
+    () => (decodersRes.data?.decoders ?? []).map((d) => ({ ...d, id: `${d.engine}-${d.key}` })),
+    [decodersRes.data],
+  );
   const endpoints = useMemo<EndpointRow[]>(() => {
     if (isSuperAdmin) return endpointsRes.data ?? [];
     return protocols.flatMap((p) =>
@@ -251,8 +308,54 @@ export function DeviceIntegrationConsole() {
     await Promise.all([
       protocolsRes.mutate(),
       modelsRes.mutate(),
+      isSuperAdmin ? manufacturersRes.mutate() : Promise.resolve(undefined),
       isSuperAdmin ? endpointsRes.mutate() : Promise.resolve(undefined),
+      isSuperAdmin ? decodersRes.mutate() : Promise.resolve(undefined),
     ]);
+  };
+
+  // --- Manufacturer modal state ---
+  const [mfgModalOpen, setMfgModalOpen] = useState(false);
+  const [editingMfg, setEditingMfg] = useState<ManufacturerRow | null>(null);
+  const [mfgName, setMfgName] = useState("");
+  const [mfgWebsite, setMfgWebsite] = useState("");
+  const [mfgEmail, setMfgEmail] = useState("");
+  const [mfgNotes, setMfgNotes] = useState("");
+
+  const openMfgModal = (row?: ManufacturerRow) => {
+    setEditingMfg(row ?? null);
+    setMfgName(row?.name ?? "");
+    setMfgWebsite(row?.websiteUrl ?? "");
+    setMfgEmail(row?.supportEmail ?? "");
+    setMfgNotes(row?.notes ?? "");
+    setMfgModalOpen(true);
+  };
+
+  const saveManufacturer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const payload = {
+        name: mfgName.trim(),
+        websiteUrl: mfgWebsite.trim() || null,
+        supportEmail: mfgEmail.trim() || null,
+        notes: mfgNotes.trim() || null,
+      };
+      if (editingMfg) {
+        await apiMutate(`/api/admin/manufacturers/${editingMfg.id}`, "PATCH", payload);
+        setFeedback({ tone: "success", text: `Updated manufacturer "${payload.name}".` });
+      } else {
+        await apiMutate("/api/admin/manufacturers", "POST", payload);
+        setFeedback({ tone: "success", text: `Added manufacturer "${payload.name}".` });
+      }
+      setMfgModalOpen(false);
+      await reloadAll();
+    } catch (err) {
+      setFeedback({ tone: "error", text: err instanceof Error ? err.message : "Failed to save manufacturer." });
+    } finally {
+      setBusy(false);
+    }
   };
 
   // --- Protocol modal state ---
@@ -339,6 +442,20 @@ export function DeviceIntegrationConsole() {
   const [mLifecycle, setMLifecycle] = useState<LifecycleType>("UNVERIFIED_ON_BENCH");
   const [mVerificationNote, setMVerificationNote] = useState("");
   const [mSourceUrl, setMSourceUrl] = useState("");
+  const [mManufacturerId, setMManufacturerId] = useState("");
+  const [mModelNumber, setMModelNumber] = useState("");
+  const [mPacketFormat, setMPacketFormat] = useState("");
+  const [mAuthMethod, setMAuthMethod] = useState("IMEI_HANDSHAKE");
+  const [mHeartbeatSec, setMHeartbeatSec] = useState("180");
+  const [mReportingSec, setMReportingSec] = useState("30");
+  const [mOfflineSec, setMOfflineSec] = useState("");
+  const [mGpsStaleSec, setMGpsStaleSec] = useState("300");
+  const [mDocUrl, setMDocUrl] = useState("");
+  const [mActiveForCust, setMActiveForCust] = useState(false);
+  const [chkLogin, setChkLogin] = useState(false);
+  const [chkFix, setChkFix] = useState(false);
+  const [chkOffline, setChkOffline] = useState(false);
+  const [chkSignedOffAt, setChkSignedOffAt] = useState("");
   const [mWiringJson, setMWiringJson] = useState("");
   const [mWiringErr, setMWiringErr] = useState<string | null>(null);
   // Features checkboxes (NL01 vs NL02 distinction explicit)
@@ -370,6 +487,21 @@ export function DeviceIntegrationConsole() {
     setMAuBand28(Boolean(row?.auBand28));
     setMLifecycle(row?.lifecycleStatus ?? "UNVERIFIED_ON_BENCH");
     setMVerificationNote(row?.verificationNote ?? "");
+    setMManufacturerId(row?.manufacturerId ?? "");
+    setMModelNumber(row?.modelNumber ?? "");
+    setMPacketFormat(row?.packetFormat ?? "");
+    setMAuthMethod(row?.authMethod ?? "IMEI_HANDSHAKE");
+    setMHeartbeatSec(String(row?.heartbeatIntervalSec ?? 180));
+    setMReportingSec(String(row?.defaultReportingIntervalSec ?? 30));
+    setMOfflineSec(row?.offlineThresholdSec ? String(row.offlineThresholdSec) : "");
+    setMGpsStaleSec(String(row?.gpsStaleThresholdSec ?? 300));
+    setMDocUrl(row?.documentationUrl ?? "");
+    setMActiveForCust(Boolean(row?.isActiveForCustomers));
+    const chk = row?.compatibilityChecklist ?? {};
+    setChkLogin(Boolean(chk.benchLoginCaptured));
+    setChkFix(Boolean(chk.benchGpsFixCaptured));
+    setChkOffline(Boolean(chk.offlineTransitionVerified));
+    setChkSignedOffAt(typeof chk.signedOffAt === "string" ? chk.signedOffAt : "");
     const f = row?.features ?? {};
     setMSourceUrl(typeof f.sourceUrl === "string" ? f.sourceUrl : "");
     setFeatGps(f.gps !== false);
@@ -451,6 +583,22 @@ export function DeviceIntegrationConsole() {
       protocolFamilyId: pf.id,
       protocol: pf.code,
       defaultPort: pf.defaultPort,
+      manufacturerId: mManufacturerId || null,
+      modelNumber: mModelNumber.trim() || null,
+      packetFormat: mPacketFormat.trim() || null,
+      authMethod: mAuthMethod.trim() || null,
+      heartbeatIntervalSec: Number(mHeartbeatSec) || 180,
+      defaultReportingIntervalSec: Number(mReportingSec) || 30,
+      offlineThresholdSec: mOfflineSec.trim() ? Number(mOfflineSec) : null,
+      gpsStaleThresholdSec: Number(mGpsStaleSec) || 300,
+      documentationUrl: mDocUrl.trim() || null,
+      isActiveForCustomers: mActiveForCust,
+      compatibilityChecklist: {
+        benchLoginCaptured: chkLogin,
+        benchGpsFixCaptured: chkFix,
+        offlineTransitionVerified: chkOffline,
+        signedOffAt: chkSignedOffAt.trim() || null,
+      },
       cellular: mCellular.trim() || null,
       bands: mBands.trim() || null,
       auBand28: mAuBand28,
@@ -485,6 +633,7 @@ export function DeviceIntegrationConsole() {
   const [eProtoFamilyId, setEProtoFamilyId] = useState("");
   const [eHost, setEHost] = useState("gps.fleetpulse.com.au");
   const [ePort, setEPort] = useState("5015");
+  const [eInternalPort, setEInternalPort] = useState("");
   const [eTransport, setETransport] = useState<TransportType>("TCP");
   const [eEnv, setEEnv] = useState<EnvType>("PROD");
   const [eActive, setEActive] = useState(true);
@@ -496,6 +645,7 @@ export function DeviceIntegrationConsole() {
     setEProtoFamilyId(row?.protocolFamilyId ?? protocols[0]?.id ?? "");
     setEHost(row?.host ?? "gps.fleetpulse.com.au");
     setEPort(String(row?.port ?? 5015));
+    setEInternalPort(row?.internalPort ? String(row.internalPort) : "");
     setETransport(row?.transport ?? "TCP");
     setEEnv(row?.environment ?? "PROD");
     setEActive(row?.isActive ?? true);
@@ -513,6 +663,7 @@ export function DeviceIntegrationConsole() {
         await apiMutate(`/api/admin/endpoints/${editingEp.id}`, "PATCH", {
           host: eHost.trim(),
           port: Number(ePort),
+          internalPort: eInternalPort.trim() ? Number(eInternalPort) : null,
           transport: eTransport,
           environment: eEnv,
           isActive: eActive,
@@ -525,6 +676,7 @@ export function DeviceIntegrationConsole() {
           protocolFamilyId: eProtoFamilyId,
           host: eHost.trim(),
           port: Number(ePort),
+          internalPort: eInternalPort.trim() ? Number(eInternalPort) : null,
           transport: eTransport,
           environment: eEnv,
           isActive: eActive,
@@ -537,14 +689,14 @@ export function DeviceIntegrationConsole() {
       setEpModalOpen(false);
       await reloadAll();
     } catch (err) {
-      setFeedback({ tone: "error", text: err instanceof Error ? err.message : "Failed to save ingestion endpoint." });
+      setFeedback({ tone: "error", text: err instanceof Error ? err.message : "Couldn't save server port." });
     } finally {
       setBusy(false);
     }
   };
 
   // --- Shared Delete confirmation ---
-  const [deleteTarget, setDeleteTarget] = useState<{ kind: "protocol" | "model" | "endpoint"; id: string; label: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ kind: "protocol" | "manufacturer" | "model" | "endpoint"; id: string; label: string } | null>(null);
 
   const confirmDelete = async () => {
     if (!deleteTarget) return;
@@ -554,9 +706,11 @@ export function DeviceIntegrationConsole() {
       const url =
         deleteTarget.kind === "protocol"
           ? `/api/admin/protocols/${deleteTarget.id}`
-          : deleteTarget.kind === "model"
-            ? `/api/admin/device-models/${deleteTarget.id}`
-            : `/api/admin/endpoints/${deleteTarget.id}`;
+          : deleteTarget.kind === "manufacturer"
+            ? `/api/admin/manufacturers/${deleteTarget.id}`
+            : deleteTarget.kind === "model"
+              ? `/api/admin/device-models/${deleteTarget.id}`
+              : `/api/admin/endpoints/${deleteTarget.id}`;
       await apiMutate(url, "DELETE");
       setFeedback({ tone: "success", text: `Deleted ${deleteTarget.label}.` });
       setDeleteTarget(null);
@@ -595,7 +749,7 @@ export function DeviceIntegrationConsole() {
         ]}
         title="Device Integration Registry"
         badge={`${protocols.length} Protocols · ${models.length} Models`}
-        description="Manage protocol families, GPS tracker models, wiring harnesses, and TCP/UDP/HTTP endpoints backing /pair-device and /device-compatibility."
+        description="Manage manufacturers, protocols, tracker models, wiring sheets, and server ports."
       />
 
       {!isSuperAdmin && (
@@ -627,7 +781,7 @@ export function DeviceIntegrationConsole() {
       <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-100">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         <span>
-          <strong>Decoder Boundary Notice:</strong> Adding a protocol row registers metadata for installers and catalogs only — it does <em>not</em> compile a packet parser. Unknown protocols require either a native adapter in <code className="font-mono">backend/src/gateway/</code> or an enabled Traccar bridge port before live telemetry can be decoded.
+          <strong>Decoder Boundary Notice:</strong> Adding a protocol row registers metadata for installers and catalogs only — it does <em>not</em> compile a packet parser. Unknown protocols require either a native adapter in <code className="font-mono">backend/src/gateway/</code> or an enabled Traccar bridge port before live data can be read.
         </span>
       </div>
 
@@ -640,6 +794,15 @@ export function DeviceIntegrationConsole() {
         >
           <Radio className="h-3.5 w-3.5" aria-hidden="true" /> Protocol Families ({protocols.length})
         </button>
+        {isSuperAdmin && (
+          <button
+            type="button"
+            onClick={() => setTab("manufacturers")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold cursor-pointer ${tab === "manufacturers" ? "bg-[#0B1E3B] text-white" : "bg-slate-100 text-slate-700 dark:bg-[#10213A] dark:text-slate-200"}`}
+          >
+            <Factory className="h-3.5 w-3.5" aria-hidden="true" /> Manufacturers ({manufacturers.length})
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setTab("models")}
@@ -652,8 +815,17 @@ export function DeviceIntegrationConsole() {
           onClick={() => setTab("endpoints")}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold cursor-pointer ${tab === "endpoints" ? "bg-[#0B1E3B] text-white" : "bg-slate-100 text-slate-700 dark:bg-[#10213A] dark:text-slate-200"}`}
         >
-          <Network className="h-3.5 w-3.5" aria-hidden="true" /> Ingestion Endpoints ({endpoints.length})
+          <Network className="h-3.5 w-3.5" aria-hidden="true" /> Server Ports ({endpoints.length})
         </button>
+        {isSuperAdmin && (
+          <button
+            type="button"
+            onClick={() => setTab("decoders")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold cursor-pointer ${tab === "decoders" ? "bg-[#0B1E3B] text-white" : "bg-slate-100 text-slate-700 dark:bg-[#10213A] dark:text-slate-200"}`}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" /> Decoders &amp; Compatibility ({decoders.length})
+          </button>
+        )}
       </div>
 
       {/* Panel A: Protocol Families */}
@@ -740,6 +912,75 @@ export function DeviceIntegrationConsole() {
                   },
                 ]
               : []),
+          ]}
+        />
+      )}
+
+      {/* Panel M: Manufacturers */}
+      {tab === "manufacturers" && isSuperAdmin && (
+        <DataTable
+          title="GPS Hardware Manufacturers"
+          total={manufacturers.length}
+          loading={manufacturersRes.isLoading}
+          error={manufacturersRes.errorMessage}
+          onRetry={() => void manufacturersRes.retry()}
+          rows={manufacturers}
+          headerActions={
+            <button type="button" onClick={() => openMfgModal()} className="inline-flex items-center gap-1 rounded-lg bg-[#0B1E3B] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer">
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add Manufacturer
+            </button>
+          }
+          columns={[
+            { key: "name", header: "Manufacturer", render: (r) => <div><div className="font-semibold">{r.name}</div><div className="font-mono text-[10px] text-slate-500">{r.slug}</div></div> },
+            { key: "web", header: "Website", render: (r) => r.websiteUrl ? <a href={r.websiteUrl} target="_blank" rel="noopener noreferrer" className="text-[#1D4ED8] hover:underline">{r.websiteUrl}</a> : "—" },
+            { key: "email", header: "Support Email", render: (r) => r.supportEmail ?? "—" },
+            { key: "models", header: "Models", align: "right", render: (r) => <span className="tabular-nums">{r._count?.models ?? 0}</span> },
+            {
+              key: "act",
+              header: "Actions",
+              align: "right",
+              render: (r) => (
+                <div className="inline-flex items-center gap-1.5">
+                  <button type="button" aria-label={`Edit manufacturer ${r.name}`} onClick={() => openMfgModal(r)} className="rounded border border-slate-300 px-2 py-1 text-[10px] cursor-pointer"><Pencil className="h-3 w-3" /></button>
+                  <button type="button" aria-label={`Delete manufacturer ${r.name}`} onClick={() => setDeleteTarget({ kind: "manufacturer", id: r.id, label: `manufacturer ${r.name}` })} className="rounded border border-red-200 px-2 py-1 text-[10px] text-red-700 cursor-pointer"><Trash2 className="h-3 w-3" /></button>
+                </div>
+              ),
+            },
+          ]}
+        />
+      )}
+
+      {/* Panel D: Decoders & Compatibility */}
+      {tab === "decoders" && isSuperAdmin && (
+        <DataTable
+          title="Registered Runtime Decoders & Compatibility"
+          total={decoders.length}
+          loading={decodersRes.isLoading}
+          error={decodersRes.errorMessage}
+          onRetry={() => void decodersRes.retry()}
+          rows={decoders}
+          columns={[
+            { key: "key", header: "Protocol Key", render: (r) => <span className="font-mono font-semibold">{r.key}</span> },
+            { key: "engine", header: "Engine", render: (r) => <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold dark:bg-[#10213A]">{r.engine}</span> },
+            { key: "ports", header: "Public / Internal Port", render: (r) => <span className="font-mono">{r.transport} :{r.defaultPublicPort} / {r.boundPort ?? r.defaultInternalPort ? `:${r.boundPort ?? r.defaultInternalPort}` : "—"}</span> },
+            { key: "fmt", header: "Packet Format / Auth", render: (r) => <div className="text-[11px]"><div>{r.packetFormat}</div><div className="font-mono text-[10px] text-slate-500">{r.authMethod}</div></div> },
+            {
+              key: "status",
+              header: "Decoder Status",
+              render: (r) => (
+                <span className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                  r.status === "SUPPORTED"
+                    ? "bg-emerald-100 text-emerald-900"
+                    : r.status === "EXTERNAL_BRIDGE"
+                      ? "bg-sky-100 text-sky-900"
+                      : "bg-amber-100 text-amber-950 border border-amber-300"
+                }`}>
+                  {r.status === "CODE_ADAPTER_REQUIRED" && <AlertTriangle className="h-3 w-3" />}
+                  {r.status}
+                  {r.listening ? " · LISTENING" : ""}
+                </span>
+              ),
+            },
           ]}
         />
       )}
@@ -844,14 +1085,14 @@ export function DeviceIntegrationConsole() {
         />
       )}
 
-      {/* Panel C: Ingestion Endpoints */}
+      {/* Panel C: Server Ports */}
       {tab === "endpoints" && (
         <div className="space-y-3">
           <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-700 dark:border-[#1E3354] dark:bg-[#10213A] dark:text-slate-200">
-            Endpoint changes persist in PostgreSQL immediately for installer cards and catalogs. Live TCP/UDP listeners bind at gateway startup via <code className="font-mono">GATEWAY_*_PORT</code> environment variables.
+            Server port changes save immediately for setup cards and the Device Library. Live listeners bind at startup via <code className="font-mono">GATEWAY_*_PORT</code> environment settings.
           </div>
           <DataTable
-            title="Ingestion Endpoints"
+            title="Server Ports"
             total={endpoints.length}
             loading={isSuperAdmin ? endpointsRes.isLoading : protocolsRes.isLoading}
             error={isSuperAdmin ? endpointsRes.errorMessage : protocolsRes.errorMessage}
@@ -876,8 +1117,16 @@ export function DeviceIntegrationConsole() {
               },
               {
                 key: "hp",
-                header: "Host : Port",
-                render: (r) => <span className="font-mono">{r.host}:{r.port}</span>,
+                header: "Host : Public / Internal Port",
+                render: (r) => (
+                  <div className="font-mono">
+                    <div>{r.host}:{r.publicPort ?? r.port}</div>
+                    <div className="text-[10px] text-slate-500">
+                      Internal: {r.resolvedInternalPort ?? r.internalPort ? `:${r.resolvedInternalPort ?? r.internalPort}` : "—"}
+                      {r.listenerActive ? " · LISTENING" : ""}
+                    </div>
+                  </div>
+                ),
               },
               {
                 key: "transport",
@@ -1079,7 +1328,55 @@ export function DeviceIntegrationConsole() {
             <label className="block font-semibold">Verification Note
               <input value={mVerificationNote} onChange={(e) => setMVerificationNote(e.target.value)} placeholder="UNVERIFIED_ON_BENCH pending hex capture" className="mt-1 w-full rounded-lg border px-3 py-2 font-normal dark:border-[#1E3354] dark:bg-[#10213A]" />
             </label>
+            <label className="block font-semibold">Manufacturer (Optional)
+              <select value={mManufacturerId} onChange={(e) => setMManufacturerId(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 font-normal dark:border-[#1E3354] dark:bg-[#10213A]">
+                <option value="">Unlinked</option>
+                {manufacturers.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+              </select>
+            </label>
+            <label className="block font-semibold">Model Number / Revision
+              <input value={mModelNumber} onChange={(e) => setMModelNumber(e.target.value)} placeholder="e.g. NL02-V1.01" className="mt-1 w-full rounded-lg border px-3 py-2 font-mono font-normal dark:border-[#1E3354] dark:bg-[#10213A]" />
+            </label>
+            <label className="block font-semibold">Packet Format
+              <input value={mPacketFormat} onChange={(e) => setMPacketFormat(e.target.value)} placeholder="Codec 8E / JT808 0x7e" className="mt-1 w-full rounded-lg border px-3 py-2 font-normal dark:border-[#1E3354] dark:bg-[#10213A]" />
+            </label>
+            <label className="block font-semibold">Auth Method
+              <input value={mAuthMethod} onChange={(e) => setMAuthMethod(e.target.value)} placeholder="IMEI_HANDSHAKE" className="mt-1 w-full rounded-lg border px-3 py-2 font-mono font-normal dark:border-[#1E3354] dark:bg-[#10213A]" />
+            </label>
+            <label className="block font-semibold">Documentation URL
+              <input type="url" value={mDocUrl} onChange={(e) => setMDocUrl(e.target.value)} placeholder="https://..." className="mt-1 w-full rounded-lg border px-3 py-2 font-normal dark:border-[#1E3354] dark:bg-[#10213A]" />
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block font-semibold">Heartbeat (s)
+                <input type="number" min={15} value={mHeartbeatSec} onChange={(e) => setMHeartbeatSec(e.target.value)} className="mt-1 w-full rounded border px-2 py-2 font-mono font-normal dark:border-[#1E3354] dark:bg-[#10213A]" />
+              </label>
+              <label className="block font-semibold">Reporting (s)
+                <input type="number" min={5} value={mReportingSec} onChange={(e) => setMReportingSec(e.target.value)} className="mt-1 w-full rounded border px-2 py-2 font-mono font-normal dark:border-[#1E3354] dark:bg-[#10213A]" />
+              </label>
+              <label className="block font-semibold">Offline Threshold (s)
+                <input type="number" min={15} value={mOfflineSec} onChange={(e) => setMOfflineSec(e.target.value)} placeholder="auto (3x)" className="mt-1 w-full rounded border px-2 py-2 font-mono font-normal dark:border-[#1E3354] dark:bg-[#10213A]" />
+              </label>
+              <label className="block font-semibold">GPS Stale (s)
+                <input type="number" min={30} value={mGpsStaleSec} onChange={(e) => setMGpsStaleSec(e.target.value)} className="mt-1 w-full rounded border px-2 py-2 font-mono font-normal dark:border-[#1E3354] dark:bg-[#10213A]" />
+              </label>
+            </div>
           </div>
+
+          <fieldset className="rounded-xl border border-amber-200 bg-amber-50/40 p-3 dark:border-amber-900 dark:bg-amber-950/20">
+            <legend className="px-1 font-semibold">Compatibility Verification &amp; Customer Activation Gate</legend>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={chkLogin} onChange={(e) => setChkLogin(e.target.checked)} /> Bench login/auth captured</label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={chkFix} onChange={(e) => setChkFix(e.target.checked)} /> Bench valid GPS fix captured</label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={chkOffline} onChange={(e) => setChkOffline(e.target.checked)} /> Offline transition verified</label>
+              <label className="block font-semibold">Signed Off Date (ISO)
+                <input value={chkSignedOffAt} onChange={(e) => setChkSignedOffAt(e.target.value)} placeholder="2026-12-29T00:00:00Z" className="mt-1 w-full rounded border px-2 py-1 font-mono font-normal dark:border-[#1E3354] dark:bg-[#10213A]" />
+              </label>
+            </div>
+            <label className="mt-2 inline-flex items-center gap-2 font-semibold cursor-pointer">
+              <input type="checkbox" checked={mActiveForCust} onChange={(e) => setMActiveForCust(e.target.checked)} />
+              Active for customers (requires supported decoder + complete checklist)
+            </label>
+          </fieldset>
 
           <div className="space-y-1">
             <div className="flex items-center justify-between font-semibold">
@@ -1100,7 +1397,7 @@ export function DeviceIntegrationConsole() {
       </ModalShell>
 
       {/* Endpoint Modal */}
-      <ModalShell open={epModalOpen} title={editingEp ? `Edit Endpoint: ${editingEp.host}:${editingEp.port}` : "Add Ingestion Endpoint"} onClose={() => setEpModalOpen(false)}>
+      <ModalShell open={epModalOpen} title={editingEp ? `Edit Server Port: ${editingEp.host}:${editingEp.port}` : "Add Server Port"} onClose={() => setEpModalOpen(false)}>
         <form onSubmit={(e) => void saveEndpoint(e)} className="space-y-3 text-xs">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="block font-semibold">Protocol
@@ -1117,8 +1414,11 @@ export function DeviceIntegrationConsole() {
             <label className="block font-semibold">Host
               <input required value={eHost} onChange={(e) => setEHost(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 font-mono font-normal dark:border-[#1E3354] dark:bg-[#10213A]" />
             </label>
-            <label className="block font-semibold">Port
+            <label className="block font-semibold">Public Port
               <input required type="number" min={1} max={65535} value={ePort} onChange={(e) => setEPort(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 font-mono font-normal dark:border-[#1E3354] dark:bg-[#10213A]" />
+            </label>
+            <label className="block font-semibold">Internal Listener Port (Optional)
+              <input type="number" min={1} max={65535} value={eInternalPort} onChange={(e) => setEInternalPort(e.target.value)} placeholder="e.g. 6027 / 6015" className="mt-1 w-full rounded-lg border px-3 py-2 font-mono font-normal dark:border-[#1E3354] dark:bg-[#10213A]" />
             </label>
             <label className="block font-semibold">Transport
               <select value={eTransport} onChange={(e) => setETransport(e.target.value as TransportType)} className="mt-1 w-full rounded-lg border px-3 py-2 font-normal dark:border-[#1E3354] dark:bg-[#10213A]">
@@ -1143,6 +1443,30 @@ export function DeviceIntegrationConsole() {
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setEpModalOpen(false)} className="rounded-lg border px-4 py-2 font-semibold cursor-pointer">Cancel</button>
             <button type="submit" disabled={busy} className="rounded-lg bg-[#0B1E3B] px-4 py-2 font-semibold text-white disabled:opacity-50 cursor-pointer">{busy ? "Saving..." : "Save Endpoint"}</button>
+          </div>
+        </form>
+      </ModalShell>
+
+      {/* Manufacturer Modal */}
+      <ModalShell open={mfgModalOpen} title={editingMfg ? `Edit Manufacturer: ${editingMfg.name}` : "Add Manufacturer"} onClose={() => setMfgModalOpen(false)}>
+        <form onSubmit={(e) => void saveManufacturer(e)} className="space-y-3 text-xs">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="block font-semibold">Name
+              <input required value={mfgName} onChange={(e) => setMfgName(e.target.value)} placeholder="e.g. Teltonika" className="mt-1 w-full rounded-lg border px-3 py-2 font-normal dark:border-[#1E3354] dark:bg-[#10213A]" />
+            </label>
+            <label className="block font-semibold">Support Email
+              <input type="email" value={mfgEmail} onChange={(e) => setMfgEmail(e.target.value)} placeholder="support@vendor.example" className="mt-1 w-full rounded-lg border px-3 py-2 font-normal dark:border-[#1E3354] dark:bg-[#10213A]" />
+            </label>
+          </div>
+          <label className="block font-semibold">Website URL
+            <input type="url" value={mfgWebsite} onChange={(e) => setMfgWebsite(e.target.value)} placeholder="https://..." className="mt-1 w-full rounded-lg border px-3 py-2 font-normal dark:border-[#1E3354] dark:bg-[#10213A]" />
+          </label>
+          <label className="block font-semibold">Notes
+            <textarea rows={2} value={mfgNotes} onChange={(e) => setMfgNotes(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 font-normal dark:border-[#1E3354] dark:bg-[#10213A]" />
+          </label>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setMfgModalOpen(false)} className="rounded-lg border px-4 py-2 font-semibold cursor-pointer">Cancel</button>
+            <button type="submit" disabled={busy} className="rounded-lg bg-[#0B1E3B] px-4 py-2 font-semibold text-white disabled:opacity-50 cursor-pointer">{busy ? "Saving..." : "Save Manufacturer"}</button>
           </div>
         </form>
       </ModalShell>

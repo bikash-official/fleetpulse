@@ -221,9 +221,12 @@ model User {
   email              String
   name               String
   role               String    @default("OPERATOR")
-  passwordHash       String
-  mustChangePassword Boolean   @default(false)
-  parentUserId       String?
+  passwordHash           String
+  mustChangePassword     Boolean   @default(false)
+  googleId               String?   @unique
+  passwordResetTokenHash String?
+  passwordResetExpiresAt DateTime? @db.Timestamptz(6)
+  parentUserId           String?
   preferences        Json?
   termsAcceptedAt    DateTime? @db.Timestamptz(6)
   termsVersion       String?
@@ -244,6 +247,7 @@ model User {
   @@unique([tenantId, email])
   @@index([tenantId])
   @@index([tenantId, deletedAt])
+  @@index([passwordResetTokenHash])
   @@map("users")
 }
 
@@ -258,7 +262,7 @@ model Vehicle {
   make               String?
   model              String?
   year               Int?
-  vehicleType        String?
+  vehicleType        String?       @default("UNKNOWN")
   vin                String?
   archivedAt         DateTime?     @db.Timestamptz(6)
   fuelType           String        @default("DIESEL")
@@ -394,6 +398,10 @@ model GpsDevice {
   satelliteImei       String?
   secondarySimNumber  String?
   shiftGroupId        String?
+  deviceName          String?
+  installationDate    DateTime? @db.Timestamptz(6)
+  technicianId        String?
+  notes               String?
   createdAt           DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt           DateTime  @updatedAt @db.Timestamptz(6)
 
@@ -2060,6 +2068,7 @@ model IngestionEndpoint {
   environment      EndpointEnvironment @default(PROD)
   host             String
   port             Int
+  internalPort     Int?
   transport        ProtocolTransport   @default(TCP)
   tlsEnabled       Boolean             @default(false)
   isActive         Boolean             @default(true)
@@ -2075,33 +2084,63 @@ model IngestionEndpoint {
   @@map("ingestion_endpoints")
 }
 
+model Manufacturer {
+  id           String   @id @default(cuid())
+  name         String   @unique
+  slug         String   @unique
+  websiteUrl   String?
+  supportEmail String?
+  notes        String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(6)
+
+  models GpsDeviceModel[]
+
+  @@map("manufacturers")
+}
+
 model GpsDeviceModel {
-  id               String                @id @default(cuid())
-  brand            String
-  model            String                @unique
-  protocol         String
-  defaultPort      Int
-  features         Json
-  wiringDiagram    Json?
-  imageUrl         String?
-  protocolFamilyId String?
-  sku              String?
-  cellular         String?
-  bands            String?
-  auBand28         Boolean               @default(false)
-  auCompatible     Boolean?
-  lifecycleStatus  DeviceLifecycleStatus @default(SPECIFICATION_ONLY)
-  verificationNote String?
-  smsTemplates     Json?
-  limitations      Json?
-  source           String                @default("FLEETPULSE_VERIFIED")
-  createdAt        DateTime              @default(now()) @db.Timestamptz(6)
-  updatedAt        DateTime              @updatedAt @db.Timestamptz(6)
+  id                          String                @id @default(cuid())
+  brand                       String
+  model                       String                @unique
+  protocol                    String
+  defaultPort                 Int
+  features                    Json
+  wiringDiagram               Json?
+  imageUrl                    String?
+  protocolFamilyId            String?
+  manufacturerId              String?
+  modelNumber                 String?
+  packetFormat                String?
+  authMethod                  String?
+  telemetryFields             Json?
+  heartbeatIntervalSec        Int                   @default(180)
+  defaultReportingIntervalSec Int                   @default(30)
+  offlineThresholdSec         Int?
+  gpsStaleThresholdSec        Int                   @default(300)
+  documentationUrl            String?
+  isActiveForCustomers        Boolean               @default(false)
+  compatibilityChecklist      Json?
+  sku                         String?
+  cellular                    String?
+  bands                       String?
+  auBand28                    Boolean               @default(false)
+  auCompatible                Boolean?
+  lifecycleStatus             DeviceLifecycleStatus @default(SPECIFICATION_ONLY)
+  verificationNote            String?
+  smsTemplates                Json?
+  limitations                 Json?
+  source                      String                @default("FLEETPULSE_VERIFIED")
+  createdAt                   DateTime              @default(now()) @db.Timestamptz(6)
+  updatedAt                   DateTime              @updatedAt @db.Timestamptz(6)
 
   protocolFamily ProtocolFamily? @relation(fields: [protocolFamilyId], references: [id], onDelete: SetNull)
+  manufacturer   Manufacturer?   @relation(fields: [manufacturerId], references: [id], onDelete: SetNull)
   devices        GpsDevice[]
 
   @@index([protocolFamilyId])
+  @@index([manufacturerId])
   @@map("gps_device_models")
 }
 
@@ -2174,10 +2213,22 @@ model DeviceHeartbeat {
   batteryPct           Float?
   tcpConnected         Boolean   @default(false)
   status               String    @default("NEVER_CONNECTED")
+  connectionState      String    @default("NOT_CONFIGURED")
   communicationStatus  String    @default("NEVER_CONNECTED")
   gpsStatus            String    @default("NEVER_RECEIVED")
   powerStatus          String    @default("UNKNOWN")
   cellularStatus       String    @default("UNKNOWN")
+  registeredAt         DateTime? @db.Timestamptz(6)
+  authenticatedAt      DateTime? @db.Timestamptz(6)
+  lastPacketAt         DateTime? @db.Timestamptz(6)
+  lastGpsFixAt         DateTime? @db.Timestamptz(6)
+  lastLatitude         Float?
+  lastLongitude        Float?
+  lastSpeedKmh         Float?
+  lastIgnition         Boolean?
+  gsmSignal            Int?
+  lastError            String?
+  lastErrorAt          DateTime? @db.Timestamptz(6)
   dataSource           String    @default("LIVE")
   createdAt            DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt            DateTime  @updatedAt @db.Timestamptz(6)
@@ -2186,6 +2237,7 @@ model DeviceHeartbeat {
   device GpsDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, status])
+  @@index([tenantId, connectionState])
   @@index([tenantId, communicationStatus])
   @@index([tenantId, lastHeartbeatAt(sort: Desc)])
   @@map("device_heartbeats")

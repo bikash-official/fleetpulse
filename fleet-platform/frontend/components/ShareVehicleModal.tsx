@@ -83,7 +83,7 @@ export function ShareVehicleModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
-      aria-label={`Share live tracking for ${plate}`}
+      aria-label={`Share live map for ${plate}`}
       onClick={onClose}
     >
       <div
@@ -92,7 +92,7 @@ export function ShareVehicleModal({
       >
         <div className="flex items-center justify-between bg-[#0B1E3B] px-4 py-3 text-white">
           <span className="flex items-center gap-2 text-sm font-bold">
-            <Share2 className="h-4 w-4 text-[#38BDF8]" /> Share Live Tracking · {plate}
+            <Share2 className="h-4 w-4 text-[#38BDF8]" /> Share Live Map · {plate}
           </span>
           <button type="button" aria-label="Close share modal" onClick={onClose} className="rounded p-1 hover:bg-white/15 cursor-pointer">
             <X className="h-4 w-4" />

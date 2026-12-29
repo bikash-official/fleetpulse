@@ -17,7 +17,7 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { SkeletonTableRows } from "@/components/ui/Skeleton";
-import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
+import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
 
 interface GatewayMetrics {
   enabled: boolean;
@@ -40,8 +40,8 @@ interface GatewayProtocol {
   version: string;
   transport: string;
   defaultPort: number;
-  devPort: number;
-  crc: string;
+  devPort?: number;
+  crc?: string;
   models: string[];
   status: string;
 }
@@ -77,10 +77,7 @@ interface TelemetryHealthState {
 }
 
 const fetcher = async <T,>(path: string): Promise<T> => {
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    headers: getAuthHeaders(),
-    cache: "no-store",
-  });
+  const res = await fetchWithAuthRetry(path, DEFAULT_TENANT_ID, { cache: "no-store" });
   if (!res.ok) {
     throw new Error(`Gateway API failed (HTTP ${res.status})`);
   }
@@ -182,7 +179,7 @@ export default function GatewayObservabilityPage() {
           className="inline-flex min-h-[36px] items-center gap-2 rounded-lg bg-[#0B1E3B] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#16335F] cursor-pointer"
         >
           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-          Refresh Telemetry
+          Refresh Data
         </button>
       </div>
 
@@ -292,22 +289,33 @@ export default function GatewayObservabilityPage() {
                   <th className="px-4 py-2.5 font-semibold">Adapter</th>
                   <th className="px-4 py-2.5 font-semibold">Version</th>
                   <th className="px-4 py-2.5 font-semibold">Transport</th>
-                  <th className="px-4 py-2.5 font-semibold">Prod / Dev Port</th>
-                  <th className="px-4 py-2.5 font-semibold">Integrity</th>
+                  <th className="px-4 py-2.5 font-semibold">Public / Internal Port</th>
+                  <th className="px-4 py-2.5 font-semibold">Listener</th>
                   <th className="px-4 py-2.5 font-semibold">Models</th>
                   <th className="px-4 py-2.5 font-semibold">Mode</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-[#1E3354]">
-                {protocols.map((p) => (
+                {protocols.map((p) => {
+                  const listener = metrics?.listeners.find((l) => l.protocol.toLowerCase() === p.name.toLowerCase());
+                  const internalPort = listener?.port ?? p.devPort ?? null;
+                  return (
                   <tr key={p.name} className="hover:bg-slate-50/70 dark:hover:bg-[#10213A]/50">
                     <td className="px-4 py-3 font-semibold text-[#0B1E3B] dark:text-white">{p.name}</td>
                     <td className="px-4 py-3 text-slate-700 dark:text-slate-200">{p.version}</td>
                     <td className="px-4 py-3 text-slate-700 dark:text-slate-200">{p.transport}</td>
                     <td className="px-4 py-3 font-mono text-slate-700 dark:text-slate-200">
-                      :{p.defaultPort} / :{p.devPort}
+                      :{p.defaultPort} / {internalPort ? `:${internalPort}` : "—"}
                     </td>
-                    <td className="px-4 py-3 text-slate-700 dark:text-slate-200">{p.crc}</td>
+                    <td className="px-4 py-3 text-slate-700 dark:text-slate-200">
+                      {listener ? (
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${listener.listening ? "bg-emerald-100 text-emerald-900" : "bg-amber-100 text-amber-900"}`}>
+                          {listener.listening ? `LISTENING :${listener.port}` : "STANDBY"}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-slate-500">{p.crc ?? "External/HTTP"}</span>
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-slate-700 dark:text-slate-200">{p.models.join(", ")}</td>
                     <td className="px-4 py-3">
                       <span
@@ -321,7 +329,8 @@ export default function GatewayObservabilityPage() {
                       </span>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -361,8 +370,8 @@ export default function GatewayObservabilityPage() {
         ) : !statuses || statuses.items.length === 0 ? (
           <div className="p-4">
             <EmptyState
-              title="No devices registered"
-              description="Use Device Onboarding to register an IMEI and SIM card before inspecting gateway status."
+              title="No trackers reporting yet"
+              description="We haven't received any data from a tracker yet. Add a tracker and check the wiring."
             />
           </div>
         ) : (

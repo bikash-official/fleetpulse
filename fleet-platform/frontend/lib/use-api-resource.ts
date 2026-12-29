@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import useSWR, { type KeyedMutator, type SWRConfiguration } from "swr";
 import { ApiHttpError, DEFAULT_TENANT_ID, fetchWithAuthRetry } from "./api";
 
@@ -14,6 +15,10 @@ export interface ApiResourceResult<T> {
   error: ApiHttpError | undefined;
   status: number | null;
   isAuthError: boolean;
+  /** True only while the very first request has not settled yet (not on background refetches). */
+  isInitialLoad: boolean;
+  /** True during the initial 500ms grace window so transient network errors do not flash. */
+  isGracePeriod: boolean;
   isLoading: boolean;
   isValidating: boolean;
   isEmpty: boolean;
@@ -50,7 +55,7 @@ function defaultIsEmpty(data: unknown): boolean {
 /**
  * Shared client data-loading hook wrapping SWR + `fetchWithAuthRetry`.
  * Guarantees: `res.ok` checking, single-flight `401 -> /api/auth/refresh -> retry`,
- * typed HTTP errors, loading/validating flags, and empty detection.
+ * typed HTTP errors, `isInitialLoad` (first fetch only), 500ms grace window, and empty detection.
  */
 export function useApiResource<T>(
   path: string | null | undefined,
@@ -58,6 +63,13 @@ export function useApiResource<T>(
 ): ApiResourceResult<T> {
   const { tenantId = DEFAULT_TENANT_ID, emptyWhen, ...swrOpts } = options;
   const key = path ? ([path, tenantId] as const) : null;
+  const [graceElapsed, setGraceElapsed] = useState(false);
+
+  useEffect(() => {
+    if (!path) return;
+    const timer = window.setTimeout(() => setGraceElapsed(true), 500);
+    return () => window.clearTimeout(timer);
+  }, [path]);
 
   const { data, error, isLoading, isValidating, mutate } = useSWR<T, ApiHttpError>(
     key,
@@ -71,6 +83,9 @@ export function useApiResource<T>(
 
   const status = error instanceof ApiHttpError ? error.status : null;
   const isAuthError = status === 401;
+  const hasPath = Boolean(path);
+  const isInitialLoad = hasPath && data === undefined && !error && (isLoading || !graceElapsed);
+  const isGracePeriod = hasPath && !graceElapsed;
   const errorMessage = error
     ? isAuthError
       ? "Session expired or missing. Sign in to load live data."
@@ -87,7 +102,9 @@ export function useApiResource<T>(
     error,
     status,
     isAuthError,
-    isLoading: Boolean(path) && isLoading,
+    isInitialLoad,
+    isGracePeriod,
+    isLoading: hasPath && isLoading,
     isValidating,
     isEmpty,
     errorMessage,
