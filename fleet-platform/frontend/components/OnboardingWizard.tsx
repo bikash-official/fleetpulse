@@ -26,11 +26,11 @@ export const TOUR_STEPS = [
     icon: Upload,
   },
   {
-    id: "pair",
-    title: "Pair Your First GPS Tracker",
-    description: "Pick your tracker model, enter its 15-digit IMEI, and print the installer setup card automatically.",
-    ctaLabel: "Pair a Tracker",
-    href: "/pair-device",
+    id: "drivers",
+    title: "Assign Your Drivers",
+    description: "Add licensed drivers and link them to your vehicles while FleetPulse support provisions your tracking hardware.",
+    ctaLabel: "Open Drivers",
+    href: "/drivers",
     icon: Radio,
   },
   {

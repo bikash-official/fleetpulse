@@ -96,13 +96,13 @@ const SUPER_ADMIN_ONLY_PREFIXES = ["/simulator"];
 const REGISTRY_AND_ADMIN_PREFIXES = [
   "/admin",
   "/gateway",
+  "/pair-device",
   "/devices/mapping",
   "/device-compatibility",
   "/troubleshooting",
   "/settings/device-integration",
 ];
 const OWNER_AND_ABOVE_PREFIXES = [
-  "/pair-device",
   "/onboarding",
   "/commands",
   "/developer",

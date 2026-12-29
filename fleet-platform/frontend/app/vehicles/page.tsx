@@ -22,6 +22,13 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { SummaryCardGrid } from "@/components/ui/SummaryCardGrid";
 import { API_BASE_URL, getAuthHeaders } from "@/lib/api";
 import {
+  getEffectiveRole,
+  getViewAsServerSnapshot,
+  getViewAsSnapshot,
+  isResellerOrAboveRole,
+  subscribeViewAs,
+} from "@/lib/roles";
+import {
   getStoredUserRoleServerSnapshot,
   getStoredUserRoleSnapshot,
   getViewModeServerSnapshot,
@@ -102,7 +109,10 @@ function csvSafe(v: unknown): string {
 
 export default function VehiclesPage() {
   const role = useSyncExternalStore(subscribeStoredUserRole, getStoredUserRoleSnapshot, getStoredUserRoleServerSnapshot);
+  const viewAsCustomer = useSyncExternalStore(subscribeViewAs, getViewAsSnapshot, getViewAsServerSnapshot);
   const viewMode = useSyncExternalStore(subscribeViewMode, getViewModeSnapshot, getViewModeServerSnapshot);
+  const effectiveRole = getEffectiveRole(role, viewAsCustomer);
+  const isPlatformStaff = Boolean(role) && isResellerOrAboveRole(effectiveRole);
   const isSimple =
     viewMode === "CUSTOMER_SIMPLE" ||
     (!viewMode && Boolean(role) && ["DISPATCHER", "CUSTOMER", "DRIVER"].includes((role ?? "").toUpperCase()));
@@ -124,7 +134,8 @@ export default function VehiclesPage() {
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [reg, setReg] = useState("");
   const [vName, setVName] = useState("");
-  const [newBranch, setNewBranch] = useState("Sydney Metro Hub");
+  const [newDriverId, setNewDriverId] = useState("");
+  const [newGroup, setNewGroup] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
 
   const qs = new URLSearchParams({ page: String(page), size: "25", sortBy, sortDir });
@@ -144,7 +155,18 @@ export default function VehiclesPage() {
     },
   );
 
-  const visibleCols = ALL_COLUMNS.filter((c) => (!isSimple || !c.deviceOnly) && !hiddenCols.has(c.key));
+  const { data: driversList } = useSWR<Array<{ id: string; name: string }>>(
+    addOpen ? "/api/drivers-v2" : null,
+    async (p: string) => {
+      const res = await fetch(`${API_BASE_URL}${p}`, { headers: getAuthHeaders(), cache: "no-store" });
+      if (!res.ok) return [];
+      return res.json();
+    },
+  );
+
+  const visibleCols = ALL_COLUMNS.filter(
+    (c) => (isPlatformStaff || !c.deviceOnly) && (!isSimple || !c.deviceOnly) && !hiddenCols.has(c.key),
+  );
   const rows = data?.rows ?? [];
   const startIdx = data && data.total > 0 ? (page - 1) * data.size + 1 : 0;
   const endIdx = data ? Math.min(page * data.size, data.total) : 0;
@@ -177,7 +199,12 @@ export default function VehiclesPage() {
     const res = await fetch(`${API_BASE_URL}/api/vehicles`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ registrationNumber: reg, name: vName, branchName: newBranch }),
+      body: JSON.stringify({
+        registrationNumber: reg,
+        name: vName,
+        ...(newGroup ? { vehicleGroup: newGroup } : {}),
+        ...(newDriverId ? { driverId: newDriverId } : {}),
+      }),
     });
     if (!res.ok) {
       setNotice(`Create failed (HTTP ${res.status})`);
@@ -186,6 +213,8 @@ export default function VehiclesPage() {
     setNotice(`Vehicle ${reg.toUpperCase()} created.`);
     setReg("");
     setVName("");
+    setNewDriverId("");
+    setNewGroup("");
     setAddOpen(false);
     await mutate();
   };
@@ -222,9 +251,11 @@ export default function VehiclesPage() {
               <Link href="/vehicle-groups" className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#1E3354] dark:bg-[#10213A] dark:text-slate-100">
                 <FolderKanban className="h-3.5 w-3.5" /> Groups
               </Link>
-              <Link href="/pair-device" className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#1D4ED8] bg-blue-50 px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] hover:bg-blue-100">
-                <Link2 className="h-3.5 w-3.5" /> Pair Device
-              </Link>
+              {isPlatformStaff && (
+                <Link href="/pair-device" className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#1D4ED8] bg-blue-50 px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] hover:bg-blue-100">
+                  <Link2 className="h-3.5 w-3.5" /> Pair Device
+                </Link>
+              )}
               <button type="button" onClick={() => setAddOpen(true)} className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#0B1E3B] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#16335F] cursor-pointer">
                 <Plus className="h-3.5 w-3.5" /> Add Vehicle
               </button>
@@ -251,7 +282,7 @@ export default function VehiclesPage() {
         <input
           value={search}
           onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-          placeholder="Search Plate, IMEI, SIM, VIN, Model..."
+          placeholder={isPlatformStaff ? "Search Plate, IMEI, SIM, VIN, Model..." : "Search Plate, Name, Branch..."}
           aria-label="Search vehicle grid"
           className="min-w-[220px] flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 dark:border-[#1E3354] dark:bg-[#10213A]"
         />
@@ -418,7 +449,9 @@ export default function VehiclesPage() {
               <>
                 <button type="button" onClick={() => setAddOpen(true)} className="inline-flex items-center gap-1 rounded-lg bg-[#0B1E3B] px-2.5 py-1.5 font-semibold text-white cursor-pointer"><Plus className="h-3 w-3" /> Add</button>
                 <button type="button" disabled={selected.size === 0} onClick={() => setBulkDeleteOpen(true)} className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1.5 font-semibold text-red-700 disabled:opacity-40 cursor-pointer"><Trash2 className="h-3 w-3" /> Archive ({selected.size})</button>
-                <Link href="/pair-device" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold dark:border-[#1E3354] dark:bg-[#0B182C]"><Link2 className="h-3 w-3" /> Bulk Pair</Link>
+                {isPlatformStaff && (
+                  <Link href="/pair-device" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold dark:border-[#1E3354] dark:bg-[#0B182C]"><Link2 className="h-3 w-3" /> Bulk Pair</Link>
+                )}
                 <Link href="/vehicle-groups" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold dark:border-[#1E3354] dark:bg-[#0B182C]"><FolderKanban className="h-3 w-3" /> Bulk Group</Link>
               </>
             )}
@@ -438,9 +471,25 @@ export default function VehiclesPage() {
           <div className="w-full max-w-md rounded-2xl border bg-white p-6 shadow-2xl dark:border-[#1E3354] dark:bg-[#0F1E35]" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between"><h2 className="text-sm font-bold">Add Vehicle</h2><button type="button" aria-label="Close" onClick={() => setAddOpen(false)}><X className="h-4 w-4" /></button></div>
             <form onSubmit={(e) => void createVehicle(e)} className="mt-4 space-y-3 text-xs">
-              <label className="block font-semibold">Plate / Registration <span className="text-red-600">*</span><input required value={reg} onChange={(e) => setReg(e.target.value)} className="mt-1 w-full rounded-lg border px-2.5 py-1.5 font-normal dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
-              <label className="block font-semibold">Vehicle Name <span className="text-red-600">*</span><input required value={vName} onChange={(e) => setVName(e.target.value)} className="mt-1 w-full rounded-lg border px-2.5 py-1.5 font-normal dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
-              <label className="block font-semibold">Branch<input value={newBranch} onChange={(e) => setNewBranch(e.target.value)} className="mt-1 w-full rounded-lg border px-2.5 py-1.5 font-normal dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
+              <label className="block font-semibold">Plate <span className="text-red-600">*</span><input required value={reg} onChange={(e) => setReg(e.target.value)} placeholder="e.g. NSW-990" className="mt-1 w-full rounded-lg border px-2.5 py-1.5 font-normal dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
+              <label className="block font-semibold">Name <span className="text-red-600">*</span><input required value={vName} onChange={(e) => setVName(e.target.value)} placeholder="e.g. Delivery Van #12" className="mt-1 w-full rounded-lg border px-2.5 py-1.5 font-normal dark:border-[#1E3354] dark:bg-[#10213A]" /></label>
+              <label className="block font-semibold">Driver
+                <select value={newDriverId} onChange={(e) => setNewDriverId(e.target.value)} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5 font-normal dark:border-[#1E3354] dark:bg-[#10213A]">
+                  <option value="">Unassigned</option>
+                  {(Array.isArray(driversList) ? driversList : []).map((d) => (
+                    <option key={d.id} value={d.id}>{d.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="block font-semibold">Group
+                <select value={newGroup} onChange={(e) => setNewGroup(e.target.value)} className="mt-1 w-full rounded-lg border bg-white px-2.5 py-1.5 font-normal dark:border-[#1E3354] dark:bg-[#10213A]">
+                  <option value="">No group</option>
+                  {(data?.filters.groups ?? []).map((g) => (
+                    <option key={g.id} value={g.name}>{g.name}</option>
+                  ))}
+                </select>
+              </label>
+              <p className="text-[11px] text-slate-500">GPS hardware is assigned separately by platform administrators.</p>
               <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={() => setAddOpen(false)} className="rounded-lg border px-3 py-1.5">Cancel</button><button type="submit" className="rounded-lg bg-[#0B1E3B] px-4 py-1.5 font-semibold text-white cursor-pointer">Create</button></div>
             </form>
           </div>

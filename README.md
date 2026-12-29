@@ -59,6 +59,8 @@ flowchart LR
 
 ## Quick Start
 
+> **Live Vercel Login Note:** Live Vercel login requires **(a)** a reachable HTTPS NestJS backend configured via `NEXT_PUBLIC_API_URL` and **(b)** `node backend/scripts/seed-personas.mjs` run against that backend's `DATABASE_URL` (local `fleetdb`, Supabase Postgres, or AWS RDS); see [docs/DEMO_LOGINS.md](docs/DEMO_LOGINS.md). Until then, demo on `http://localhost:3000`.
+
 ```powershell
 # 1. Copy environment template and start PostgreSQL, Redis, and optional Telemetry Engine
 Copy-Item backend/.env.example backend/.env

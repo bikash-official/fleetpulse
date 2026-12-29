@@ -13,6 +13,7 @@ import {
   Fuel,
   LayoutDashboard,
   LifeBuoy,
+  Link2,
   MapPin,
   Map as MapIcon,
   Scale,
@@ -103,7 +104,7 @@ export const NAVIGATION_MODULES: NavModule[] = [
     group: "operations",
     children: [
       { label: "All Vehicles", href: "/vehicles", icon: Cpu, description: "18-column workspace grid & tabs" },
-      { label: "Pair Device", href: "/pair-device", icon: Activity, description: "Guided GPS tracker pairing", roles: ["SUPER_ADMIN", "RESELLER", "OWNER"] },
+      { label: "Pair Device", href: "/pair-device", icon: Link2, iconColor: "text-emerald-600", railIconColor: "text-emerald-400", description: "Guided GPS tracker pairing", roles: ["SUPER_ADMIN", "RESELLER"] },
       { label: "Vehicle Groups", href: "/vehicle-groups", icon: Cpu, description: "Color-tagged groups & members" },
       { label: "Device Onboarding", href: "/onboarding", icon: Activity, description: "8-step GPS tracker wizard & QR PDF", roles: ["SUPER_ADMIN", "RESELLER", "OWNER"] },
       { label: "Device Inventory", href: "/devices", icon: Cpu, description: "IMEI, model, SIM & bulk CSV", roles: ["SUPER_ADMIN", "RESELLER", "OWNER"] },

@@ -739,10 +739,11 @@ export default function DashboardPage() {
                 <MapPin className="h-4 w-4 text-blue-500 transition-transform duration-150 group-hover:scale-105" aria-hidden="true" />
                 <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Tracker Connectivity</h3>
               </div>
-              {isPlatformStaff ? (
-                <Link href="/gateway" className="text-[11px] font-semibold text-[#1D4ED8] hover:underline">Gateway</Link>
-              ) : (
-                <Link href="/pair-device" className="text-[11px] font-semibold text-[#1D4ED8] hover:underline">Pair Tracker</Link>
+              {isPlatformStaff && (
+                <div className="flex items-center gap-2">
+                  <Link href="/pair-device" className="text-[11px] font-semibold text-emerald-700 hover:underline dark:text-emerald-300">Pair Tracker</Link>
+                  <Link href="/gateway" className="text-[11px] font-semibold text-[#1D4ED8] hover:underline">Gateway</Link>
+                </div>
               )}
             </div>
             <p className="text-[11px] text-slate-500">Live 60s heartbeat summary</p>
@@ -750,8 +751,14 @@ export default function DashboardPage() {
               <div className="mt-3"><LoadingSkeleton rows={2} columns={2} /></div>
             ) : hbSummary && hbSummary.total === 0 ? (
               <div className="mt-3 rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs dark:border-[#1E3354]">
-                <p className="text-slate-600 dark:text-slate-300">No GPS trackers paired yet.</p>
-                <Link href="/pair-device" className="mt-2 inline-block rounded-lg bg-[#0B1E3B] px-3 py-1.5 font-semibold text-white">Pair a GPS tracker</Link>
+                <p className="text-slate-600 dark:text-slate-300">
+                  {isPlatformStaff
+                    ? "No GPS trackers paired yet."
+                    : "No GPS trackers active yet. Hardware is provisioned by FleetPulse support."}
+                </p>
+                {isPlatformStaff && (
+                  <Link href="/pair-device" className="mt-2 inline-block rounded-lg bg-[#0B1E3B] px-3 py-1.5 font-semibold text-white">Pair a GPS tracker</Link>
+                )}
               </div>
             ) : (
               <div className="mt-3 grid grid-cols-2 gap-2 text-xs">

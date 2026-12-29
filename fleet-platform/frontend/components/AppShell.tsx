@@ -59,7 +59,8 @@ export function AppShell({
     const liveRole = getStoredUserRoleSnapshot();
     const liveViewAs = getViewAsSnapshot();
     if (!canAccessRoute(liveRole, pathname, liveViewAs)) {
-      router.replace("/dashboard");
+      const target = pathname === "/pair-device" || pathname.startsWith("/pair-device/") ? "/vehicles" : "/dashboard";
+      router.replace(target);
     }
   }, [pathname, router, role, viewAsCustomer]);
 

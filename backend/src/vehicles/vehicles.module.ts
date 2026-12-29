@@ -883,7 +883,7 @@ export class VehiclesController {
   }
 
   /** Atomic Pair Device flow: binds GpsDevice + SimCard + Vehicle and returns installer server endpoint + QR. */
-  @Roles('SUPER_ADMIN', 'RESELLER', 'OWNER')
+  @Roles('SUPER_ADMIN', 'RESELLER')
   @Post(':id/pair-device')
   async pairDevice(
     @TenantId() tenantId: string,
@@ -1123,6 +1123,7 @@ export class VehiclesController {
       name?: string;
       branchName?: string;
       vehicleGroup?: string;
+      driverId?: string;
       make?: string;
       model?: string;
       year?: number;
@@ -1156,6 +1157,12 @@ export class VehiclesController {
         isEv: Boolean(body.isEv),
       },
     });
+    if (body.driverId?.trim()) {
+      await this.prisma.driver.updateMany({
+        where: { id: body.driverId.trim(), tenantId, deletedAt: null },
+        data: { assignedVehicleId: vehicle.id },
+      });
+    }
     const auditUserId = await resolveAuditUserId(this.prisma, tenantId, user?.userId);
     await this.prisma.auditLog.create({
       data: {
