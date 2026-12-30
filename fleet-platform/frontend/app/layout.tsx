@@ -28,6 +28,11 @@ export const metadata: Metadata = {
   description:
     "Multi-tenant GPS fleet telematics, live Sydney tracking, EV BMS monitoring, NHVR E-Log compliance, and operational analytics.",
   manifest: "/manifest.json",
+  openGraph: {
+    locale: "en_AU",
+    type: "website",
+    title: "FleetPulse — Enterprise Fleet Management & GPS Telematics",
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
@@ -53,7 +58,7 @@ export default function RootLayout({
 }>) {
   return (
     <html
-      lang="en"
+      lang="en-AU"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
       suppressHydrationWarning
     >

@@ -13,12 +13,14 @@ import {
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { OutboxDlqPanel } from "@/components/admin/OutboxDlqPanel";
 import { PrivacyLockBadge } from "@/components/PrivacyLockBadge";
 import { DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { VehicleTypeSearchSelect } from "@/components/VehicleTypeSearchSelect";
 import { adminFetchJson } from "@/lib/admin-api";
 import { DEFAULT_TENANT_ID, fetchWithAuthRetry } from "@/lib/api";
+import { formatAuDateTime } from "@/lib/au-locale";
 
 interface MonitoringRow {
   id: string;
@@ -167,7 +169,7 @@ async function adminMutate<T>(path: string, method: "POST" | "PATCH", body?: unk
 }
 
 function fmtTs(v: string | null) {
-  return v ? v.slice(0, 19).replace("T", " ") : "—";
+  return formatAuDateTime(v);
 }
 
 export default function AdminDevicesPage() {
@@ -513,6 +515,8 @@ export default function AdminDevicesPage() {
           },
         ]}
       />
+
+      <OutboxDlqPanel />
 
       {/* Create Vehicle Modal */}
       <Modal open={vehOpen} title="Create Customer Vehicle" onClose={() => setVehOpen(false)}>

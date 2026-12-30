@@ -1,6 +1,6 @@
 import { Controller, Get, Injectable, Module, NotFoundException, Param, Query } from '@nestjs/common';
 import { Roles } from '../auth/jwt-auth.guard.js';
-import { GatewayModule } from '../gateway/gateway.module.js';
+import { GatewayModule, GatewayService } from '../gateway/gateway.module.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { canonicalizeProtocol } from '../vehicles/server-address.service.js';
 import { AdminRegistryController } from './admin-registry.controller.js';
@@ -243,7 +243,10 @@ const EXTRA_AU_CANDIDATES = [
 
 @Injectable()
 export class DeviceCompatibilityService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly gateway: GatewayService,
+  ) {}
 
   async listProtocols(filters: { engine?: string; env?: string } = {}) {
     const engineFilter = filters.engine?.trim().toUpperCase();
@@ -535,6 +538,89 @@ export class DeviceCompatibilityService {
       ],
     };
   }
+
+  async getDeviceModelConfig(idOrModel: string) {
+    const model = await this.prisma.gpsDeviceModel.findFirst({
+      where: {
+        OR: [{ id: idOrModel }, { model: { equals: idOrModel, mode: 'insensitive' } }],
+      },
+      include: {
+        manufacturer: { select: { name: true, supportEmail: true, websiteUrl: true } },
+        protocolFamily: {
+          include: {
+            endpoints: { where: { isActive: true }, orderBy: [{ environment: 'asc' }, { port: 'asc' }] },
+          },
+        },
+      },
+    });
+    if (!model) {
+      throw new NotFoundException(`Device model '${idOrModel}' not found.`);
+    }
+    const prodEndpoint =
+      model.protocolFamily?.endpoints.find((e) => e.environment === 'PROD' && e.transport === model.protocolFamily?.defaultTransport) ??
+      model.protocolFamily?.endpoints.find((e) => e.environment === 'PROD') ??
+      null;
+    const listenerPort = this.gateway.adapterRegistry.getInternalListenerPort(model.protocol);
+    const defaultServerHost =
+      model.defaultServerHost?.trim() ||
+      prodEndpoint?.host ||
+      process.env.PUBLIC_TELEMETRY_HOST?.trim() ||
+      'gps.fleetpulse.com.au';
+    const defaultServerPort = listenerPort ?? prodEndpoint?.port ?? model.defaultPort;
+    const smsTemplates = Array.isArray(model.smsTemplates) ? model.smsTemplates : [];
+    const fallbackCommands: Array<{ label: string; command: string; description: string }> =
+      model.protocol.toLowerCase() === 'teltonika'
+        ? [
+            { label: 'Set APN', command: '  setparam 2001:[APN]', description: 'Configures cellular APN (e.g. telstra.iot).' },
+            { label: 'Set Server Host & Port', command: '  setparam 2004:[HOST];2005:[PORT];2006:0', description: 'Points tracker to FleetPulse TCP listener (0 = TCP).' },
+            { label: 'Set 10s Reporting', command: '  setparam 10050:10;10051:10;10052:10', description: '10-second live verification interval.' },
+            { label: 'Check Status', command: '  getstatus', description: 'Checks GPRS/GNSS connection state.' },
+          ]
+        : model.protocol.toLowerCase() === 'gt06'
+          ? [
+              { label: 'Set Server Host & Port', command: 'SERVER,1,[HOST],[PORT],0#', description: 'Configures domain/host over TCP.' },
+              { label: 'Set APN', command: 'APN,[APN]#', description: 'Configures cellular APN.' },
+              { label: 'Check Status', command: 'STATUS#', description: 'Checks GSM/GPS/server status.' },
+            ]
+          : [];
+    const rawCommands = smsTemplates.length > 0 ? smsTemplates : fallbackCommands;
+    const smsCommands = rawCommands.map((entry: unknown) => {
+      if (typeof entry === 'string') {
+        return { label: 'Command', command: entry, description: '' };
+      }
+      const obj = entry as { label?: string; command?: string; text?: string; description?: string; note?: string };
+      return {
+        label: obj.label ?? 'Command',
+        command: obj.command ?? obj.text ?? '',
+        description: obj.description ?? obj.note ?? '',
+      };
+    }).filter((c) => Boolean(c.command));
+
+    const smsNote =
+      smsCommands.length === 0
+        ? model.brand.toLowerCase().includes('naturelink')
+          ? 'Official Naturelink NL01/NL02 User Manual v1.01 does not publish SMS command syntax. Use NCT over Micro-USB or request the Naturelink Protocol PDF.'
+          : 'No verified SMS command templates configured for this model.'
+        : null;
+
+    return {
+      id: model.id,
+      manufacturer: model.manufacturer?.name ?? model.brand,
+      modelName: model.model,
+      protocolType: model.protocol,
+      transport: model.protocolFamily?.defaultTransport ?? 'TCP',
+      defaultServerHost,
+      defaultServerPort,
+      prodPort: prodEndpoint?.port ?? model.defaultPort,
+      internalListenerPort: listenerPort,
+      supportedSensors: model.supportedSensors ?? [],
+      smsCommands,
+      smsNote,
+      wiringDiagram: model.wiringDiagram,
+      lifecycleStatus: model.lifecycleStatus,
+      auBand28: model.auBand28,
+    };
+  }
 }
 
 @Roles('SUPER_ADMIN', 'RESELLER')
@@ -593,6 +679,11 @@ export class DeviceModelsController {
     @Query('search') search?: string,
   ) {
     return this.service.listDeviceModels({ brand, protocol, auBand28, lifecycleStatus, search });
+  }
+
+  @Get(':id/config')
+  modelConfig(@Param('id') id: string) {
+    return this.service.getDeviceModelConfig(id);
   }
 }
 

@@ -42,6 +42,7 @@ import { RealtimeModule } from '../realtime/realtime.module.js';
 import { RedisService } from '../redis/redis.service.js';
 import { TelemetryModule } from '../telemetry/telemetry.module.js';
 import { TelemetryEngineService } from '../telemetry/telemetry-engine.service.js';
+import { EnterpriseManagementController } from './enterprise-management.controller.js';
 
 function maskEmail(email: string): string {
   const [local = '', domain = ''] = email.split('@');
@@ -1763,10 +1764,10 @@ export class AdminController {
 
 @Module({
   imports: [GatewayModule, RealtimeModule, TelemetryModule, CarrierIntegrationModule],
-  controllers: [AdminController],
+  controllers: [AdminController, EnterpriseManagementController],
 })
 export class AdminModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
-    consumer.apply(AdminRequestLoggerMiddleware).forRoutes(AdminController);
+    consumer.apply(AdminRequestLoggerMiddleware).forRoutes(AdminController, EnterpriseManagementController);
   }
 }
