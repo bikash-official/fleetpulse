@@ -258,6 +258,7 @@ model Vehicle {
   name               String
   companyName        String        @default("FleetPulse Operations")
   branchName         String        @default("Sydney Metro Hub")
+  branchId           String?
   vehicleGroup       String?
   make               String?
   model              String?
@@ -321,6 +322,7 @@ model Vehicle {
   deletedAt          DateTime?     @db.Timestamptz(6)
 
   tenant              Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  branch              Branch?              @relation(fields: [branchId], references: [id], onDelete: SetNull)
   gpsDevice           GpsDevice?
   positions           Position[]
   drivers             Driver[]
@@ -371,6 +373,7 @@ model Vehicle {
   @@unique([tenantId, registrationNumber])
   @@index([tenantId, status])
   @@index([tenantId, companyName, branchName])
+  @@index([tenantId, branchId])
   @@index([tenantId, lastPositionAt])
   @@index([tenantId, isEv])
   @@index([tenantId, deletedAt])
@@ -392,6 +395,12 @@ model GpsDevice {
   hasElock            Boolean   @default(false)
   lastCommunicationAt DateTime? @db.Timestamptz(6)
   serverAddress       String?
+  serverPort          Int?
+  apn                 String?
+  apnUsername         String?
+  apnPassword         String?
+  status              String    @default("ACTIVE")
+  expiryDate          DateTime? @db.Timestamptz(6)
   deviceAccuracyToleranceM Float?
   distanceVariationPct Float?
   speedDetectionSource SpeedDetectionSource @default(FROM_DEVICE)
@@ -1866,18 +1875,21 @@ model Reseller {
 }
 
 model Branch {
-  id        String   @id @default(cuid())
-  tenantId  String
-  code      String
-  name      String
-  city      String?
-  region    String   @default("ap-southeast-2")
-  address   String?
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now()) @db.Timestamptz(6)
-  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+  id            String   @id @default(cuid())
+  tenantId      String
+  code          String
+  name          String
+  city          String?
+  region        String   @default("ap-southeast-2")
+  address       String?
+  timezone      String   @default("Australia/Sydney")
+  contactPerson String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(6)
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vehicles Vehicle[]
 
   @@unique([tenantId, code])
   @@index([tenantId])
@@ -2105,7 +2117,9 @@ model GpsDeviceModel {
   brand                       String
   model                       String                @unique
   protocol                    String
+  defaultServerHost           String?
   defaultPort                 Int
+  supportedSensors            String[]              @default([])
   features                    Json
   wiringDiagram               Json?
   imageUrl                    String?
@@ -3022,6 +3036,7 @@ model VehicleSensorBinding {
   readingType         SensorReadingType    @default(DIRECT)
   workHourCalculation Boolean              @default(false)
   calibrationJson     Json?
+  connectedSensorId   String?
   channelNo           Int                  @default(1)
   unit                String?
   createdAt           DateTime             @default(now()) @db.Timestamptz(6)

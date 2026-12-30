@@ -47,16 +47,25 @@ const STATUS_META: Record<
 
 const MAP_TILES: Record<LiveMapLayer, string[]> = {
   voyager: [
-    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+    "https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png",
+    "https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png",
+    "https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png",
+    "https://d.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png",
   ],
   satellite: [
     "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
   ],
   light: [
-    "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+    "https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
+    "https://b.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
+    "https://c.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
+    "https://d.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
   ],
   dark: [
-    "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+    "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+    "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+    "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+    "https://d.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
   ],
 };
 
@@ -69,7 +78,7 @@ function buildMapStyle(layer: LiveMapLayer, provider?: MapProviderId): maplibreg
         type: "raster",
         tiles: cfg ? cfg.tiles : MAP_TILES[layer],
         tileSize: 256,
-        attribution: cfg ? cfg.attribution : "&copy; Esri &copy; OpenStreetMap contributors",
+        attribution: cfg ? cfg.attribution : "&copy; OpenStreetMap contributors &copy; CARTO",
       },
     },
     layers: [{ id: "basemap-layer", type: "raster", source: "basemap", minzoom: 0, maxzoom: 19 }],

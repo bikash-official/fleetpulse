@@ -1,3 +1,5 @@
+process.env.TZ = process.env.TZ || 'Australia/Sydney';
+
 import { NestFactory } from '@nestjs/core';
 import type { Server as HttpServer } from 'node:http';
 import { HttpExceptionFilter } from './common/http-exception.filter.js';

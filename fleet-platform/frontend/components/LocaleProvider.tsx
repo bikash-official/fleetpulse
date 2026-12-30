@@ -27,7 +27,7 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const applyLocale = (next: AppLocale) => {
       setLocale(next);
-      document.documentElement.lang = next;
+      document.documentElement.lang = next === "en" ? "en-AU" : next;
       document.documentElement.dir = RTL_LOCALES.has(next) ? "rtl" : "ltr";
     };
 
@@ -53,7 +53,7 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <NextIntlClientProvider
-      locale={locale}
+      locale={locale === "en" ? "en-AU" : locale}
       messages={MESSAGES_MAP[locale]}
       timeZone="Australia/Sydney"
     >

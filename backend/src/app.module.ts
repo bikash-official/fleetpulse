@@ -1,4 +1,4 @@
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { createObserveModule } from '@nestjs/observe';
@@ -40,6 +40,7 @@ import { AuthModule } from './auth/auth.module.js';
 import { BillingModule } from './billing/billing.module.js';
 import { JwtAuthMiddleware } from './auth/jwt-auth.middleware.js';
 import { RequestIdMiddleware } from './common/request-id.middleware.js';
+import { SydneyTimezoneInterceptor } from './common/sydney-timezone.interceptor.js';
 import { InsightsModule } from './insights/insights.module.js';
 import { BmsModule } from './bms/bms.module.js';
 import { ChartsModule } from './charts/charts.module.js';
@@ -153,6 +154,10 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,
+    },
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: SydneyTimezoneInterceptor,
     },
   ],
 })

@@ -19,6 +19,7 @@ import {
   ToggleRight,
 } from "lucide-react";
 import type { TrackingVehicle } from "@/lib/api";
+import { formatAuDateTime } from "@/lib/au-locale";
 import { useApiResource } from "@/lib/use-api-resource";
 import { getVehicleTypeEntry } from "@/lib/vehicle-type-registry";
 
@@ -102,10 +103,7 @@ const STATUS_BADGE_STYLE: Record<string, { label: string; className: string }> =
 };
 
 function formatDateTime(iso?: string | null): string {
-  if (!iso) return NOT_REPORTED;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return NOT_REPORTED;
-  return d.toISOString().slice(0, 19).replace("T", " ") + " UTC";
+  return formatAuDateTime(iso, NOT_REPORTED);
 }
 
 function formatAgeSec(sec?: number | null): string {

@@ -163,24 +163,111 @@ export class OutboxWorkerService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async getDeadLetters(opts: { tenantId?: string; status?: string; page?: number; pageSize?: number }) {
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const pageSize = Math.min(100, Math.max(1, Math.floor(opts.pageSize ?? 25)));
+    const statusFilter = opts.status?.toUpperCase();
+    const validStatus =
+      statusFilter === 'PENDING' || statusFilter === 'PROCESSED' || statusFilter === 'FAILED'
+        ? statusFilter
+        : statusFilter === 'ALL'
+          ? undefined
+          : 'FAILED';
+    const where = {
+      ...(opts.tenantId ? { tenantId: opts.tenantId } : {}),
+      ...(validStatus ? { status: validStatus } : {}),
+    };
+    const [total, rows, grouped] = await Promise.all([
+      this.prisma.telemetryOutbox.count({ where }),
+      this.prisma.telemetryOutbox.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+      this.prisma.telemetryOutbox.groupBy({
+        by: ['status'],
+        ...(opts.tenantId ? { where: { tenantId: opts.tenantId } } : {}),
+        _count: { _all: true },
+      }),
+    ]);
+    const counts = { PENDING: 0, PROCESSED: 0, FAILED: 0 };
+    for (const g of grouped) {
+      if (g.status in counts) counts[g.status as keyof typeof counts] = g._count._all;
+    }
+    return {
+      page,
+      pageSize,
+      total,
+      counts,
+      maxAttempts: MAX_OUTBOX_ATTEMPTS,
+      items: rows.map((r) => ({
+        id: r.id,
+        tenantId: r.tenantId,
+        eventType: r.eventType,
+        dedupeKey: r.dedupeKey,
+        status: r.status,
+        attempts: r.attempts,
+        lastError: r.lastError,
+        payload: r.payload,
+        createdAt: r.createdAt,
+        processedAt: r.processedAt,
+      })),
+    };
+  }
+
+  async replayEventById(id: string, actorEmail = 'operator') {
+    const existing = await this.prisma.telemetryOutbox.findUnique({ where: { id } });
+    if (!existing) return { found: false, replayed: false, id };
+    const updated = await this.prisma.telemetryOutbox.update({
+      where: { id },
+      data: { status: 'PENDING', attempts: 0, lastError: null },
+    });
+    await this.prisma.auditLog.create({
+      data: {
+        tenantId: existing.tenantId,
+        userEmail: actorEmail,
+        action: 'OUTBOX_EVENT_REPLAYED',
+        entity: 'TelemetryOutbox',
+        entityId: id,
+        meta: { previousStatus: existing.status, previousAttempts: existing.attempts },
+      },
+    });
+    return { found: true, replayed: true, id: updated.id, status: updated.status };
+  }
+
   private async handlePositionIngested(eventId: string, tenantId: string, p: OutboxPositionPayload): Promise<void> {
     if (!p.vehicleId) return;
 
     // 1. Evaluate geofences when coordinates are present (DB-authoritative fences)
     if (typeof p.latitude === 'number' && typeof p.longitude === 'number') {
       const rawFences = await this.prisma.geofence.findMany({
-        where: { tenantId, deletedAt: null },
-        select: { id: true, name: true, shape: true, centerLat: true, centerLon: true, radiusM: true, pointsJson: true },
+        where: { tenantId, deletedAt: null, isActive: true },
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          centerLat: true,
+          centerLon: true,
+          radiusM: true,
+          radiusMeters: true,
+          pointsJson: true,
+          coordinates: true,
+        },
       });
-      const fences: GeofenceShape[] = rawFences.map((f) => ({
-        id: f.id,
-        name: f.name,
-        shape: f.shape === 'POLYGON' ? 'POLYGON' : 'CIRCLE',
-        centerLat: f.centerLat ?? undefined,
-        centerLon: f.centerLon ?? undefined,
-        radiusM: f.radiusM ?? undefined,
-        polygon: Array.isArray(f.pointsJson) ? (f.pointsJson as Array<[number, number]>) : undefined,
-      }));
+      const fences: GeofenceShape[] = rawFences.map((f) => {
+        const polygonRaw = Array.isArray(f.pointsJson) ? f.pointsJson : Array.isArray(f.coordinates) ? f.coordinates : undefined;
+        const isCircle = String(f.type ?? '').toUpperCase() === 'CIRCLE' || (typeof f.centerLat === 'number' && typeof f.centerLon === 'number');
+        return {
+          id: f.id,
+          name: f.name,
+          shape: isCircle ? 'CIRCLE' : 'POLYGON',
+          centerLat: f.centerLat ?? undefined,
+          centerLon: f.centerLon ?? undefined,
+          radiusM: f.radiusMeters ?? f.radiusM ?? undefined,
+          polygon: polygonRaw as Array<[number, number]> | undefined,
+        };
+      });
 
       const prev = this.insideByVehicle.get(p.vehicleId) ?? new Set<string>();
       const res = evaluateGeofenceTransitions({ lat: p.latitude, lon: p.longitude, fences, previousInsideIds: prev });

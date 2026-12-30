@@ -4,6 +4,8 @@ import { useEffect } from "react";
 import { AlertTriangle, Check, KeyRound, X } from "lucide-react";
 
 export type MapProviderId =
+  | "carto-voyager"
+  | "carto-positron"
   | "osm"
   | "google-road"
   | "google-satellite"
@@ -24,7 +26,7 @@ export interface MapProviderOption {
 }
 
 export interface MapProviderGroup {
-  group: "OSM" | "Google" | "Mapbox" | "LocationIQ";
+  group: "CartoDB" | "OSM" | "Google" | "Mapbox" | "LocationIQ";
   requiresKey: boolean;
   envKeyName?: string;
   options: MapProviderOption[];
@@ -32,9 +34,17 @@ export interface MapProviderGroup {
 
 export const MAP_PROVIDER_GROUPS: readonly MapProviderGroup[] = [
   {
+    group: "CartoDB",
+    requiresKey: false,
+    options: [
+      { id: "carto-voyager", label: "Voyager (Default · Global)" },
+      { id: "carto-positron", label: "Positron (Clean Light)" },
+    ],
+  },
+  {
     group: "OSM",
     requiresKey: false,
-    options: [{ id: "osm", label: "OpenStreetMap (Default)" }],
+    options: [{ id: "osm", label: "OpenStreetMap" }],
   },
   {
     group: "Google",
@@ -78,6 +88,20 @@ export const ALL_MAP_PROVIDER_IDS: ReadonlySet<string> = new Set(
 export const MAP_PROVIDER_STORAGE_KEY = "fleetpulse_map_provider";
 const MAP_PROVIDER_EVENT = "fleetpulse:map-provider";
 
+export const CARTO_VOYAGER_TILE_URLS: string[] = [
+  "https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png",
+  "https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png",
+  "https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png",
+  "https://d.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png",
+];
+
+export const CARTO_POSITRON_TILE_URLS: string[] = [
+  "https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
+  "https://b.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
+  "https://c.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
+  "https://d.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
+];
+
 export const OSM_TILE_URLS: string[] = [
   "https://a.tile.openstreetmap.org/{z}/{x}/{y}.png",
   "https://b.tile.openstreetmap.org/{z}/{x}/{y}.png",
@@ -85,7 +109,7 @@ export const OSM_TILE_URLS: string[] = [
 ];
 
 export function isProviderKeyConfigured(providerId: MapProviderId): boolean {
-  if (providerId === "osm") return true;
+  if (providerId === "carto-voyager" || providerId === "carto-positron" || providerId === "osm") return true;
   if (providerId.startsWith("google-")) {
     return Boolean(process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY?.trim());
   }
@@ -101,9 +125,9 @@ export function isProviderKeyConfigured(providerId: MapProviderId): boolean {
 export function getMapProviderDisplayName(providerId: MapProviderId): string {
   for (const g of MAP_PROVIDER_GROUPS) {
     const found = g.options.find((o) => o.id === providerId);
-    if (found) return g.group === "OSM" ? "OSM" : `${g.group} · ${found.label}`;
+    if (found) return g.group === "OSM" ? "OSM" : g.group === "CartoDB" ? `Carto ${found.label.split(" ")[0]}` : `${g.group} · ${found.label}`;
   }
-  return "OSM";
+  return "Carto Voyager";
 }
 
 export function resolveProviderTileConfig(providerId: MapProviderId): {
@@ -112,6 +136,20 @@ export function resolveProviderTileConfig(providerId: MapProviderId): {
   configured: boolean;
   warning?: string;
 } {
+  if (providerId === "carto-voyager") {
+    return {
+      tiles: CARTO_VOYAGER_TILE_URLS,
+      attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
+      configured: true,
+    };
+  }
+  if (providerId === "carto-positron") {
+    return {
+      tiles: CARTO_POSITRON_TILE_URLS,
+      attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
+      configured: true,
+    };
+  }
   if (providerId === "osm") {
     return {
       tiles: OSM_TILE_URLS,
@@ -140,10 +178,10 @@ export function resolveProviderTileConfig(providerId: MapProviderId): {
       };
     }
     return {
-      tiles: OSM_TILE_URLS,
-      attribution: "&copy; OpenStreetMap contributors",
+      tiles: CARTO_VOYAGER_TILE_URLS,
+      attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
       configured: false,
-      warning: "Configure API key in settings to enable Mapbox tiles. Showing OSM.",
+      warning: "Configure API key in settings to enable Mapbox tiles. Showing CartoDB Voyager.",
     };
   }
 
@@ -165,28 +203,28 @@ export function resolveProviderTileConfig(providerId: MapProviderId): {
       };
     }
     return {
-      tiles: OSM_TILE_URLS,
-      attribution: "&copy; OpenStreetMap contributors",
+      tiles: CARTO_VOYAGER_TILE_URLS,
+      attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
       configured: false,
-      warning: "Configure API key in settings to enable LocationIQ tiles. Showing OSM.",
+      warning: "Configure API key in settings to enable LocationIQ tiles. Showing CartoDB Voyager.",
     };
   }
 
   if (providerId.startsWith("google-")) {
     const key = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY?.trim();
     return {
-      tiles: OSM_TILE_URLS,
-      attribution: "&copy; OpenStreetMap contributors",
+      tiles: CARTO_VOYAGER_TILE_URLS,
+      attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
       configured: Boolean(key),
       warning: key
-        ? "Google Maps JavaScript API layer is optional; showing OSM raster tiles inside MapLibre."
-        : "Configure API key in settings to enable Google Maps. Showing OSM.",
+        ? "Google Maps JavaScript API layer is optional; showing CartoDB Voyager raster tiles inside MapLibre."
+        : "Configure API key in settings to enable Google Maps. Showing CartoDB Voyager.",
     };
   }
 
   return {
-    tiles: OSM_TILE_URLS,
-    attribution: "&copy; OpenStreetMap contributors",
+    tiles: CARTO_VOYAGER_TILE_URLS,
+    attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
     configured: true,
   };
 }
@@ -202,7 +240,7 @@ export function subscribeMapProvider(callback: () => void): () => void {
 }
 
 export function getMapProviderSnapshot(): MapProviderId {
-  if (typeof window === "undefined") return "osm";
+  if (typeof window === "undefined") return "carto-voyager";
   try {
     const stored = window.localStorage.getItem(MAP_PROVIDER_STORAGE_KEY);
     if (stored && ALL_MAP_PROVIDER_IDS.has(stored)) {
@@ -211,11 +249,11 @@ export function getMapProviderSnapshot(): MapProviderId {
   } catch {
     // Ignore storage errors
   }
-  return "osm";
+  return "carto-voyager";
 }
 
 export function getMapProviderServerSnapshot(): MapProviderId {
-  return "osm";
+  return "carto-voyager";
 }
 
 export function setStoredMapProvider(next: MapProviderId): void {

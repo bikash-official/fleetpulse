@@ -8,8 +8,10 @@ import {
   Injectable,
   Logger,
   Module,
+  NotFoundException,
   OnModuleDestroy,
   OnModuleInit,
+  Param,
   Post,
   Query,
   ServiceUnavailableException,
@@ -581,6 +583,36 @@ export class GatewayController {
     @Body() body?: { limit?: number },
   ) {
     return this.outboxWorker.replayFailed(tenantId, user?.email ?? 'operator', body?.limit ?? 50);
+  }
+
+  @Roles('SUPER_ADMIN')
+  @Get('outbox/dlq')
+  outboxDlq(
+    @Query('tenantId') tenantId?: string,
+    @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.outboxWorker.getDeadLetters({
+      tenantId: tenantId?.trim() || undefined,
+      status: status?.trim() || 'FAILED',
+      page: page ? Number(page) : 1,
+      pageSize: pageSize ? Number(pageSize) : 25,
+    });
+  }
+
+  @Roles('SUPER_ADMIN')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Post('outbox/:id/replay')
+  async replaySingleOutbox(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser | null,
+  ) {
+    const res = await this.outboxWorker.replayEventById(id, user?.email ?? 'operator');
+    if (!res.found) {
+      throw new NotFoundException(`Outbox event '${id}' not found.`);
+    }
+    return res;
   }
 
   @Roles('SUPER_ADMIN', 'RESELLER')
